@@ -1,9 +1,9 @@
 /**
  * The files Rapidkoi remembers across restarts, as CBOR maps that start
  * with their format and kind. This module reads and writes the `trust`
- * file (the identities of signed sites) and the `open` file (the session),
- * and holds the helpers the other files' modules, such as
- * `data.pinfiles` and `data.recentfile`, are written with. Reading treats
+ * file (the identities of signed sites), and holds the helpers the other
+ * files' modules, such as `data.openfile` and `data.recentfile`, are
+ * written with. Reading treats
  * every file as hostile: CBOR limits first, then every field checked.
  * `recall` reads one file from the store: a missing file is `Fresh`, a
  * broken one is set aside, and a newer one is left alone.
@@ -37,41 +37,6 @@ const MAX_IDENTITIES: i64 = 10_000;
 
 /** The trust file's cap in bytes: room for `MAX_IDENTITIES` entries at their largest. */
 const MAX_TRUST_FILE: i64 = 8 * 1024 * 1024;
-
-/** The most tabs the open file lists. */
-const MAX_OPEN: i64 = 64;
-
-/** The open file's cap in bytes, large because its apps' icons are kept with it, as pins' are. */
-const MAX_OPEN_FILE: i64 = 32 * 1024 * 1024;
-
-/** The longest path the open file keeps. */
-const MAX_OPEN_PATH: i64 = 4096;
-
-/** One instance that was open when Rapidkoi closed. */
-struct OpenTab {
-    /** Where its app came from: a file or an address, as opened. */
-    path: string,
-    /** Its instance's key: "" for the first, then "2", "3"… */
-    instance: string,
-    /** The name the person gave it, if any. */
-    label: Option<string>,
-    /** When it was last in front, as a count. */
-    seen: i64,
-    /** The fields its address named, in order. */
-    link: string[],
-    /** Which app at its address, by first key; `None` when unsigned or saved by an older Rapidkoi. */
-    origin: Option<u8[]>,
-}
-
-/** What was open when Rapidkoi closed: its instances in order, and which was in front. */
-struct Open {
-    /** The open instances, in the order their tabs were made. */
-    tabs: OpenTab[],
-    /** The index in `tabs` of the one in front; `None` on an empty tab. */
-    current: Option<i64>,
-    /** Each of its apps once, for the new tab's Restore to show without opening any of them. */
-    apps: Face[],
-}
 
 /** An app as Rapidkoi shows it without running it: where it came from, its name, icon and colour. */
 struct Face {
@@ -243,166 +208,6 @@ fun read_trust(bytes: u8[]): Result<Identity[], Unreadable> {
     }
     Ok(ids)
 }
-
-/** Encodes the open file: what was open, to reopen at launch. */
-fun open_file(o: Open): u8[] = encode(Value.Map([
-    entry("format", Value.int(FORMAT)),
-    entry("kind", Value.Text("rapidkoi open")),
-    entry("tabs", Value.Array(o.tabs.map(fun(t: OpenTab) {
-        let mut fields = [
-            entry("path", Value.Text(t.path)),
-            entry("instance", Value.Text(t.instance)),
-            entry("seen", Value.int(t.seen)),
-        ];
-        if let Some(l) = t.label {
-            fields.push(entry("label", Value.Text(l)));
-        }
-        if t.link.len > 0 {
-            fields.push(entry("link", Value.Array(t.link.map(fun(n: string) = Value.Text(n)))));
-        }
-        if let Some(o) = t.origin {
-            fields.push(entry("origin", Value.Bytes(o)));
-        }
-        Value.Map(fields)
-    }))),
-    entry("current", match o.current {
-        Some(i) => Value.int(i),
-        None => Value.Null,
-    }),
-    entry("apps", Value.Array(o.apps.map(face_value))),
-]));
-
-/**
- * Reads the open file, every field checked: at most `MAX_OPEN` tabs, each
- * with a path, an instance key Rapidkoi gave and any name 1 to 64
- * characters long, no instance twice, and the tab in front one of them.
- *
- * @returns what was open; `Err(Broken)` naming the field when the file is
- *     damaged or isn't an open file; `Err(Newer)` when a newer Rapidkoi
- *     wrote it
- */
-fun read_open(bytes: u8[]): Result<Open, Unreadable> {
-    // Every key, value and container is an item: a tab is its map, five
-    // fields and its link's key, list and names; an app is its map and four
-    // fields; the file is its map and five fields.
-    let v = root(
-        bytes,
-        "open",
-        5,
-        (13 + MAX_LINK_FIELDS) * MAX_OPEN + 9 * MAX_OPEN + 11,
-        MAX_OPEN_FILE,
-    )?;
-    let items = match v.get("tabs") {
-        Some(Array(xs)) => xs,
-        _ => {
-            return Err(Unreadable.Broken("its tabs aren't a list"));
-        }
-    };
-    if items.len > MAX_OPEN {
-        return Err(Unreadable.Broken("it lists more than 64 tabs"));
-    }
-    let mut found: OpenTab[] = [];
-    for x of items {
-        let path = text(x, "path").unwrap_or("");
-        if path == "" || path.len > MAX_OPEN_PATH {
-            return Err(Unreadable.Broken("a tab's path is empty or too long"));
-        }
-        let instance = text(x, "instance").unwrap_or("");
-        if !is_instance(instance) {
-            return Err(Unreadable.Broken("a tab's instance isn't one Rapidkoi gave"));
-        }
-        let label = text(x, "label");
-        if label.map(fun(n: string) = n == "" || n.char_count() > 64).unwrap_or(false) {
-            return Err(Unreadable.Broken("a tab's name is empty or too long"));
-        }
-        // Which app at the address; an unsigned app, or a tab saved by an
-        // older Rapidkoi, names none.
-        let origin = match blob(x, "origin") {
-            Some(o) if o.len == 32 => Some(o),
-            None => None,
-            _ => {
-                return Err(Unreadable.Broken("a tab's app key isn't 32 bytes"));
-            }
-        };
-        if found.any(
-            fun(t: OpenTab) = t.path == path && t.instance == instance && t.origin == origin,
-        ) {
-            return Err(Unreadable.Broken("an instance is listed twice"));
-        }
-        let seen = x.get("seen").and_then(fun(n: Value) = n.as_i64()).unwrap_or(0);
-        // Read back with the same checks as an app's link; a tab saved
-        // before links existed has none.
-        let link = match read_link(x.get("link")) {
-            Ok(Set(names)) => names,
-            Ok(_) => [],
-            Err(_) => {
-                return Err(Unreadable.Broken("a tab's link isn't field names"));
-            }
-        };
-        found.push(OpenTab {
-            path: path,
-            instance: instance,
-            label: label,
-            seen: seen,
-            link: link,
-            origin: origin,
-        });
-    }
-    let current = match v.get("current") {
-        Some(Null) | None => None,
-        Some(n) => match n.as_i64() {
-            Some(i) if i >= 0 && i < found.len => Some(i),
-            _ => {
-                return Err(Unreadable.Broken("the tab in front isn't one of them"));
-            }
-        },
-    };
-    Ok(Open { tabs: found, current: current, apps: read_faces(v.get("apps"))? })
-}
-
-/**
- * Reads the open file's apps: at most `MAX_OPEN`, each with a path and a
- * name 1 to `MAX_NAME` characters long, none twice. An icon breaking the
- * icon rules is dropped, as a pin's is; an older file lists no apps.
- */
-fun read_faces(v: Option<Value>): Result<Face[], Unreadable> {
-    let items = match v {
-        None => [],
-        Some(Array(xs)) => xs,
-        Some(_) => {
-            return Err(Unreadable.Broken("its apps aren't a list"));
-        }
-    };
-    if items.len > MAX_OPEN {
-        return Err(Unreadable.Broken("it lists more than 64 apps"));
-    }
-    let mut out: Face[] = [];
-    for x of items {
-        let path = text(x, "path").unwrap_or("");
-        if path == "" || path.len > MAX_OPEN_PATH {
-            return Err(Unreadable.Broken("an app's path is empty or too long"));
-        }
-        let name = text(x, "name").unwrap_or("");
-        if name == "" || name.char_count() > MAX_NAME {
-            return Err(Unreadable.Broken("an app's name is empty or too long"));
-        }
-        if out.any(fun(f: Face) = f.path == path) {
-            return Err(Unreadable.Broken("an app is listed twice"));
-        }
-        out.push(Face {
-            path: path,
-            name: name,
-            icon: icon(blob(x, "icon")),
-            colour: colour_in(x),
-        });
-    }
-    Ok(out)
-}
-
-/** An instance key Rapidkoi gives: "" for the first, else a number from 2, at most four digits. */
-fun is_instance(k: string): bool = k == "" || k.len <= 4 && k.chars().all(
-    fun(c: char) = c >= '0' && c <= '9',
-) && k != "0" && k != "1" && !k.starts_with("0");
 
 /** A broken file set aside: Broken with where it went, or Failed when it couldn't be moved. */
 fun aside<T>(s: Store, name: string, why: string): Recalled<T> = match set_aside(s, name) {
