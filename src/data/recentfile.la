@@ -193,7 +193,8 @@ fun named(v: Value): Result<string, Unreadable> = match text(v, "name") {
 
 /**
  * Recent places with the left-off file's app added once, as the oldest
- * place, unless that place is there already. A file that can be loaded is
+ * place, unless that place is there already or the list is full, when
+ * the oldest place would be dropped anyway. A file that can be loaded is
  * removed whatever it holds, so this happens once; a missing file, or one
  * that can't be loaded, changes nothing.
  */
@@ -203,7 +204,7 @@ fun with_left_off(s: Store, r: Recent): Recent = match load(s, LEFT_OFF, MAX_LEF
         match left_place(bytes) {
             // It's the oldest place, so it goes at the end, not the front.
             // Only the apps are taken from `record`, which puts it first.
-            Some((p, f)) if !r.places.any(
+            Some((p, f)) if r.places.len < MAX_PLACES_KEPT && !r.places.any(
                 fun(q) = q.address == p.address && q.origin == p.origin,
             ) => {
                 let added = record(r, p, f);

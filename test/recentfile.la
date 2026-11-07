@@ -1,7 +1,9 @@
 // The recent file: it round-trips, a hostile place breaks the file while a
 // bad icon is only dropped, and the older left-off file becomes a first
 // place. No guest, no display.
-import rapidkoi.data.recentfile { recent_file, read_recent, left_place };
+import rapidkoi.data.recentfile { recent_file, read_recent, left_place, with_left_off };
+import rapidkoi.data.store { store_at, save };
+import std.fs;
 import rapidkoi.window.recent { Place, Recent };
 import rapidkoi.data.remembered { Face };
 import cbor { Value, Entry, encode };
@@ -90,4 +92,31 @@ fun the_left_off_file_becomes_a_first_place() {
     assert_eq(p.title, Some("Shopping"));
     assert_eq(f.name, "Notes");
     assert_eq(left_place([1, 2, 3]).is_none(), true);
+}
+
+@test
+fun a_full_recent_list_takes_no_left_off_place() {
+    // The left-off place would be the oldest, and the list is already full.
+    let dir = "test/tmp/recentfile-full";
+    if fs.is_dir(dir) {
+        for name of fs.list_dir(dir).unwrap() {
+            fs.remove_file("{dir}/{name}").unwrap();
+        }
+    }
+    let s = store_at(dir);
+    let left = kv([
+        ("format", Value.int(1)),
+        ("kind", t("rapidkoi left-off")),
+        ("app", kv([("name", t("Counter")), ("path", t("counter.wasm"))])),
+    ]);
+    save(s, "left-off", encode(left)).unwrap();
+    let full = Recent {
+        places: range(0, 100).map(
+            fun(i: i64) = place("rapidkoi://notes.dafifi.net?note={i}", i),
+        ).collect(),
+        apps: [notes(None)],
+    };
+    let after = with_left_off(s, full);
+    assert_eq(after.places.len, 100);
+    assert_eq(read_recent(recent_file(after)).is_ok(), true);
 }
