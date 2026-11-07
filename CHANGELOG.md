@@ -9,6 +9,7 @@ Never deleted. Older entries are never modified.
 ## [Unreleased]
 
 ### Fixed
+- Saving back to one of your files writes through a temporary file with a random name, so a file already beside it is never renamed over yours, and looks at the file again just before replacing it: a change made by something else while the save was writing is no longer saved over.
 - `[publish] key` in `rapidkoi.toml` is read from the project's folder when it's relative, as every other path is. It was read from wherever the command ran, and `keygen`'s check that the key is outside the project never saw a relative path inside it, so `key = "keys/app.key"` put the secret key in the project.
 - `keygen` writes the key through a temporary file with a random name, so a file already beside the key's path is never written through or renamed into place. A key written at the same path at the same moment can still be replaced: `std.fs` has no rename that refuses to (DECISION-103).
 - An app's blobs are written owner-only from the start, as Rapidkoi's other files are.
