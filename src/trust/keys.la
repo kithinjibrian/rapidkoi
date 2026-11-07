@@ -7,7 +7,7 @@
  * Doesn't sign anything: std.crypto does, for `trust.index` and
  * `bundles.signing`.
  */
-import std.crypto { ed25519_keypair, ed25519_public, sha256 };
+import std.crypto { ed25519_keypair, ed25519_public, sha256, random_bytes };
 import std.fs;
 import cbor { Value, Entry, Limits, decode, encode };
 
@@ -81,9 +81,14 @@ fun keygen(host: string, path: string, project: string): Result<SecretKey, KeyEr
     // The file is made empty and set to owner-only before the secret goes
     // in, so nobody else can read the secret from it at any moment. It's
     // written beside the key's path and renamed into place, so the key file
-    // is either whole or absent.
-    let tmp = "{path}.tmp";
+    // is either whole or absent. Its name is random, so it's never a file
+    // already there, left by a crash or put there to catch the secret.
     let io = fun(e: string) = KeyError.Io(path, e);
+    let suffix = random_bytes(8).map_err(fun(e) = KeyError.Crypto(e.message()))?;
+    let tmp = "{path}.{hex(suffix)}.tmp";
+    if fs.exists(tmp) {
+        return Err(KeyError.Io(tmp, "it already exists"));
+    }
     write_bytes(tmp, []).map_err(io)?;
     fs.set_mode(tmp, OWNER_ONLY).map_err(io)?;
     write_bytes(tmp, file).map_err(io)?;

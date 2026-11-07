@@ -11,6 +11,7 @@
 import std.fs;
 import std.crypto { sha256 };
 import trust.keys { hex };
+import data.store { OWNER_FILE };
 
 /** Why a blob couldn't be stored, read or found; `blob_sentence` gives each one's sentence. */
 enum BlobError {
@@ -108,6 +109,10 @@ fun place(folder: string, bytes: u8[]): Result<u8[], BlobError> {
     // `data.queries` runs an app's writes one at a time, so one temporary
     // name per hash can't collide. One a crash left behind is swept.
     let tmp = "{folder}/.tmp-{name}";
+    // Owner-only before the bytes go in, as every file Rapidkoi keeps is:
+    // an app's blobs are its data, for nobody else on this computer.
+    write_bytes(tmp, []).map_err(BlobError.Disk)?;
+    fs.set_mode(tmp, OWNER_FILE).map_err(BlobError.Disk)?;
     write_bytes(tmp, bytes).map_err(BlobError.Disk)?;
     fs.sync(tmp).map_err(BlobError.Disk)?;
     fs.rename(tmp, at).map_err(BlobError.Disk)?;

@@ -40,9 +40,25 @@ fun keygen_leaves_only_the_key() {
     // back yet, so the 0600 itself is left to std's own tests.
     let path = fresh("keys-only.key");
     keygen("a.example", path, "/elsewhere").unwrap();
-    assert_eq((fs.is_file(path), fs.exists("{path}.tmp")), (true, false));
+    let left = fs.list_dir("test/tmp").unwrap().filter(
+        fun(n: string) = n.starts_with("keys-only.key.") && n.ends_with(".tmp"),
+    );
+    assert_eq((fs.is_file(path), left.len), (true, 0));
     assert_eq(read_secret(path, "a.example").is_ok(), true);
     fs.remove_file(path).unwrap();
+}
+
+@test
+fun keygen_leaves_a_file_beside_the_key_alone() {
+    // A file already beside the key's path, left by a crash or put there
+    // by someone else, is never written through or replaced.
+    let path = fresh("keys-beside.key");
+    write_bytes("{path}.tmp", [7]).unwrap();
+    keygen("a.example", path, "/elsewhere").unwrap();
+    assert_eq(read_bytes("{path}.tmp").unwrap(), [7]);
+    assert_eq(read_secret(path, "a.example").is_ok(), true);
+    fs.remove_file(path).unwrap();
+    fs.remove_file("{path}.tmp").unwrap();
 }
 
 @test

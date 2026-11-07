@@ -457,6 +457,18 @@ Its first use is sync: what earlier entries call "the relay" (DECISION-068 to 07
 
 ## DEFERRED — Acknowledged, not yet needed
 
+### DECISION-103 — keygen can't put its key in place only if none is there (lughac)
+
+**Status:** deferred (requested: `docs/specs/lugha-fs-no-replace.md`)
+**Raised:** 2026-11-07, from the comment rewrite: `keygen` checks that no key is at its path, then renames its new key into place, and `fs.rename` replaces whatever is there
+**Revisit when:** `std.fs` can rename or create a file only when nothing is at the destination; then `keygen` uses it and reports `Exists` when it fails.
+
+**Question:** a key written at the path between `keygen`'s check and its rename would be replaced and lost. Closing the gap needs an exclusive create or a no-replace rename, which `std.fs` doesn't have.
+
+**Meanwhile:** not worked around. The window is the time between one `fs.exists` and one `fs.rename` in a command the developer runs by hand, so it needs two `keygen`s for the same path at once. The temporary file's name is random, so a file already beside the key is never written through or renamed into place.
+
+---
+
 ### DECISION-099 — An inert page's buttons keep their shortcuts (kivuli)
 
 **Status:** deferred (requested: `docs/specs/kivuli-requests.md` § 18)
