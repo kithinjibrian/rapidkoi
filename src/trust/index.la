@@ -31,9 +31,9 @@ struct Index {
     /** The app's host. */
     host: string,
     /**
-     * Goes up by one with each version added or withdrawn; -1 when a read
-     * index doesn't give it. `trust.verify` refuses an index whose sequence
-     * is lower than one already seen.
+     * Goes up by one with each version added or withdrawn, from 0.
+     * `trust.verify` refuses an index whose sequence is lower than one
+     * already seen.
      */
     sequence: i64,
     /** The version people get when their link names none. */
@@ -114,11 +114,11 @@ fun sign_index(ix: Index, key: SecretKey): Result<u8[], IndexError> {
 
 /**
  * Reads a signed index, checking its signature with `key` before decoding
- * its body, and that it's for `host`. A missing sequence reads as -1 and a
- * missing current version as "". Version names aren't checked.
+ * its body, and that it's for `host`. A missing current version reads as
+ * "". Version names aren't checked.
  *
- * @returns `Err(Unreadable)` when the file or its body can't be decoded or
- *     lacks a field; `Err(BadSignature)` when the signature doesn't check;
+ * @returns `Err(Unreadable)` when the file or its body can't be decoded,
+ *     lacks a field, or its sequence isn't a whole number from 0; `Err(BadSignature)` when the signature doesn't check;
  *     `Err(WrongHost)` when it's for another host
  */
 fun read_index(bytes: u8[], key: u8[], host: string): Result<Index, IndexError> {
@@ -146,6 +146,14 @@ fun read_index(bytes: u8[], key: u8[], host: string): Result<Index, IndexError> 
     if found != host {
         return Err(IndexError.WrongHost(found, host));
     }
+    // The sequence is what stops an old index being replayed, so without
+    // one the index can't be checked.
+    let sequence = match b.get("sequence").and_then(fun(n: Value) = n.as_i64()) {
+        Some(n) if n >= 0 => n,
+        _ => {
+            return Err(bad("its sequence isn't a whole number"));
+        }
+    };
     let mut versions: Version[] = [];
     for v of b.get("versions").map(fun(a: Value) = a.as_array().unwrap_or([])).unwrap_or([]) {
         versions.push(Version {
@@ -157,7 +165,7 @@ fun read_index(bytes: u8[], key: u8[], host: string): Result<Index, IndexError> 
     }
     Ok(Index {
         host: found,
-        sequence: b.get("sequence").map(fun(n: Value) = n.as_i64().unwrap_or(-1)).unwrap_or(-1),
+        sequence: sequence,
         current: text(b, "current").unwrap_or(""),
         versions: versions,
     })

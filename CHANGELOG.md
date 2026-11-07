@@ -9,6 +9,7 @@ Never deleted. Older entries are never modified.
 ## [Unreleased]
 
 ### Fixed
+- A site index with no sequence number, or one that isn't a whole number, is refused as unreadable, saying so. It was read as -1 and refused as "an older index than one already seen", even on first use.
 - A site's key change is followed by every change its old key signed: when the old key had approved a change that went nowhere before the real one, the real one was refused as "changed without its old key's approval".
 - Forget removes all of an app's settings, as its dialog says: its permission settings, Use my colours and text size, and Show in Recent stayed behind. A signed app's settings are now kept by its host and first key (DECISION-102), so apps at one address no longer share them and Forget removes only that app's. The people file is format 6: a signed app's settings saved by host alone go back to their defaults once.
 - The apps, widgets and trust files had the same fault: your apps past about 300, widget cards past about 160, or trust entries past about 9,400 (and the trust file past 1 MB, about 5,000 entries) set the whole file aside as broken at launch. Each now counts every item, and the trust file may be 8 MB.
