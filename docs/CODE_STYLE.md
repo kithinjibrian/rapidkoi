@@ -1,9 +1,11 @@
 # Code Style — rapidkoi
 
-Documentation rules for all `.la` code in this project.
+Documentation rules for all of Rapidkoi's own code: the Lugha in `src/` and `test/`, the built-in apps' Rust in `guest/rust/`, and the shell scripts.
 Read this before writing any function, type, or module.
 
-Formatting is not a style choice: `lughac fmt` decides it. Run it, and don't argue with it.
+Formatting is not a style choice: `lughac fmt` decides it for Lugha, `rustfmt` for Rust. Run it, and don't argue with it.
+
+`./scripts/check-comments.sh` lists any comment that names history or a document, in all three.
 
 Rapidkoi is a program, not a library: nothing is `public`. An item with no keyword is visible to the whole package, `test/` included; `public` only exposes it to other packages, and none import Rapidkoi. `private` marks a helper only its own module may use.
 
@@ -92,6 +94,15 @@ Don't list imports or importers: the imports and a search already say that, and 
 A comment may name another module or function when that's where the rest of the story lives: "Starting one again from saved state is `window.restarts`." Write it as an import would, in backticks: `` `window.tabs` ``, `` `saving.persist` ``. Never a file path.
 
 Don't use pointers to list who calls what.
+
+---
+
+## Rust and scripts
+
+The same rules, in each language's own form:
+
+- **Rust:** `//!` is the module header, `///` a doc comment, `//` an inline comment. Point at Rust modules or Rapidkoi's modules by name in backticks.
+- **Shell scripts:** a `#` header under the `#!` line says what the script does, where to run it from, and what to do after. Inline `#` comments say why, as `//` comments do.
 
 ---
 
