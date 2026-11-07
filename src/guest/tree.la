@@ -1,12 +1,11 @@
 /**
- * Screens (contract 7; boxes, texts and styles since PRP-037), pure: a
- * `view` result read into boxes, texts and typing boxes, each with its
- * style (`guest.styles`) and what it is (`guest.roles`). Limited by the
- * bytes, the node count and depth, and each string. Any other kind is shown
- * as unsupported, its subtree still counted.
+ * Reading what an app's `view` returns into a screen of boxes, texts,
+ * typing boxes, sliders and pictures, with no I/O. The screen is limited
+ * by its bytes, its node count and depth, and each string. Any other kind
+ * of node is shown as unsupported, its subtree still counted.
  *
- * Depends on: cbor, guest.nodes, guest.limits, guest.props, guest.styles, guest.roles, guest.pictures
- * Used by: guest.running
+ * Doesn't read styles or roles itself: that's `guest.styles` and
+ * `guest.roles`.
  */
 import cbor { Value, Limits, decode };
 import guest.notifyasks { fields_of };
@@ -44,15 +43,11 @@ import guest.roles { read_facts };
 const MAX_LINES: i64 = 20;
 
 /**
- * Decodes a screen and its title.
+ * Decodes what the guest's `view` returned into a screen and its title.
  *
- * @param bytes what the guest's `view` returned
  * @returns the tree and the root's optional `title`; `Err(TooLong)` over
- *     `MAX_VIEW`, `Err(Decode)` for bad CBOR or a decoder limit,
+ *     `MAX_VIEW` bytes, `Err(Decode)` for bad CBOR or a decoder limit,
  *     `Err(Invalid)` for a node, style or role breaking the contract
- *
- * Example:
- *     read_tree(bytes)?.root
  */
 fun read_tree(bytes: u8[]): Result<Described, ContractError> {
     if bytes.len > MAX_VIEW {
@@ -81,8 +76,8 @@ fun read_tree(bytes: u8[]): Result<Described, ContractError> {
 
 /**
  * One node and its subtree, counted in `count`; paths read `root > box >
- * text[1]`. `seen` is the picture sources so far (PRP-047); `scrolling`
- * is which ways the boxes around it already scroll.
+ * text[1]`. `seen` is the picture sources so far, and `scrolling` is which
+ * ways the boxes around it already scroll.
  */
 fun node(
     v: Value,
@@ -122,16 +117,16 @@ fun node(
         }
     };
     if kind == "box" {
-        // Where Rapidkoi draws its own into a built-in app (PRP-073); only
-        // those may place one (`window.tabs`).
+        // A slot is where Rapidkoi draws its own widgets into one of its
+        // own apps. `window.tabs` stops any other app that places one.
         if let Some(name) = given.get("slot") {
             return match name {
                 Text("widgets") if v.get("children").is_none() => Ok(Node.Slot("widgets")),
                 _ => Err(invalid(here, "slot must be \"widgets\", on a box with no children")),
             };
         }
-        // A place to open in a widget's card (PRP-074): its fields, as a
-        // card's own are; `guest.cards` allows it in a card only.
+        // A place to open from a widget's card, read as a card's own fields
+        // are. `guest.cards` allows it only inside a card.
         let place = match given.get("open") {
             None => None,
             Some(fields) => {
@@ -149,7 +144,8 @@ fun node(
         };
         let look = read_style(given.get("style"), here)?;
         let facts = read_facts(given, here)?;
-        // A scroll inside one that scrolls the same way never scrolls: say so (PRP-046).
+        // A box inside one that scrolls the same way would never scroll,
+        // so the app is told instead of the box silently not moving.
         if let Some(a) = look.scroll {
             if overlaps(scrolling, a) {
                 return Err(
@@ -208,7 +204,7 @@ fun node(
             placeholder: optional_text(given, "placeholder", here)?,
             label: label,
             lines: lines,
-            // No `on_change` means disabled, as before (DECISION-016).
+            // No `on_change` means disabled, as for any node with no handler.
             on_change: given.get("on_change"),
             on_submit: given.get("on_submit"),
         };
@@ -231,9 +227,9 @@ fun node(
 }
 
 /**
- * What a right-click on a box does: its `on_context` message (PRP-070) or
- * its `menu` (PRP-071). Both is refused here, since kivuli would stop the
- * whole shell on a node with both.
+ * What a right-click on a box does: send its `on_context` message or show
+ * its `menu`. Both is refused here, since kivuli would stop the whole shell
+ * on a node with both.
  */
 fun read_context(given: Value, here: string): Result<Option<Context>, ContractError> = match (
     given.get("on_context"),
@@ -284,8 +280,8 @@ fun read_choice(e: Value, here: string): Result<Choice, ContractError> {
 }
 
 /**
- * A text's parts (PRP-053): strings, names and moments, at most `MAX_PARTS`;
- * each moment whole milliseconds within years 1 to 9999.
+ * A text's parts: strings, names and moments, at most `MAX_PARTS`; each
+ * moment is whole milliseconds within years 1 to 9999.
  */
 fun read_parts(v: Value, here: string): Result<Part[], ContractError> {
     let items = match v {
@@ -399,13 +395,13 @@ fun tally(v: Value, here: string, depth: i64, count: Ref<i64>): Result<(), Contr
     Ok(())
 }
 
-/** The farthest a slider's ends may be from 0 (PRP-075). */
+/** The farthest a slider's ends may be from 0. */
 const MAX_SLIDER: i64 = 1_000_000;
 
 /**
- * A slider's props (PRP-075): whole `min` < `max` within ±1,000,000, a
- * whole `value` held to them, a `step` of at least 1 (1 unless said), and
- * a `label` of 1 to `MAX_LABEL` bytes; anything else stops the app.
+ * A slider's props: whole `min` < `max` within ±1,000,000, a whole `value`
+ * held to them, a `step` of at least 1 (1 when left out), and a `label` of
+ * 1 to `MAX_LABEL` bytes. Anything else stops the app.
  */
 fun sliding(given: Value, here: string): Result<Sliding, ContractError> {
     let bad = invalid(here, "This app drew a slider Rapidkoi can't show");

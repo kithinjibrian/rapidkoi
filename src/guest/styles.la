@@ -1,13 +1,12 @@
 /**
- * Apps' styles (PRP-037), pure: an app's `style` map read into a
- * checked `Look`. Every value is hostile input, so each is held to its
- * kind and range, and a bad one stops the app with why. An unknown key is
- * ignored, so a later contract can add keys. Rapidkoi's names are kept as
- * names: `ui.paint` resolves them when drawing, so the app never learns
- * their values.
+ * Reading an app's `style` map into a checked `Look`, with no I/O. Every
+ * value is hostile input, so each is held to its kind and range, and a bad
+ * one stops the app with a sentence saying why. An unknown key is ignored,
+ * so a later contract can add keys.
  *
- * Depends on: cbor, guest.nodes, guest.gradients
- * Used by: guest.tree
+ * Doesn't resolve Rapidkoi's colour, spacing and size names: they're kept
+ * as names, and `ui.paint` resolves them when drawing, so the app never
+ * learns their values.
  */
 import cbor { Value, Entry };
 import guest.nodes { Look, Colour, Measure, TextSize, Direction, Place, ContractError, Axis, Spot };
@@ -22,7 +21,7 @@ const MAX_SIZE: i64 = 4096;
 /** The largest gap, padding or corner, in pixels. */
 const MAX_SPACE: i64 = 256;
 
-/** Rapidkoi's colour names (`themes.la` gives their values). */
+/** Rapidkoi's colour names, whose values come from `ui.themes`. */
 const COLOUR_NAMES: string[] = [
     "background",
     "surface",
@@ -33,19 +32,15 @@ const COLOUR_NAMES: string[] = [
     "border",
     "danger",
     "on_danger",
-    // A warning that isn't an error: amber, never the brand's orange (PRP-076).
+    // A warning that isn't an error: amber, so it isn't mistaken for the
+    // brand's orange.
     "caution",
 ];
 
 /** The states a style can have a look for. */
 const STATES: string[] = ["hover", "pressed", "focus", "disabled", "checked"];
 
-/**
- * The look of a node with no style: a column, nothing set.
- *
- * Example:
- *     plain()
- */
+/** The look of a node with no style: a column, nothing set. */
 fun plain(): Look = Look {
     direction: Direction.Column,
     gap: None,
@@ -79,14 +74,10 @@ fun plain(): Look = Look {
 };
 
 /**
- * Reads a node's `style`.
+ * Reads a node's `style`, if it has one; `here` is the node's path, for
+ * errors.
  *
- * @param v the node's `style`, if it has one
- * @param here the node's path, for errors
  * @returns the look; `Err(Invalid)` naming the key and what it must be
- *
- * Example:
- *     read_style(props.get("style"), "root > box[1]")?
  */
 fun read_style(v: Option<Value>, here: string): Result<Look, ContractError> = match v {
     None => Ok(plain()),
@@ -164,7 +155,8 @@ fun look(entries: Entry[], here: string, at: string, top: bool): Result<Look, Co
                 ..l,
             };
         } else if key == "scroll" {
-            // A hover or pressed look can't change what scrolls: only the box's own.
+            // Only the box's own look may scroll: a hover or pressed look
+            // can't change what scrolls.
             if !top {
                 return Err(bad(here, "{name} only goes on a box's own look"));
             }
@@ -292,7 +284,7 @@ fun look(entries: Entry[], here: string, at: string, top: bool): Result<Look, Co
         } else if key == "size" {
             l = Look { size: Some(text_size(v, here, name)?), ..l };
         }
-        // Any other key: a later contract's, ignored.
+        // Any other key may belong to a later contract, so it's ignored.
     }
     Ok(l)
 }
@@ -308,7 +300,7 @@ fun space(v: Value, here: string, name: string): Result<Measure, ContractError> 
     },
 };
 
-/** A layer's place on its base (contract 10). */
+/** A layer's place on the box it's layered over. */
 fun spot(v: Value, here: string, name: string): Result<Spot, ContractError> = match v.as_text() {
     Some("top_start") => Ok(Spot.TopStart),
     Some("top") => Ok(Spot.Top),

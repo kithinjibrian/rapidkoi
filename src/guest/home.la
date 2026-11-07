@@ -1,13 +1,12 @@
 /**
- * What the new tab reads (PRP-030), pure: your pins, your recent places
- * (PRP-062) and your last session, as the `pins`, `recent` and `session`
- * answers, and what `open_pin` and `open_recent` open (`left_off` and
- * `continue` answer from the newest place until the next contract), and
- * your notifications (PRP-065). Names, places (a host, or a file's name alone), icons
- * and a screen title: never a path, state, keys or trust.
+ * What the new tab reads, pure: your pins, your recent places, your last
+ * session and your notifications, as the `pins`, `recent`, `session` and
+ * `notifications` answers, and what `open_pin` and `open_recent` open.
+ * `left_off` and `continue` still answer from the newest recent place,
+ * until the next contract version drops them.
  *
- * Depends on: cbor, guest.limits, net.address, window.window, window.tabs, window.actions, window.notifications
- * Used by: guest.effects, guest.noticeanswers
+ * It gives names, places (a host, or a file's name alone), icons and a
+ * screen title: never a path, state, keys or trust.
  */
 import cbor { Value, Entry };
 import guest.limits { MAX_PLACES };
@@ -23,9 +22,6 @@ import window.actions { Msg };
 /**
  * Returns where an app lives, as the new tab may show it: a site's host,
  * or a local app's file name without its folders.
- *
- * Example:
- *     place_of("rapidkoi://quote.dafifi.net")
  */
 fun place_of(path: string): string {
     if is_address(path) {
@@ -40,9 +36,6 @@ fun place_of(path: string): string {
 /**
  * Returns the `pins` answer: up to `MAX_PLACES` maps `{name, place, icon}`,
  * in the sidebar's order.
- *
- * Example:
- *     pins_of(m)
  */
 fun pins_of(m: Model): Value {
     let mut out: Value[] = [];
@@ -57,11 +50,8 @@ fun pins_of(m: Model): Value {
 
 /**
  * Returns the `left_off` answer: your newest recent place as
- * `{name, place, icon, title?}`, or null (DECISION-044; the ask goes at the
- * next contract version).
- *
- * Example:
- *     left_off_of(m)
+ * `{name, place, icon, title?}`, or null. The ask goes at the next
+ * contract version.
  */
 fun left_off_of(m: Model): Value = match m.recent.places.len {
     0 => Value.Null,
@@ -71,15 +61,11 @@ fun left_off_of(m: Model): Value = match m.recent.places.len {
 };
 
 /**
- * Returns the `recent` answer (PRP-062): `{places: [...]}`, newest first and
- * at most `MAX_PLACES`, each app once by its newest place (the owner,
- * 2026-11-02), each `{name, place, icon, address, title?, seen, colors}`
- * (`colors.primary`, PRP-063).
- * The address is as the address box shows it: a site's link, or a file's
- * name, never its folders.
- *
- * Example:
- *     recent_of(m)
+ * Returns the `recent` answer: `{places: [...]}`, newest first and at most
+ * `MAX_PLACES`, each app once by its newest place, each
+ * `{name, place, icon, address, title?, seen, colors}` with the app's
+ * primary colour as `colors.primary`. The address is as the address box
+ * shows it: a site's link, or a file's name, never its folders.
  */
 fun recent_of(m: Model): Value {
     let mut out: Value[] = [];
@@ -110,13 +96,10 @@ fun address_shown(link: string): string = if is_address(link) {
 };
 
 /**
- * Returns the `notifications` answer (PRP-065): `{unread, items: [...]}`,
+ * Returns the `notifications` answer: `{unread, items: [...]}`,
  * unread first, then newest first, at most `MAX_PLACES`, each
  * `{kind, name, place, icon, text, address, sent, read}`. The app's name
  * and icon are Rapidkoi's, from the app that sent it.
- *
- * Example:
- *     notifications_of(m)
  */
 fun notifications_of(m: Model): Value {
     let mut out: Value[] = [];
@@ -146,9 +129,6 @@ fun notifications_of(m: Model): Value {
 /**
  * Returns what `open_recent(index)` opens: that place as your places are
  * now, a fresh window at its address; nothing when there's no such place.
- *
- * Example:
- *     recent_msg(m, 0)
  */
 fun recent_msg(m: Model, index: i64): Option<Msg> {
     let places = listed(m);
@@ -160,8 +140,9 @@ fun recent_msg(m: Model, index: i64): Option<Msg> {
 }
 
 /**
- * A place's app's primary colour (PRP-063): the one it names, else the
- * palette's for it, as the dock gives it (by its first key, else its name).
+ * A place's app's primary colour: the one the app names, else the
+ * palette's colour for it, picked as the dock picks it (by its first key,
+ * else its name).
  */
 fun primary_of(m: Model, p: Place): string {
     for a of m.recent.apps {
@@ -188,9 +169,6 @@ fun listed(m: Model): Place[] {
 /**
  * Returns what `open_pin(index)` opens: your pin at `index` as the pins
  * are now, or nothing when there's no such pin.
- *
- * Example:
- *     pin_msg(m, 0)
  */
 fun pin_msg(m: Model, index: i64): Option<Msg> = if index >= 0 && index < m.pinned.len {
     Some(Msg.OpenPinned(m.pinned[index].path, m.pinned[index].origin))
@@ -199,22 +177,15 @@ fun pin_msg(m: Model, index: i64): Option<Msg> = if index >= 0 && index < m.pinn
 };
 
 /**
- * Returns what `continue` does: opens your newest recent place
- * (DECISION-044; the ask goes at the next contract version), or nothing.
- *
- * Example:
- *     continue_msg(m)
+ * Returns what `continue` does: opens your newest recent place, or
+ * nothing. The ask goes at the next contract version.
  */
 fun continue_msg(m: Model): Option<Msg> = recent_msg(m, 0);
 
 /**
- * Returns the `session` answer (PRP-035): how many windows the last
- * session had and the apps they were of, each once as `{name, place, icon}`
- * (PRP-060: the name the session kept, else its place), or null when
- * there's none to restore.
- *
- * Example:
- *     session_of(m)
+ * Returns the `session` answer: how many windows the last session had and
+ * the apps they were of, each once as `{name, place, icon}` (the name the
+ * session kept, else its place), or null when there's none to restore.
  */
 fun session_of(m: Model): Value = match m.previous {
     Some(o) if o.tabs.len > 0 => {
@@ -239,8 +210,8 @@ fun session_of(m: Model): Value = match m.previous {
 };
 
 /**
- * One place's fields. Its icon is named for Rapidkoi to draw (`icon:PLACE`,
- * PRP-060), never sent: the new tab shows it without ever holding it.
+ * One place's fields. Its icon is named for Rapidkoi to draw
+ * (`icon:PLACE`), never sent: the new tab shows it without ever holding it.
  */
 fun fields(name: string, path: string, title: Option<string>): Entry[] {
     let place = place_of(path);

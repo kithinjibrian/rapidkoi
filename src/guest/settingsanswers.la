@@ -1,17 +1,16 @@
 /**
- * Answering Settings (PRP-075, DECISION-100): `you` gives the name every
- * app shows and the apps you're signed in to, each with the name it sees,
- * when you first opened it and your public key for it; `publishers` gives
- * the keys you trust, one per app, each as its fingerprint, with when it
- * was first trusted, the apps it signs and how many times it rotated; `set_name` changes the name
- * every app shows. Public facts only: the master secret never leaves the
- * shell. Whether the app may ask is `guest.needs`' question; a blocked
- * read is answered with nothing in it, and a blocked change changes
- * nothing. Also the master secret's one reader (`secret`), shared with
- * `guest.effects`' sign-in.
+ * Answers Settings' asks. `you` gives the name every app shows and the
+ * apps you're signed in to, each with the name it sees, when you first
+ * opened it and your public key for it. `publishers` gives the keys you
+ * trust, one per app, each as its fingerprint, with when it was first
+ * trusted, the apps it signs and how many times it rotated. `set_name`
+ * changes the name every app shows.
  *
- * Depends on: cbor, std.crypto, people.identity, people.people, people.account, trust.verify, trust.keys, window.window, window.yourapps, window.notices, guest.nodes, guest.home
- * Used by: guest.effects
+ * Only public facts go out: the master secret never leaves the shell.
+ * Whether the app may ask is `guest.needs`' question; a blocked read is
+ * answered with nothing in it, and a blocked change changes nothing. This
+ * module is also the master secret's one reader (`secret`), shared with
+ * `guest.effects`' sign-in.
  */
 import cbor { Value, Entry };
 import std.crypto { equal };
@@ -33,17 +32,13 @@ const MAX_LISTED: i64 = 256;
 /**
  * Answers one Settings ask.
  *
- * @param m the window
  * @param ask a `You`, `Publishers` or `SetName`
  * @param grant whether the app may (`guest.needs`)
- * @returns the window (the secret read, or the name changed), and the answer for a read
- *
- * Example:
- *     answer_settings(m, Effect.You(msg), true)
+ * @returns the window (with the secret read, or the name changed), and the answer for a read
  */
 fun answer_settings(m: Model, ask: Effect, grant: bool): (Model, Option<Value>) = match ask {
     You(_) => {
-        // Blocked: no name and no apps, and the secret isn't read.
+        // A blocked app learns no name and no apps, and the secret isn't even read.
         if !grant {
             return (
                 m,
@@ -70,9 +65,6 @@ fun answer_settings(m: Model, ask: Effect, grant: bool): (Model, Option<Value>) 
  * signed in to as `{name, place, icon, first, last, since, key}`, in the
  * order you first met them, at most 256. `key` is your public key for it
  * as its fingerprint, as the shield and ⚙ show it, or empty without the master secret.
- *
- * Example:
- *     you_of(m, Some(mm))
  */
 fun you_of(m: Model, mm: Option<Master>): Value {
     let mut apps: Value[] = [];
@@ -87,7 +79,7 @@ fun you_of(m: Model, mm: Option<Master>): Value {
             Value.Map([
                 entry("name", Value.Text(app.map(fun(a: App) = a.face.name).unwrap_or(x.host))),
                 entry("place", Value.Text(place)),
-                // Named for Rapidkoi to draw, never sent (PRP-060).
+                // The icon is named for Rapidkoi to draw, never sent, so the app never holds it.
                 entry("icon", Value.Text("icon:{place}")),
                 entry("first", Value.Text(first)),
                 entry("last", Value.Text(last)),
@@ -100,7 +92,7 @@ fun you_of(m: Model, mm: Option<Master>): Value {
         entry("first", Value.Text(m.people.first)),
         entry("last", Value.Text(m.people.last)),
         entry("apps", Value.Array(apps)),
-        // Whether the words are written down (PRP-076): never a word.
+        // Only whether the backup words are written down: never a word of them.
         entry("backed_up", Value.Bool(backed_up(m))),
     ])
 }
@@ -109,9 +101,6 @@ fun you_of(m: Model, mm: Option<Master>): Value {
  * Returns the `publishers` answer: `{items: [...]}`, one per app's key
  * (its latest), newest first, each `{host, key, since, signs, rotations}`,
  * at most 256.
- *
- * Example:
- *     publishers_of(m)
  */
 fun publishers_of(m: Model): Value {
     // Each app once, by host and first key, in the order first met.
@@ -162,10 +151,8 @@ fun publishers_of(m: Model): Value {
 
 /**
  * Changes the name every app shows, as ⚙'s Name page for every app does
- * (`people.account`); `settingsasks` held each part to 64 characters.
- *
- * Example:
- *     named(m, "Ada", "Lovelace")
+ * (`people.account`). `settingsasks` has already held each part to 64
+ * characters.
  */
 fun named(m: Model, first: string, last: string): Model {
     let mut p = m.people;
@@ -176,11 +163,8 @@ fun named(m: Model, first: string, last: string): Model {
 
 /**
  * The master secret: cached in the model, else read or made in the store
- * (none without one). Reading it is the data folder's own small file, so it
- * happens in `update` (CLAUDE.md's exceptions), as sign-in always has.
- *
- * Example:
- *     let (held, mm) = secret(m);
+ * (none without a store). It is one of Rapidkoi's own small files in its
+ * data folder, so `update` may read it.
  */
 fun secret(m: Model): (Model, Option<Master>) {
     if let Some(mm) = m.master {

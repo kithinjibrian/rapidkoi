@@ -1,16 +1,17 @@
 /**
- * Answering what apps ask for (PRP-011): their public key, sign-in
- * signatures over their verified host, and requests (PRP-012, through
- * `requests`). Only signed apps get keys and signatures, by their host and
- * origin key, and only while you're signed in to them; everything else is
- * answered with nothing. The new tab's asks (PRP-030: your pins, where you
- * left off, opening them) need the permission each names, which only an
- * app built into `./main` can hold; an app asking for one it didn't
- * declare is stopped. Each answer goes back through the app's `update`,
- * which may ask again, up to `MAX_ANSWERS` in a row.
+ * Answering what apps ask for, in order, one page at a time. Only signed
+ * apps get their public key and sign-in signatures, made from their host
+ * and origin key, and only while you're signed in to them; otherwise the
+ * answer is nothing. An ask that needs a permission is answered only if
+ * the app declared it, and as your setting for it says: allowed, blocked,
+ * or asked in a dialog first. An app asking for one it didn't declare is
+ * stopped. Each answer goes back through the app's `update`, which may ask
+ * again, up to `MAX_ANSWERS` in a row.
  *
- * Depends on: kivuli, people.identity, people.people, window.tabs, window.window, guest.contract, guest.home, guest.needs, bundles.permissions, ui.render, net.requests, guest.storing, guest.noticeanswers, guest.appanswers, guest.settingsanswers, guest.widgetanswers, window.actions
- * Used by: shell
+ * Requests, storage, notifications, All apps, Settings and widgets are
+ * answered by their own modules (`net.requests`, `guest.storing`,
+ * `guest.noticeanswers`, `guest.appanswers`, `guest.settingsanswers`,
+ * `guest.widgetanswers`); this one decides whether and when.
  */
 import people.identity { Master, master, public_key, sign_in };
 import people.people { Grant, person, setting_of, with_setting };
@@ -49,19 +50,15 @@ import people.access { key_of };
 import bundles.bundle { Manifest };
 import net.network { Reply };
 
-/** The most answers in a row for one app before it's stopped: an app that keeps asking. */
+/** The most answers in a row for one app before it's stopped for asking too much. */
 const MAX_ANSWERS: i64 = 32;
 
 /**
- * Answers every tab's waiting effects. A fetch is answered later, when its
- * task's result arrives (`requests.arrive`), unless it's refused at once.
- *
- * @returns the model with each page past its answers (the master secret
- *     made or read on first need: a failure shows as the notice, and the
- *     app gets nothing), and the requests to send
- *
- * Example:
- *     answer_all(next)
+ * Answers every page's waiting asks, and returns the commands to send. A
+ * fetch is answered later, when its task's result arrives
+ * (`requests.arrive`), unless it's refused at once. The master secret is
+ * made or read the first time it's needed; if that fails, the window shows
+ * a notice and the app gets nothing.
  */
 fun answer_all(m: Model): (Model, Cmd<Msg>) {
     let mut at = m;
@@ -72,15 +69,15 @@ fun answer_all(m: Model): (Model, Cmd<Msg>) {
             slots.push(Slot.InTab(t.id));
         }
     }
-    // The new tab runs outside the tabs (PRP-027), and is answered too.
+    // The new tab's app isn't in any tab, so it needs its own slot.
     if m.newtab.map(fun(p: AppPage) = p.asks.len > 0).unwrap_or(false) {
         slots.push(Slot.NewTab);
     }
     for slot of slots {
         let (next, cmds) = answer_slot(at, slot);
         at = next;
-        // Only what does something: an answer with nothing to send (a
-        // notification's, an app list's) isn't a command to batch.
+        // Some answers have nothing to send, such as a notification's or an
+        // app list's, and those aren't worth batching.
         for c of cmds {
             match c {
                 Nothing => {}
@@ -136,18 +133,20 @@ fun answer_slot(m: Model, slot: Slot): (Model, Cmd<Msg>[]) {
             return (at, sends);
         }
         if answered >= MAX_ANSWERS {
-            // It keeps asking: stop it, like any app that won't settle.
+            // It keeps asking, so stop it, as any app that won't settle is.
             let why = "This app asked Rapidkoi for too many things at once";
             return (put(at, slot, fun(page: AppPage) = stop(page, why)), sends);
         }
         let ask = p.asks[0];
-        // Filling a widget it didn't declare stops it, as a permission does (PRP-073).
+        // Filling a widget it didn't declare stops it, as an undeclared
+        // permission does.
         if let Some(why) = undeclared(p, ask) {
             return (put(at, slot, fun(page: AppPage) = stop(page, why)), sends);
         }
         let mut grant = true;
         if let Some(wanted) = needed(ask) {
-            // Reaching for what it didn't declare stops it (the owner, session 166).
+            // An ask it didn't declare breaks the contract, so it stops the
+            // app as any other breach does.
             if !holds(p, wanted) {
                 let why = "This app asked for {words_of(wanted)} without declaring it";
                 return (put(at, slot, fun(page: AppPage) = stop(page, why)), sends);
@@ -157,14 +156,13 @@ fun answer_slot(m: Model, slot: Slot): (Model, Cmd<Msg>[]) {
                 Blocked => {
                     grant = false;
                 }
-                // Your answer first (PRP-031). One dialog at a time: until
-                // it's answered, this page's asks wait, and any other
-                // page's that need approval wait too.
+                // You answer first. There's one dialog at a time: until it's
+                // answered, this page's asks wait, and so do any other
+                // page's that need approval.
                 Ask => {
                     // Only the page in front asks you; one behind waits until
-                    // it's shown. Never over a card you're in, the settings
-                    // you may be changing: asked once it closes (the owner's
-                    // call, session 173).
+                    // it's shown. A card you're in may be the settings you're
+                    // changing, so the dialog waits until it closes.
                     let calm = at.panel.is_none() && at.shield.is_none();
                     if at.approval.is_none() && in_front(at, slot) && calm {
                         at = Model {
@@ -182,8 +180,8 @@ fun answer_slot(m: Model, slot: Slot): (Model, Cmd<Msg>[]) {
         }
         let (next, cmds) = answer_head(at, slot, p, grant);
         at = next;
-        // Only what does something: an answer with nothing to send (a
-        // notification's, an app list's) isn't a command to batch.
+        // Some answers have nothing to send, such as a notification's or an
+        // app list's, and those aren't worth batching.
         for c of cmds {
             match c {
                 Nothing => {}
@@ -196,10 +194,10 @@ fun answer_slot(m: Model, slot: Slot): (Model, Cmd<Msg>[]) {
 }
 
 /**
- * Answers a page's first ask and moves on to the rest: `grant` false
- * answers a permission's ask as blocked (pins `[]`, nothing left off,
- * nothing opened). An answer may ask again: those come after the ones
- * still waiting.
+ * Answers a page's first ask and leaves the rest waiting. With `grant`
+ * false, a permission's ask is answered as blocked: no pins, nothing left
+ * off, nothing opened. Anything the answer makes the app ask comes after
+ * the asks already waiting.
  */
 fun answer_head(m: Model, slot: Slot, p: AppPage, grant: bool): (Model, Cmd<Msg>[]) {
     let mut sends: Cmd<Msg>[] = [];
@@ -218,27 +216,24 @@ fun answer_head(m: Model, slot: Slot, p: AppPage, grant: bool): (Model, Cmd<Msg>
             // The new tab has no server of its own to reach.
             NewTab => (m, Some(reply(Reply.Failed("The new tab can't make requests"))), msg),
         },
-        // Its own data and the person's files (PRP-041, PRP-054, PRP-056): `storing`'s.
+        // The app's own data and the person's files.
         Sql(msg, _) | SqlBatch(msg, _) | BlobGet(msg, _) | BlobList(msg, _) | FileOpen(msg, _) | FileSave(msg, _, _) | FileSaveAs(msg, _) => {
             let (held, now, send) = storing.ask(m, tab_of(slot), ask);
             sends.push(send);
             (held, now, msg)
         }
-        // Notifications (PRP-065): `noticeanswers`'.
         Notify(msg, _, _, _) | Withdraw(msg, _) | Notifications(msg) | OpenNotification(msg, _) | DismissNotification(msg, _) => {
             let (held, now, send) = answer_notice(m, p, ask, grant);
             sends.push(send);
             (held, now, msg)
         }
-        // Widgets (PRP-073): `widgetanswers`'; checked as declared above.
+        // Whether it declared the widget was checked in `answer_slot`.
         Widget(msg, _, _, _, _) => (answer_widget(m, p, ask), None, msg),
-        // All apps (PRP-067): `appanswers`'.
         Apps(msg) | OpenApp(msg, _) | PinApp(msg, _) | UnpinApp(msg, _) | AppInfo(msg, _) | ForgetApp(msg, _) => {
             let (held, now, send) = answer_app(m, p, ask, grant);
             sends.push(send);
             (held, now, msg)
         }
-        // Settings (PRP-075): `settingsanswers`'.
         You(msg) | Publishers(msg) | SetName(msg, _, _) => {
             let (held, now) = answer_settings(m, ask, grant);
             (held, now, msg)
@@ -254,8 +249,8 @@ fun answer_head(m: Model, slot: Slot, p: AppPage, grant: bool): (Model, Cmd<Msg>
             }
             (m, None, msg)
         }
-        // Opening is the window's own message, after this update: one tab
-        // per app and the empty tab, as for a click (PRP-026).
+        // Opening is the window's own message, sent after this update, so
+        // it keeps one tab per app and reuses the empty tab, as a click does.
         OpenPin(msg, index) => {
             if grant {
                 if let Some(open) = pin_msg(m, index) {
@@ -273,18 +268,20 @@ fun answer_head(m: Model, slot: Slot, p: AppPage, grant: bool): (Model, Cmd<Msg>
             (m, None, msg)
         }
         Session(msg) => (m, Some(if grant { session_of(m) } else { Value.Null }), msg),
-        // Restoring is the window's own message, as opening is.
+        // Restoring is the window's own message too, for the same reason.
         RestoreSession(msg) => {
             if grant {
                 sends.push(Cmd.after(0, Msg.RestoreSession));
             }
             (m, None, msg)
         }
-        // Open to every app (PRP-038): three coarse values, never colours.
+        // Every app may read these: three coarse choices, never the colours.
         Preferences(msg) => (m, Some(prefs_value(m.prefs)), msg),
-        // Open to every app (PRP-053): UTC, rounded down to a second; nothing about place.
+        // Every app may read the time. It's UTC, rounded down to the second,
+        // so it says nothing about where the person is.
         Now(msg) => (m, Some(Value.int(time.now_ms() / 1000 * 1000)), msg),
-        // Only Rapidkoi's Settings app: applied at once; a bad one stops it.
+        // Only Rapidkoi's Settings app may change these. A change applies at
+        // once, and a bad one stops the app.
         SetPreference(msg, name, v) => {
             if !grant {
                 (m, None, msg)
@@ -297,12 +294,14 @@ fun answer_head(m: Model, slot: Slot, p: AppPage, grant: bool): (Model, Cmd<Msg>
                 }
             }
         }
-        // Your key given, not yet backed up: the reminder (PRP-076).
+        // Once an app has your key, remind you to back up your words if you
+        // haven't.
         Identity(msg) | Sign(msg, _) => {
             let (held, v) = respond(m, p, ask);
             (if v == Value.Null { held } else { reminded(held) }, Some(v), msg)
         }
-        // Rapidkoi's own card over the asking tab (PRP-076): the words never reach the app.
+        // Rapidkoi shows its own card over the asking tab, so the backup
+        // words never reach the app.
         BackupCard(msg, restore) => match tab_of(slot) {
             Some(id) if grant => (card(m, id, restore), None, msg),
             _ => (m, None, msg),
@@ -324,18 +323,10 @@ fun answer_head(m: Model, slot: Slot, p: AppPage, grant: bool): (Model, Cmd<Msg>
 }
 
 /**
- * Tells the page in front that something it may read changed while it
- * stayed there (`on_change`, PRP-031): your pins, your recent places (for
- * a permission it holds that isn't blocked), or one of its own permission
- * settings; for `read_you`, its backup card closing or who you are
- * changing (PRP-076). A page that just came to the front heard `on_resume` instead.
- *
- * @param before the model before this update
- * @param after the model after it
- * @returns `after`, the page in front told when something moved
- *
- * Example:
- *     tell_changes(m, next)
+ * Sends `on_change` to the page in front when something it may read
+ * changed while it stayed there: what one of its unblocked permissions
+ * reads, or one of its own permission settings. A page that just came to
+ * the front heard `on_resume` instead, so it isn't told.
  */
 fun tell_changes(before: Model, after: Model): Model {
     let id = match after.current {
@@ -367,19 +358,16 @@ fun tell_changes(before: Model, after: Model): Model {
     ) && before.notifications.items != after.notifications.items || reads(
         Permission.ReadApps,
     ) && apps_of(before) != apps_of(after) || reads(Permission.ReadYou) && (
-        // Rapidkoi's backup card closed over it, or who you are changed (PRP-076).
+        // Rapidkoi's backup card closed over it, or who you are changed.
         before.backup.is_some() && after.backup.is_none() || before.master != after.master
     );
     if moved { put(after, slot, changed) } else { after }
 }
 
 /**
- * Tells every running app the person's choices changed (`on_change`,
- * PRP-038): light or dark, contrast or text size. Any app may read them,
- * so every one is told, in front or not.
- *
- * Example:
- *     tell_prefs(m, next)
+ * Sends `on_change` to every running app when the person's choices changed:
+ * light or dark, contrast or text size. Any app may read them, so every one
+ * is told, in front or not.
  */
 fun tell_prefs(before: Model, after: Model): Model {
     if before.prefs == after.prefs {
@@ -399,16 +387,9 @@ fun in_front(m: Model, slot: Slot): bool = match slot {
 };
 
 /**
- * Carries out your answer to the approval dialog (PRP-031): answers the
- * waiting ask (Deny as blocked), and Always allow allows it from now on.
- * The asks after it are `answer_all`'s, as usual.
- *
- * @param m the model, its `approval` waiting
- * @param a your answer
- * @returns the model with the dialog closed; what answering it sends
- *
- * Example:
- *     approve(m, Answer.Once)
+ * Carries out your answer to the approval dialog: answers the waiting ask,
+ * as blocked for Deny, and for Always allow, allows it from now on. The
+ * asks after it are left for `answer_all`.
  */
 fun approve(m: Model, a: Answer): (Model, Cmd<Msg>) {
     let waiting = match m.approval {
@@ -447,7 +428,7 @@ fun respond(m: Model, p: AppPage, ask: Effect): (Model, Value) {
             return (m, Value.Null);
         }
     };
-    // Sign in off: a guest, every run (PRP-052).
+    // With sign-in off, the app sees you as a guest every time it runs.
     if !person(m.people, t.host, t.origin).signs_in {
         return (m, Value.Null);
     }
@@ -458,7 +439,8 @@ fun respond(m: Model, p: AppPage, ask: Effect): (Model, Value) {
             return (held, Value.Null);
         }
     };
-    // Past every key it had before it was forgotten (PRP-052).
+    // The generation moves past every key the app had before it was
+    // forgotten, so a forgotten app can't recognise you again.
     let g = match generation_for(m.people, mm, t.host, t.origin) {
         Ok(g) => g,
         Err(e) => {
@@ -487,5 +469,5 @@ fun find(m: Model, id: i64): Option<AppPage> {
     None
 }
 
-/** The window with no recent places: what an app refused them is answered. */
+/** The window with no recent places, which is how an app refused them is answered. */
 fun nowhere(m: Model): Model = Model { recent: no_recent(), ..m };

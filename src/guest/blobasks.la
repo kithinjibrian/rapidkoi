@@ -1,12 +1,11 @@
 /**
- * Blob asks (PRP-054), pure: a `blob_set` or `blob_delete` step of an
- * `sql_batch`, a `blob_get` and a `blob_list`, read and held to their
- * shapes before anything runs. Limits that depend on what's stored (the
- * app's total, its count, a blob's size) are `data.blobmap`'s: they fail
- * the call with a sentence rather than stopping the app.
+ * Reads blob asks and holds them to their shapes before anything runs: the
+ * `blob_set`, `blob_delete` and `blob_own` steps of an `sql_batch`, a
+ * `blob_get` and a `blob_list`. A badly shaped one stops the app.
  *
- * Depends on: cbor, guest.nodes, guest.limits
- * Used by: guest.sqlasks, guest.contract
+ * Pure. Limits that depend on what's stored (the app's total, its count of
+ * blobs, a blob's size) are `data.blobmap`'s: they fail the call with a
+ * sentence rather than stopping the app.
  */
 import cbor { Value };
 import guest.nodes { ContractError };
@@ -14,13 +13,10 @@ import guest.effectkinds { BatchStep, Owner, BlobRead };
 import guest.limits { MAX_BLOB_KEY, MAX_BLOB_PIECE, MAX_SQL_VALUE };
 
 /**
- * Reads a batch step that stores or removes a blob, or `None` when it's
- * neither (then it's a statement).
+ * Reads a batch step that stores, removes or gives an owner to a blob.
  *
- * @returns the step; `Err(Invalid)` for a bad key, missing bytes or a bad owner
- *
- * Example:
- *     blob_step_of(step)?
+ * @returns the step, or `None` when the step is a statement instead;
+ *     `Err(Invalid)` for a bad key, missing bytes, or a bad or missing owner
  */
 fun blob_step_of(e: Value): Result<Option<BatchStep>, ContractError> {
     if let Some(k) = e.get("blob_set") {
@@ -40,7 +36,8 @@ fun blob_step_of(e: Value): Result<Option<BatchStep>, ContractError> {
     if let Some(k) = e.get("blob_delete") {
         return Ok(Some(BatchStep.BlobDelete(key_of(k, "a blob_delete")?)));
     }
-    // An opened file's blob given its row (PRP-056): the owner is required here.
+    // This gives a blob already stored, such as one a file was opened into, an owner row,
+    // so unlike `blob_set` it means nothing without an owner.
     if let Some(k) = e.get("blob_own") {
         let key = key_of(k, "a blob_own")?;
         return match e.get("owner") {
@@ -52,13 +49,12 @@ fun blob_step_of(e: Value): Result<Option<BatchStep>, ContractError> {
 }
 
 /**
- * Reads a `blob_get`: its key, `from` (default 0) and `len` (default and
- * at most `MAX_BLOB_PIECE`), and the hash a later piece expects.
+ * Reads a `blob_get`: its key, `from` in bytes (0 when absent), `len` in
+ * bytes (`MAX_BLOB_PIECE` when absent, and cut to it when longer), and the
+ * hash a later piece expects.
  *
- * @returns the read; `Err(Invalid)` for a bad key, a negative number or a hash that isn't 32 bytes
- *
- * Example:
- *     blob_get_of(effect)?
+ * @returns the read; `Err(Invalid)` for a bad key, a negative number or a
+ *     hash that isn't 32 bytes
  */
 fun blob_get_of(e: Value): Result<BlobRead, ContractError> {
     let key = match e.get("key") {
@@ -86,12 +82,10 @@ fun blob_get_of(e: Value): Result<BlobRead, ContractError> {
 }
 
 /**
- * Reads a `blob_list`'s prefix: `""` (every key) when there's none.
+ * Reads a `blob_list`'s prefix, which is `""` (every key) when there's none.
  *
- * @returns the prefix; `Err(Invalid)` when it isn't text of at most `MAX_BLOB_KEY` bytes
- *
- * Example:
- *     blob_list_of(effect)?
+ * @returns the prefix; `Err(Invalid)` when it isn't text of at most
+ *     `MAX_BLOB_KEY` bytes
  */
 fun blob_list_of(e: Value): Result<string, ContractError> = match e.get("prefix") {
     None | Some(Null) => Ok(""),
@@ -99,7 +93,12 @@ fun blob_list_of(e: Value): Result<string, ContractError> = match e.get("prefix"
     Some(_) => Err(bad("a blob_list's prefix is text of at most {MAX_BLOB_KEY} bytes")),
 };
 
-/** A key: text of 1 to `MAX_BLOB_KEY` bytes, no control characters. */
+/**
+ * Reads a blob's key: text of 1 to `MAX_BLOB_KEY` bytes with no control
+ * characters. `what` names the ask in the error.
+ *
+ * @returns the key; `Err(Invalid)` when it isn't such text
+ */
 fun key_of(k: Value, what: string): Result<string, ContractError> {
     let key = match k {
         Text(s) => s,
@@ -110,14 +109,14 @@ fun key_of(k: Value, what: string): Result<string, ContractError> {
     if key.len == 0 || key.len > MAX_BLOB_KEY {
         return Err(bad("{what}'s key is 1 to {MAX_BLOB_KEY} bytes"));
     }
-    // A key is a name, never a path or a line: no control characters.
+    // A key is a name, never a path or a line, so it can't hold control characters.
     if key.to_bytes().any(fun(b: u8) = b < 32 || b == 127) {
         return Err(bad("{what}'s key has a control character"));
     }
     Ok(key)
 }
 
-/** An owner: `{table, key}`, a table's name and a primary key's value. */
+/** Reads an owner, `{table, key}`: a table's name and a value of its primary key. */
 fun owner_of(o: Value): Result<Owner, ContractError> {
     let table = match o.get("table") {
         Some(Text(t)) if t.len > 0 && t.len <= MAX_BLOB_KEY => t,
@@ -125,7 +124,8 @@ fun owner_of(o: Value): Result<Owner, ContractError> {
             return Err(bad("a blob_set's owner needs its table"));
         }
     };
-    // Whether the table exists, and its key's name, is the database's question.
+    // Only the app's database knows whether the table exists and what its key is called,
+    // so neither is checked here.
     let key = match o.get("key") {
         Some(Unsigned(n)) => Value.Unsigned(n),
         Some(Negative(n)) => Value.Negative(n),
@@ -138,7 +138,7 @@ fun owner_of(o: Value): Result<Owner, ContractError> {
     Ok(Owner { table: table, key: key })
 }
 
-/** A count of bytes: absent is `fallback`; it must be a whole number, 0 or more. */
+/** Reads a count of bytes, a whole number of 0 or more, or `fallback` when it's absent. */
 fun count_of(v: Option<Value>, name: string, fallback: i64): Result<i64, ContractError> = match v {
     None | Some(Null) => Ok(fallback),
     Some(n) => match n.as_i64() {

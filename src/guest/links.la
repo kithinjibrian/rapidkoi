@@ -1,12 +1,10 @@
 /**
- * Links (PRP-036), pure: reading which fields an app names for its address
- * and what kind each is (DECISION-056), reading their current values out of
- * its state, and setting a link's fields in a fresh state. A window's state
- * is a CBOR map with text keys; only simple values (numbers, text,
- * true/false) go in an address.
+ * Links, pure: which fields an app names for its address and what kind each
+ * is, their current values in its state, and setting a link's fields in a
+ * fresh state. A state is a CBOR map with text keys; only simple values
+ * (numbers, text, true or false) go in an address.
  *
- * Depends on: cbor, guest.nodes, guest.limits, net.address
- * Used by: guest.contract, guest.running, window.tabs
+ * Doesn't parse or write addresses: that's `net.address`.
  */
 import cbor { Value, Entry, Limits, decode, encode };
 import guest.nodes { ContractError };
@@ -16,15 +14,11 @@ import net.address { MAX_LINK_FIELDS, MAX_LINK_VALUE, name_ok };
 
 /**
  * Reads a result's `link`: absent keeps the address's fields, null clears
- * them, a list of field names sets them. Names may be paths into nested
- * fields (`editor.task`, PRP-039).
+ * them, and a list of field names sets them. A name may be a path into
+ * nested fields, such as `editor.task`.
  *
- * @param v the result's `link`, if it has one
- * @returns the change; `Err(Invalid)` for names that aren't text, a bad
- *     name, a name twice, or more than `MAX_LINK_FIELDS`
- *
- * Example:
- *     read_link(value.get("link"))?
+ * @returns the change; `Err(Invalid)` for a name that isn't text, a bad
+ *     name, a name given twice, or more than `MAX_LINK_FIELDS`
  */
 fun read_link(v: Option<Value>): Result<LinkChange, ContractError> {
     let items = match v {
@@ -62,17 +56,13 @@ fun read_link(v: Option<Value>): Result<LinkChange, ContractError> {
 }
 
 /**
- * Reads a result's `kinds` (DECISION-056): what kind each link field is,
- * `number`, `text` or `bool`, by its path, so a link can set a field that
- * starts empty. Absent is none.
+ * Reads a result's `kinds`: the kind of each link field by its path,
+ * `number`, `text` or `bool`, so that a link can set a field that starts
+ * empty. Absent means none.
  *
- * @param v the result's `kinds`, if it has one
- * @returns the paths and kinds; `Err(Invalid)` for a shape that isn't a
- *     map of paths to kinds, a bad path, an unknown kind, or more than
+ * @returns the paths and kinds; `Err(Invalid)` for anything but a map of
+ *     paths to kinds, a bad path, an unknown kind, or more than
  *     `MAX_LINK_FIELDS`
- *
- * Example:
- *     read_kinds(value.get("kinds"))?
  */
 fun read_kinds(v: Option<Value>): Result<(string, string)[], ContractError> {
     let entries = match v {
@@ -107,16 +97,13 @@ fun read_kinds(v: Option<Value>): Result<(string, string)[], ContractError> {
 }
 
 /**
- * Reads the named fields' current values out of a state, as an address
- * writes them. A name the state doesn't have, or holds null, is left out.
+ * Reads the named fields' current values out of a state, written as an
+ * address writes them. A name the state doesn't have, or that holds null,
+ * is left out.
  *
- * @param state the window's state, a CBOR map
- * @param names the fields the app put in its address
  * @returns the names and values, in order; `Err` with the sentence that
- *     stops the app when one isn't a simple value or is over 1 KB
- *
- * Example:
- *     fields_in(state, ["count"])
+ *     stops the app when the state isn't named fields, or a value isn't a
+ *     simple one or is over 1 KB
  */
 fun fields_in(state: u8[], names: string[]): Result<(string, string)[], string> {
     if names.len == 0 {
@@ -129,7 +116,7 @@ fun fields_in(state: u8[], names: string[]): Result<(string, string)[], string> 
         let value = match found {
             None | Some(Null) => None,
             Some(Unsigned(n)) => Some("{n}"),
-            // Below i64's range there's no number a link could give back.
+            // A number below i64's range is left out, because no link could give it back.
             Some(Negative(_)) => found.and_then(fun(v: Value) = v.as_i64()).map(
                 fun(n: i64) = "{n}",
             ),
@@ -175,19 +162,16 @@ fun at_path(v: Value, segments: string[]): Option<Value> {
 }
 
 /**
- * Sets a link's fields in a fresh state, only where the state has that
+ * Sets a link's fields in a fresh state, but only where the state has that
  * name with the same kind of value (a number for a number, text for text,
- * true/false for true/false) or holding null where `kinds` names its kind
- * (DECISION-056). Anything else is ignored; what the values mean is the
- * app's to check in `on_open`.
+ * true or false for true or false), or holds null and `kinds` names its
+ * kind. Anything else is ignored; what the values mean is the app's to
+ * check in `on_open`.
  *
  * @param state the state after `on_init`
  * @param fields the link's fields, already bounded by `address.parse`
  * @param kinds what `on_init` said each field is
- * @returns the state with those fields set; unchanged when none apply
- *
- * Example:
- *     with_link(state, [("note", "7")], [("note", "number")])
+ * @returns the state with those fields set, or unchanged when none apply
  */
 fun with_link(state: u8[], fields: (string, string)[], kinds: (string, string)[]): u8[] {
     let mut entries = match entries_of(state) {
@@ -212,7 +196,7 @@ fun with_link(state: u8[], fields: (string, string)[], kinds: (string, string)[]
 /**
  * `entries` with the value at the path set from the link, when the path
  * leads through named fields to a value of the same kind; `None` when it
- * doesn't, so nothing on the way is ever made.
+ * doesn't, so a link never creates a field on the way.
  */
 fun set_path(
     entries: Entry[],
@@ -227,7 +211,7 @@ fun set_path(
         if !hit && e.key.as_text() == Some(head) {
             let replaced = if segments.len == 1 {
                 match (e.value, kind) {
-                    // Empty, its kind declared: a link can set it.
+                    // An empty field whose kind the app declared can be set by a link.
                     (Null, Some(k)) => of_kind(k, given),
                     _ => same_kind(e.value, given),
                 }

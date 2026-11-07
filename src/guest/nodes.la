@@ -1,15 +1,14 @@
 /**
- * The types of the contract's decoded form: the node tree, its meaning
- * words, and why a description was refused. Data only; reading bytes into
- * them is `contract.la`, reading props is `props.la`.
+ * The types of a decoded screen: the node tree, its looks and roles, and why
+ * a description was refused. Data only.
  *
- * Depends on: cbor
- * Asks (`Effect`) and a result's shape (`Update`) are `guest.effectkinds`'.
- * Used by: guest.contract, props (and, through contract's re-export, ui.render, ui.tokens, shell)
+ * Doesn't read bytes into them (that's `guest.contract` and `guest.tree`) or
+ * read props (`guest.props`). An app's asks and a result's shape are
+ * `guest.effectkinds`.
  */
 import cbor { Value, DecodeError };
 
-/** What one of Rapidkoi's own buttons means: its look comes from the theme (`themes.button`). */
+/** What one of Rapidkoi's own buttons means; its look comes from the theme (`themes.button`). */
 enum ButtonLook {
     /** An ordinary action (no `style`, or `"normal"`). */
     Normal,
@@ -21,56 +20,56 @@ enum ButtonLook {
     Subtle,
 }
 
-/** One decoded node. Messages stay CBOR values the shell never looks inside. */
+/** One decoded node. Its messages stay CBOR values that Rapidkoi never looks inside. */
 enum Node {
-    /** A kind this shell doesn't know: shown as a placeholder. */
+    /** A kind Rapidkoi doesn't know, shown as a placeholder. */
     Unsupported(string),
     /**
-     * A box (PRP-037): its look, what it is, the message a press sends, what
-     * a right-click does (PRP-070, PRP-071), and its children.
+     * A box: its look, what it is, the message a press sends, what a
+     * right-click does, and its children.
      */
     Boxed(Look, Facts, Option<Value>, Option<Context>, Self[]),
     /** A text, its look and what it is. */
     Words(string, Look, Facts),
-    /** A text made of parts Rapidkoi fills in before drawing (PRP-053): never drawn as it is. */
+    /** A text made of parts that Rapidkoi fills in before drawing it; never drawn as it is. */
     Parts(Part[], Look, Facts),
     /** A typing box. */
     Field(Typing, Look),
-    /** A slider (PRP-075, a contract 11 addition). */
+    /** A slider. */
     Slider(Sliding, Look),
-    /** A picture (PRP-047), and its look. */
+    /** A picture, and its look. */
     Pictured(Picture, Look),
     /**
      * Where Rapidkoi draws something of its own into a built-in app's
-     * screen, by name (PRP-073: `widgets`, the new tab's cards).
+     * screen, by name: `widgets` is where the new tab's cards go.
      */
     Slot(string),
     /**
-     * A box in a widget's card that opens its app at a place (PRP-074):
-     * its number among the card's places, in reading order (`guest.cards`
-     * numbers them), the place's fields, and the box.
+     * A box in a widget's card that opens its app at a place: its number
+     * among the card's places in reading order (`guest.cards` numbers them),
+     * the place's fields, and the box.
      */
     Place(i64, (string, string)[], Self),
 }
 
 /**
- * What a right-click on a box does: send the app a message (`on_context`,
- * PRP-070), or open a menu Rapidkoi draws (`menu`, PRP-071). One or the
- * other: kivuli answers a right-click once.
+ * What a right-click on a box does: send the app a message (`on_context`),
+ * or open a menu that Rapidkoi draws (`menu`). A box has one or the other,
+ * because kivuli answers a right-click only once.
  */
 enum Context {
     Message(Value),
     Menu(Choice[]),
 }
 
-/** One entry of a box's menu (PRP-071). */
+/** One entry of a box's menu. */
 enum Choice {
     /** Its label, the message picking it sends, and whether it's disabled. */
     Item(string, Value, bool),
     Separator,
 }
 
-/** One part of a text (PRP-053): plain words, or a value only Rapidkoi knows. */
+/** One part of a text: plain words, or a value only Rapidkoi knows. */
 enum Part {
     /** Words as the app wrote them. */
     Plain(string),
@@ -86,7 +85,7 @@ enum Which {
     Last,
 }
 
-/** How a moment is shown, in the person's zone (PRP-053). */
+/** How a moment is shown, in the person's time zone. */
 enum Show {
     /** "14:32". */
     Time,
@@ -100,7 +99,7 @@ enum Show {
     Weekday,
 }
 
-/** A picture in a screen (PRP-047): where it's from, and what Rapidkoi has of it. */
+/** A picture in a screen: where it's from, and what Rapidkoi has of it. */
 struct Picture {
     /** `asset:NAME` from the app's bundle, or an http(s) address, as the app gave it. */
     source: string,
@@ -135,13 +134,13 @@ enum Shown {
     Broken,
 }
 
-/** A typing box (PRP-037). */
+/** A typing box. */
 struct Typing {
     /** The text in it. */
     value: string,
     /** What it shows while empty. */
     placeholder: string,
-    /** What it's for, named by the app (DECISION-056): its name, and screen readers' once kivuli can. */
+    /** What it's for, as the app names it: what screen readers hear. */
     label: Option<string>,
     /** 1 for one line; 2 to 20 for a box of several lines. */
     lines: i64,
@@ -151,7 +150,10 @@ struct Typing {
     on_submit: Option<Value>,
 }
 
-/** A slider (PRP-075): range, value within it, step ≥ 1, label (its name), message (`None`: disabled). */
+/**
+ * A slider: its range, its value within it, a step of at least 1, its label,
+ * and the message a change sends (`None` when it's disabled).
+ */
 struct Sliding {
     min: i64,
     max: i64,
@@ -167,15 +169,15 @@ enum Direction {
     Column,
     /** Left to right. */
     Row,
-    /** On top of each other (contract 10): the first is the base, the rest drawn over it. */
+    /** On top of each other: the first is the base, and the rest are drawn over it. */
     Layers,
-    /** Side by side, a new line when one is full (contract 10). */
+    /** Side by side, starting a new line when one is full. */
     Wrap,
-    /** Side by side, as many as fit; the rest hidden from the end (contract 10). */
+    /** Side by side, as many as fit; the rest are hidden, from the end. */
     Fit,
 }
 
-/** Where a layer sits on its base (contract 10): start and end follow the text's direction. */
+/** Where a layer sits on its base; start and end follow the text's direction. */
 enum Spot {
     TopStart,
     Top,
@@ -190,11 +192,14 @@ enum Spot {
     Fill,
 }
 
-/** A gradient in an app's style (contract 10), drawn over its background colour. */
+/** A gradient in an app's style, drawn over its background colour. */
 enum Blend {
-    /** Along an angle in degrees, 0–359 (0 up, 90 right), through its stops. */
+    /** Along an angle in degrees, 0 to 359 (0 is up, 90 is right), through its stops. */
     Linear(i64, ColourStop[]),
-    /** From an ellipse's centre out: x and y as fractions of the box (−1 to 2), radii across and down (above 0, at most 4). */
+    /**
+     * Out from an ellipse's centre: its x and y as fractions of the box
+     * (−1 to 2), then its radii across and down (above 0, at most 4).
+     */
     Ellipse(f64, f64, f64, f64, ColourStop[]),
 }
 
@@ -220,7 +225,7 @@ enum Place {
 enum Colour {
     /** One of Rapidkoi's names (`accent`, `text`…): its value is never given to the app. */
     Named(string),
-    /** Red, green, blue and alpha, each 0–255. */
+    /** Red, green, blue and alpha, each 0 to 255. */
     Raw(i64, i64, i64, i64),
     /** The first colour moved towards the second by 0 to 1. */
     Mix(Self, Self, f64),
@@ -244,7 +249,7 @@ enum TextSize {
     Rem(f64),
 }
 
-/** A node's style, checked (PRP-037): everything optional, as the app gave it. */
+/** A node's style, checked: everything optional, as the app gave it. */
 struct Look {
     direction: Direction,
     gap: Option<Measure>,
@@ -259,7 +264,7 @@ struct Look {
     min_height: Option<i64>,
     max_height: Option<i64>,
     background: Option<Colour>,
-    /** Drawn over the background colour (contract 10); only on a box's own look. */
+    /** Drawn over the background colour; only on a box's own look. */
     gradient: Option<Blend>,
     color: Option<Colour>,
     /** Its width and colour. */
@@ -276,21 +281,21 @@ struct Look {
     /** `body`, `mono`, `serif` or `sans`. */
     font: Option<string>,
     italic: bool,
-    /** A text kept to one line, cut with "…", instead of wrapping to its box (the owner, 2026-10-24). */
+    /** Keeps a text to one line, cut with "…", instead of wrapping it to its box. */
     truncate: bool,
-    /** Which way the box scrolls (PRP-046): it shows what fits and scrolls the rest. */
+    /** Which way the box scrolls: it shows what fits and scrolls the rest. */
     scroll: Option<Axis>,
-    /** Where it sits on its base, in a layers box (contract 10). */
+    /** Where it sits on its base, in a layers box. */
     place: Option<Spot>,
-    /** In a wrap: every child as wide as the widest (contract 10). */
+    /** In a wrap: every child as wide as the widest. */
     equal: bool,
-    /** In a wrap: at most this many on a line, 1–32 (contract 10). */
+    /** In a wrap: at most this many on a line, 1 to 32. */
     per_line: Option<i64>,
-    /** Looks for `hover`, `pressed`, `focus`, `disabled` and `checked`, none of which has its own. */
+    /** Looks for `hover`, `pressed`, `focus`, `disabled` and `checked`; none of these has states of its own. */
     states: (string, Self)[],
 }
 
-/** Which way a box scrolls (PRP-046). */
+/** Which way a box scrolls. */
 enum Axis {
     /** Up and down. */
     Vertical,
@@ -300,7 +305,7 @@ enum Axis {
     Both,
 }
 
-/** What a node is (PRP-037): AccessKit's names. */
+/** What a node is, by AccessKit's names. */
 enum Role {
     Button,
     Checkbox,
@@ -336,7 +341,7 @@ struct Described {
 
 /** Why a description or result was refused. */
 enum ContractError {
-    /** The bytes aren't CBOR this shell accepts (or pass a decoder limit). */
+    /** The bytes aren't CBOR that Rapidkoi accepts, or they pass a decoder limit. */
     Decode(DecodeError),
     /** What was too long, and its length in bytes. */
     TooLong(string, i64),
