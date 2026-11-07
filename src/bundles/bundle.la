@@ -21,6 +21,7 @@ import guest.limits {
     MAX_PERMISSION_NAME,
 };
 import bundles.rules { BundleError, reason };
+import bundles.controlset { Controls, ADDRESS_ICONS, SETTINGS_ROWS, check_controls };
 import bundles.widgetlist { Widget, widgets_of, widgets_value, check_widgets };
 import net.network { check_server };
 
@@ -60,34 +61,6 @@ struct Manifest {
     /** The widgets it declares, empty when it names none. */
     widgets: Widget[],
 }
-
-/**
- * Which of Rapidkoi's own controls a built-in app shows. Rapidkoi still
- * draws each one and decides what it does.
- */
-struct Controls {
-    /** Icons in the address box: `settings`, `share`. */
-    address: string[],
-    /** Rows in its settings card: a group (`app_settings`) or one row (`app_settings.permissions`). */
-    settings: string[],
-}
-
-/** The address box's icons a built-in app may show. */
-const ADDRESS_ICONS: string[] = ["settings", "share"];
-
-/** The settings card's groups and rows, as `controls` names them. */
-const SETTINGS_ROWS: string[] = [
-    "account",
-    "account.public_key",
-    "account.identity",
-    "app_settings",
-    "app_settings.servers",
-    "app_settings.permissions",
-    "app_settings.recent",
-    "app_data",
-    "app_data.state",
-    "forget",
-];
 
 /** An app, unpacked. */
 struct Bundle {
@@ -361,31 +334,6 @@ fun controls_of(m: Value): Result<Option<Controls>, BundleError> {
     let address = names_of(given, "address", ADDRESS_ICONS.len).map_err(fun(_) = shape)?;
     let settings = names_of(given, "settings", SETTINGS_ROWS.len).map_err(fun(_) = shape)?;
     Ok(Some(Controls { address: address, settings: settings }))
-}
-
-/** Checks that each control is one Rapidkoi knows, named once. */
-fun check_controls(c: Controls): Result<(), BundleError> {
-    let mut seen: string[] = [];
-    for n of c.address {
-        if !ADDRESS_ICONS.any(fun(k: string) = k == n) {
-            return Err(BundleError.Wrong("controls", "names \"{n}\", which isn't an address icon"));
-        }
-        if seen.any(fun(s: string) = s == n) {
-            return Err(BundleError.Wrong("controls", "names \"{n}\" twice"));
-        }
-        seen.push(n);
-    }
-    let mut rows: string[] = [];
-    for n of c.settings {
-        if !SETTINGS_ROWS.any(fun(k: string) = k == n) {
-            return Err(BundleError.Wrong("controls", "names \"{n}\", which isn't a settings row"));
-        }
-        if rows.any(fun(s: string) = s == n) {
-            return Err(BundleError.Wrong("controls", "names \"{n}\" twice"));
-        }
-        rows.push(n);
-    }
-    Ok(())
 }
 
 /**
