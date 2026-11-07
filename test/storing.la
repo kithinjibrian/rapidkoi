@@ -1,8 +1,9 @@
-// The person's files through the window (PRP-056): an app's ask opens
-// Rapidkoi's dialog, titled with its name; the person's answer is played
-// with kivuli.testing; the file lands in a blob, a handle saves it back, a
-// change made elsewhere is refused, save as gives a new handle. Files and
-// databases under /tmp (see test/blobmap.la for why /tmp).
+// The person's files through the window: an app's ask opens Rapidkoi's
+// dialog, titled with its name, and the person's answer is played with
+// kivuli.testing. The file lands in a blob, a handle saves it back, a change
+// made elsewhere is refused, and save as gives a new handle. Files and
+// databases go under /tmp rather than test/tmp, because every write syncs to
+// disk and /tmp is usually memory, where a sync costs nothing.
 import rapidkoi.shell { update };
 import rapidkoi.window.window { Model, with_pages, with_tab };
 import rapidkoi.guest.effects { answer_all };
@@ -128,7 +129,7 @@ fun a_chosen_file_lands_in_a_blob_with_its_name_size_and_handle() {
     assert_eq(v.get("name") == Some(t("a.txt")), true);
     assert_eq(v.get("size") == Some(Value.int(5)), true);
     assert_eq(handle, "h1");
-    // The blob holds the bytes; the app never saw the path.
+    // The blob holds the bytes, and the app never sees the path.
     let db = path_for(m.store.unwrap(), m.tabs[0].page).unwrap();
     match call(db, Call.BlobGet(BlobRead { key: "doc", from: 0, len: 100, hash: None })) {
         Answer(got, _) => assert_eq(
@@ -171,7 +172,7 @@ fun a_handle_saves_back_and_never_over_another_s_change() {
     assert_eq(read_bytes(path).unwrap(), "hello, world".to_bytes());
     // No temporary file is left beside it.
     assert_eq(fs.list_dir("/tmp/rapidkoi-test-storing-save-files").unwrap(), ["a.txt"]);
-    // Changed elsewhere since: refused, and the file left as it is.
+    // A file changed elsewhere since it was opened is never overwritten.
     write_bytes(path, "theirs".to_bytes()).unwrap();
     let (again, more) = asked(saved, Effect.FileSave(t("saved"), handle, "doc"));
     let refused = settle(again, more, update);

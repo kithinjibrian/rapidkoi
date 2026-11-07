@@ -1,8 +1,7 @@
-// Signing in to an app's own server, end to end (PRP-012): a local test
-// server does exactly what `docs/server-sign-in.md` asks (a fresh,
-// single-use challenge; the signature checked with the key over the
-// server's own host), and Rapidkoi's real signing answers it. Writes only
-// under test/tmp/.
+// Signing in to an app's own server, end to end: a local test server checks
+// a sign-in as an app's server should (a fresh, single-use challenge, and the
+// signature checked against the server's own host), and Rapidkoi's real
+// signing answers it. Writes only under test/tmp/.
 import rapidkoi.net.requests { send };
 import rapidkoi.net.network { Request, Reply };
 import rapidkoi.net.dialing { Network };
@@ -28,7 +27,7 @@ fun clean(path: string) {
     }
 }
 
-/** What the doc asks of a server: issue challenges, then check one proof per challenge. */
+/** What an app's server does: issue challenges, then accept one proof per challenge. */
 fun server(r: Incoming, issued: Ref<u8[][]>): Response {
     if r.method == "GET" && r.path == "/rapidkoi/challenge" {
         let c = random_bytes(32).unwrap();
@@ -60,13 +59,15 @@ fun server(r: Incoming, issued: Ref<u8[][]>): Response {
                 return http.text(400, "needs key, challenge and signature");
             }
         };
-        // Fresh and single-use: only one this server issued, and only once.
+        // Only a challenge this server issued, and only once, so a proof
+        // can't be replayed.
         let known = issued.get().any(fun(x: u8[]) = equal(x, challenge));
         if !known {
             return http.text(401, "unknown or used challenge");
         }
         issued.update(fun(xs: u8[][]) = xs.filter(fun(x: u8[]) = !equal(x, challenge)));
-        // Over the server's own host: a signature made for another site fails here.
+        // The signature covers the server's own host, so one made for another
+        // site fails here.
         if !ed25519_verify(key, sign_in_message(HOST, challenge), signature) {
             return http.text(401, "bad signature");
         }
@@ -121,12 +122,12 @@ fun a_server_checks_a_sign_in_as_the_doc_says() {
     let c = challenge();
     let signature = sign_in(mm, HOST, origin, 0, c).unwrap();
     assert_eq(post(key, c, signature), 200);
-    // Single-use: the same proof again is refused.
+    // The same proof sent again is refused.
     assert_eq(post(key, c, signature), 401);
-    // Signed for another site: refused.
+    // A proof signed for another site is refused.
     let other = challenge();
     assert_eq(post(key, other, sign_in(mm, "notes.acme.com", origin, 0, other).unwrap()), 401);
-    // A challenge the server never issued: refused.
+    // A challenge the server never issued is refused.
     let made_up: u8[] = [7; 32];
     assert_eq(post(key, made_up, sign_in(mm, HOST, origin, 0, made_up).unwrap()), 401);
     clean(dir);

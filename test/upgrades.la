@@ -1,6 +1,6 @@
-// An app's windows all run one version (PRP-048): upgrading or reloading
-// one window moves every window of the app, all or nothing. Through the
-// window with no display, on sites served on local sockets (`sites`).
+// An app's windows all run one version: upgrading or reloading one window
+// moves every window of the app, all or nothing. Through the window with no
+// display, on sites served on local sockets (`sites`).
 import rapidkoi.shell { update };
 import rapidkoi.window.window { Model };
 import rapidkoi.ui.layout { view };
@@ -28,7 +28,7 @@ fun offered_at(m: Model, i: i64): bool = m.tabs[i].page.cached.and_then(
     fun(c: Cached) = c.newer,
 ).is_some();
 
-/** Whether tab `i`'s site moved on to another publisher (PRP-049). */
+/** Whether tab `i`'s site moved on to another publisher's key. */
 fun moved_at(m: Model, i: i64): bool = m.tabs[i].page.cached.and_then(
     fun(c: Cached) = c.moved,
 ).is_some();
@@ -70,7 +70,7 @@ fun upgrading_one_window_moves_every_window_each_with_its_state() {
     assert_eq((version_at(upgraded, 0), version_at(upgraded, 1)), ("2.0.0", "2.0.0"));
     assert(shows(upgraded, "Count: 2"));
     assert(shows(on(upgraded, 0), "Count: 1"));
-    // The arrow goes from both.
+    // Neither window offers the upgrade any more.
     assert((offered_at(upgraded, 0), offered_at(upgraded, 1)) == (false, false));
     assert(click(view(on(upgraded, 0)), UPGRADE).is_err());
     assert_eq(said(upgraded), None);
@@ -91,7 +91,7 @@ fun windows_whose_state_changed_shape_start_over_with_one_notice() {
 @test
 fun a_failed_upgrade_leaves_every_window_on_its_version() {
     let (m, dir) = two_windows(18842, "2.0.0", 1);
-    // The site now serves a broken build: the upgrade is refused.
+    // The site now serves a broken build, so the upgrade is refused.
     let builds = "{dir}/site/.well-known/rapidkoi/builds";
     for name of fs.list_dir(builds).unwrap() {
         write_file("{builds}/{name}", "not a bundle").unwrap();
@@ -108,13 +108,13 @@ fun a_failed_upgrade_leaves_every_window_on_its_version() {
 @test
 fun a_changed_key_on_reload_keeps_your_version_in_every_window() {
     let (m, dir) = two_windows(18848, "2.0.0", 1);
-    // The site starts over with another key, no rotation.
+    // The site starts over with another key and no rotation to it.
     clean("{dir}/site");
     clean("{dir}.key");
     make_key(dir).unwrap();
     publish_site(dir).unwrap();
-    // PRP-049: no question on ⟳: your version, its last kept build, opens
-    // in every window, each with its state, marked as moved on.
+    // Reload asks nothing: your version, its last kept build, opens in
+    // every window, each with its state, marked as moved on.
     let reloaded = step(m, Msg.Reload);
     assert_eq((version_at(reloaded, 0), version_at(reloaded, 1)), ("2.0.0", "2.0.0"));
     assert(shows(reloaded, "Count: 2"));
@@ -138,7 +138,8 @@ fun a_second_reload_while_the_upgrade_loads_starts_nothing() {
 fun windows_closed_or_opened_during_the_upgrade() {
     let (m, dir) = two_windows(18844, "2.0.0", 1);
     let (loading, cmd) = update(m, Msg.Reload);
-    // The first window closes; a third opens from it first, on 1.0.0.
+    // While it loads, a third window opens from the first on 1.0.0, then
+    // the first closes.
     let third = step(on(loading, 0), Msg.NewInstance);
     assert_eq(version_at(third, 2), "1.0.0");
     let closed = step(third, Msg.CloseTab(third.tabs[0].id));
@@ -157,7 +158,7 @@ fun a_window_stopped_by_a_withdrawal_moves_too() {
     let two = step(started(s, ["./main", "rapidkoi://localhost:18845"]), Msg.NewInstance);
     republish(dir, 18845, "2.0.0");
     withdraw_version(dir, "1.0.0", "it lost data").unwrap();
-    // The check stops the window in front, the second.
+    // The check stops the window in front, which is the second.
     let checked = step(two, Msg.CheckForUpdates(0));
     assert(shows(checked, "Counting 1.0.0 was withdrawn: it lost data"));
     let upgraded = step(on(checked, 0), Msg.Reload);
@@ -175,13 +176,14 @@ fun a_links_window_runs_the_version_already_open() {
     let m = started(s, ["./main", "rapidkoi://localhost:18846"]);
     republish(dir, 18846, "2.0.0");
     let checked = step(m, Msg.CheckForUpdates(0));
-    // Its fields open a new window: the kept copy is 2.0.0 now.
+    // A link with fields opens a new window on the version already open,
+    // though the kept copy is 2.0.0 now.
     let linked = step(step(checked, Msg.Draft("rapidkoi://localhost:18846?count=3")), Msg.Go);
     assert_eq(linked.tabs.len, 2);
     assert_eq((version_at(linked, 0), version_at(linked, 1)), ("1.0.0", "1.0.0"));
     assert(shows(linked, "Count: 3"));
     assert(offered_at(linked, 1));
-    // One naming another version says so.
+    // A link naming another version opens the one already open and says so.
     let named = step(step(linked, Msg.Draft("rapidkoi://localhost:18846/@2.0.0?count=4")), Msg.Go);
     assert_eq(version_at(named, 2), "1.0.0");
     assert_eq(said(named), Some("This link was made with Counting 2.0.0; opened 1.0.0"));

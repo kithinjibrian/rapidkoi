@@ -1,7 +1,7 @@
-// Your apps (PRP-067, DECISION-094), pure: every app you open is kept
-// once, by its path and first key, with when you first and last opened it,
-// until Forget; listed A–Z; seeded from Recent and pins on a first run.
-// The new tab and All apps are never listed. No guest, no display.
+// Your apps, pure: every app you open is kept once, by its path and first
+// key, with when you first and last opened it, until Forget; listed A–Z;
+// seeded from Recent and pins on a first run. The new tab and All apps are
+// never listed. No guest, no display.
 import rapidkoi.window.yourapps { App, Apps, no_apps, opened, forgotten, listed, seeded, listable };
 import rapidkoi.window.recent { Place, Recent };
 import rapidkoi.window.tabs { Pin };
@@ -25,7 +25,7 @@ fun an_app_opened_is_kept_once_with_when() {
         app("counter.rkb", "Counter", 2),
     );
     assert_eq(a.items.len, 2);
-    // Again: only its last time and its face move; its first stays.
+    // Opening it again updates its last time and its face, and keeps its first.
     let again = opened(a, app("notes.rkb", "Notes 2", 5));
     assert_eq(again.items.len, 2);
     let notes = again.items.filter(fun(x: App) = x.path == "notes.rkb")[0];
@@ -34,7 +34,7 @@ fun an_app_opened_is_kept_once_with_when() {
 
 @test
 fun two_apps_at_one_address_are_two() {
-    // PRP-049: an address with several apps names each by its first key.
+    // One address can serve several apps, so each is told apart by its first key.
     let signed = App { origin: Some([1; 32]), ..app("rapidkoi://a.example", "A", 1) };
     let other = App { origin: Some([2; 32]), ..app("rapidkoi://a.example", "A", 2) };
     let a = opened(opened(no_apps(), signed), other);
@@ -46,7 +46,7 @@ fun two_apps_at_one_address_are_two() {
 fun forget_removes_it() {
     let a = opened(no_apps(), app("notes.rkb", "Notes", 1));
     assert_eq(forgotten(a, "notes.rkb", None).items.len, 0);
-    // Another app's stays.
+    // Forgetting a different app leaves this one.
     assert_eq(forgotten(a, "counter.rkb", None).items.len, 1);
 }
 
@@ -100,9 +100,11 @@ fun a_first_run_is_seeded_from_recent_and_pins() {
     let a = seeded(history, pins);
     assert_eq(names(a), ["Notes", "Settings"]);
     let notes = a.items.filter(fun(x: App) = x.path == "notes.rkb")[0];
-    // Its places' oldest and newest; its face from Recent, with its colour.
+    // Its times are its places' oldest and newest, and its face, colour
+    // included, comes from Recent.
     assert_eq((notes.first, notes.last, notes.face.colour), (3, 7, Some("#00aa88")));
-    // A pin with no place: never opened as far as Rapidkoi knows, so 0.
+    // A pin with no place was never opened as far as Rapidkoi knows, so its
+    // time is 0.
     let settings = a.items.filter(fun(x: App) = x.path == "builtin:settings")[0];
     assert_eq(settings.last, 0);
 }

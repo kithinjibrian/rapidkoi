@@ -1,6 +1,6 @@
 // Each signed app's state, kept by host and key under states/: round
-// trips, the identity check, removal, moving after a rotation, and the cap.
-// Writes only under test/tmp/.
+// trips, the identity check, removal, moving after a key rotation, the cap,
+// and each instance's own state. Writes only under test/tmp/.
 import rapidkoi.data.states {
     Saved,
     MAX_APPS,
@@ -99,7 +99,7 @@ fun keep_then_read_then_drop() {
 fun a_misplaced_file_is_broken_and_set_aside() {
     let s = folder("misplaced");
     keep(s, saved("a.example", 1, 5)).unwrap();
-    // b's file holding a's state.
+    // b's file holds a's state, as if it had been copied into the wrong place.
     let theirs = read_bytes("{s.dir}/states/{state_name("a.example", [1; 32])}").unwrap();
     save(store_at("{s.dir}/states"), state_name("b.example", [2; 32]), theirs).unwrap();
     match saved_state(s, "b.example", [2; 32]) {
@@ -125,7 +125,7 @@ fun a_rotation_moves_the_state_to_the_new_key() {
         Fresh => {}
         _ => panic("the old key's state should be gone"),
     }
-    // Nothing to move: fine.
+    // An app with no saved state has nothing to move, and that isn't an error.
     assert_eq(move_state(s, "b.example", [3; 32], [4; 32]), Ok(()));
     clean(s.dir);
 }
@@ -136,7 +136,7 @@ fun past_the_cap_the_app_used_longest_ago_goes() {
     for i in 0..MAX_APPS {
         keep(s, saved("a{i}.example", 1, 1000 + i)).unwrap();
     }
-    // a0 is the oldest; one more pushes it out.
+    // a0 was used longest ago, so one more app pushes it out.
     keep(s, saved("new.example", 1, 99_999)).unwrap();
     assert_eq(fs.list_dir("{s.dir}/states").unwrap().len, MAX_APPS);
     match saved_state(s, "a0.example", [1; 32]) {
@@ -157,7 +157,8 @@ fun read_ok(r: Recalled<Saved>): Option<u8[]> = match r {
 
 @test
 fun each_instance_keeps_its_own_state() {
-    // PRP-033: the first instance's file is the one apps always had.
+    // The first instance keeps the file name state had before an app could
+    // have several windows, so that state still opens.
     let s = folder("instances");
     let sv = saved("notes.acme.com", 1, 10);
     assert_eq(instance_name("notes.acme.com", [1; 32], ""), state_name("notes.acme.com", [1; 32]));
