@@ -1,15 +1,14 @@
 /**
- * The kept copy of each signed app (PRP-043): its site's `key` and `index`
- * as last fetched, the one build that index names, and `meta` (when it was
- * last checked and opened, and the key its site moved on to). Nothing here
- * trusts what's on disk: `files` serves the copy to `verify.check_site_at`,
- * which checks it exactly as it checks a site. Each app's folder is
- * `kept/<sha256 of its host and first key>` (PRP-049), so no host becomes
- * a path and two apps at one address keep their own. Touches the disk:
- * run it in a task.
+ * The kept copy of each signed app: its site's `key` and `index` as last
+ * fetched, the one build that index names, and `meta` (when it was last
+ * checked and opened, and the key its site moved on to). Each app's folder
+ * is `kept/<sha256 of its host and first key>`, so no host becomes a path
+ * and two apps at one address keep their own copies. Touches the disk: run
+ * it in a task.
  *
- * Depends on: std.fs, std.crypto, cbor, data.store, trust.keys, trust.verify, trust.index, guest.limits
- * Used by: net.keeping, shell
+ * Doesn't trust what's on disk: `files` serves the copy to
+ * `verify.check_site_at`, which checks it exactly as it checks a site.
+ * When to keep, open or evict a copy is `net.keeping`.
  */
 import std.fs;
 import std.crypto { sha256, equal };
@@ -33,8 +32,8 @@ struct Meta {
     /** When it was last opened: eviction goes oldest first. */
     opened: i64,
     /**
-     * The key its site is now signed with, with no signed trail from this
-     * app's (PRP-049): the copy is kept as the person's version, and no
+     * The key its site is now signed with, when no signed trail leads there
+     * from this app's keys: the copy is kept as the person's version, and no
      * longer updates. `None` while the site is still this app's.
      */
     moved: Option<u8[]>,
@@ -46,40 +45,32 @@ enum KeptError {
     Io(string, string),
 }
 
-/** The largest `meta` file read back. */
+/** The largest `meta` file read back, in bytes. */
 const MAX_META: i64 = 4096;
 
 /**
- * Returns the kept copy of one app: a host (`notes.dafifi.net`,
+ * Returns the kept copy of one app, named by its host (`notes.dafifi.net`,
  * `localhost:8000`) and the first key trusted for it. Touches nothing.
- *
- * Example:
- *     kept_for(store, "notes.dafifi.net", t.origin)
  */
 fun kept_for(s: Store, host: string, origin: u8[]): Kept = Kept {
     dir: "{s.dir}/kept/{hex(sha256("app\n{host}\n{hex(origin)}".to_bytes()))}",
 };
 
 /**
- * Returns a host's copy as kept before PRP-049, one per host. Touches nothing.
- *
- * Example:
- *     old_for(store, "notes.dafifi.net")
+ * Returns a host's copy in the older layout, one copy per host rather than
+ * per app. Touches nothing.
  */
 fun old_for(s: Store, host: string): Kept = Kept {
     dir: "{s.dir}/kept/{hex(sha256("host\n{host}".to_bytes()))}",
 };
 
 /**
- * Moves a host's copy kept before PRP-049 to the app whose keys signed
- * it, when that app has no copy of its own yet. A copy signed by another
- * key stays for its own app, or for eviction. A failure leaves it where it
- * was: the app then opens from its site.
+ * Moves a host's copy in the older one-per-host layout to the app whose
+ * keys signed it, when that app has no copy of its own yet. A copy signed
+ * by another key stays for its own app, or for eviction. A failure leaves
+ * it where it was, and the app then opens from its site.
  *
- * @param signers every key of the app (`apps.known_of`)
- *
- * Example:
- *     adopt(store, host, t.origin, known_of(all, host, t.origin).map(fun(i) = i.key))
+ * @param signers every key of the app, as `publishers.known_of` finds them
  */
 fun adopt(s: Store, host: string, origin: u8[], signers: u8[][]) {
     let old = old_for(s, host);
@@ -98,21 +89,14 @@ fun adopt(s: Store, host: string, origin: u8[], signers: u8[][]) {
     }
 }
 
-/**
- * Says whether there's a copy to check: its index is there.
- *
- * Example:
- *     if has(k) { … }
- */
+/** Says whether there's a copy to check, which is when its index is there. */
 fun has(k: Kept): bool = fs.is_file("{k.dir}/index");
 
 /**
  * Returns a `get` over the kept files, for `verify.check_site_at`: the key,
  * the index and builds by their 64-digit name, as a site serves them, and
- * a 404 for anything else or anything missing.
- *
- * Example:
- *     check_site_at(known, host, files(k), None)
+ * a 404 for anything else or anything missing. A file over `MAX_BUNDLE`
+ * or one that can't be read is an `Err` with a sentence.
  */
 fun files(k: Kept): fun(string): Result<(i64, u8[]), string> = fun(path: string) {
     let name = match file_of(path) {
@@ -126,7 +110,7 @@ fun files(k: Kept): fun(string): Result<(i64, u8[]), string> = fun(path: string)
         return Ok((404, []));
     }
     let bytes = read_bytes(file)?;
-    // A site's answer is bounded; so is the copy of it.
+    // A site's answer is bounded, so the copy of it is bounded the same way.
     if bytes.len > MAX_BUNDLE {
         return Err("the kept {name} is too large");
     }
@@ -136,12 +120,10 @@ fun files(k: Kept): fun(string): Result<(i64, u8[]), string> = fun(path: string)
 /**
  * Keeps a site's files: the build first, then the index naming it, then
  * the key, each written safely, so a half-written copy fails its check.
- * Any other build is removed: one per app.
+ * Any other build in the folder is removed, so each app keeps one.
  *
- * @returns `Ok(())`; or which file couldn't be written, and why
- *
- * Example:
- *     keep(k, key, index, build)?
+ * @returns `Err(Io)` with the file that couldn't be written or removed,
+ *     and why
  */
 fun keep(k: Kept, key: u8[], index: u8[], build: u8[]): Result<(), KeptError> {
     let at = store_at(k.dir);
@@ -158,12 +140,7 @@ fun keep(k: Kept, key: u8[], index: u8[], build: u8[]): Result<(), KeptError> {
     Ok(())
 }
 
-/**
- * Reads a kept copy's meta: `None` when there's none, or it can't be read.
- *
- * Example:
- *     read_meta(k).map(fun(m: Meta) = m.checked)
- */
+/** Reads a kept copy's meta: `None` when there's none, or it can't be read. */
 fun read_meta(k: Kept): Option<Meta> {
     let file = "{k.dir}/meta";
     if !fs.is_file(file) {
@@ -176,7 +153,7 @@ fun read_meta(k: Kept): Option<Meta> {
         return None;
     }
     let number = fun(name: string) = v.get(name).and_then(fun(x: Value) = x.as_i64()).unwrap_or(0);
-    // A meta written before PRP-049 has no `moved`: still the app's site.
+    // An older meta has no `moved`, which means the site is still the app's.
     let moved = match v.get("moved") {
         Some(Bytes(b)) if b.len == 32 => Some(b),
         _ => None,
@@ -184,12 +161,7 @@ fun read_meta(k: Kept): Option<Meta> {
     Some(Meta { checked: number("checked"), opened: number("opened"), moved: moved })
 }
 
-/**
- * Writes a kept copy's meta, safely.
- *
- * Example:
- *     write_meta(k, Meta { opened: now, ..m })?
- */
+/** Writes a kept copy's meta, safely; `Err(Io)` when it couldn't. */
 fun write_meta(k: Kept, m: Meta): Result<(), KeptError> {
     let entries = [
         entry("format", Value.int(1)),
@@ -203,12 +175,7 @@ fun write_meta(k: Kept, m: Meta): Result<(), KeptError> {
     )
 }
 
-/**
- * Returns how many bytes a kept copy takes: 0 when there's none.
- *
- * Example:
- *     size_of(k)
- */
+/** Returns how many bytes a kept copy takes, not counting its meta: 0 when there's none. */
 fun size_of(k: Kept): i64 {
     let names = match fs.list_dir(k.dir) {
         Ok(n) => n,
@@ -218,7 +185,7 @@ fun size_of(k: Kept): i64 {
     };
     let mut total = 0;
     for name of names {
-        // `meta` is Rapidkoi's own note, not the app.
+        // `meta` is Rapidkoi's own note about the copy, not part of the app.
         if name != "meta" {
             total += read_bytes("{k.dir}/{name}").map(fun(b: u8[]) = b.len).unwrap_or(0);
         }
@@ -227,10 +194,8 @@ fun size_of(k: Kept): i64 {
 }
 
 /**
- * Removes a kept copy, folder and all. Nothing there is nothing to do.
- *
- * Example:
- *     remove(kept_for(store, host))?
+ * Removes a kept copy, folder and all. When there's none, there's nothing
+ * to do. `Err(Io)` names the file or folder that couldn't be removed.
  */
 fun remove(k: Kept): Result<(), KeptError> {
     if !fs.is_dir(k.dir) {
@@ -245,15 +210,12 @@ fun remove(k: Kept): Result<(), KeptError> {
 }
 
 /**
- * Removes kept copies while all of them together are over `limit`: the
- * least recently opened first, never one in `held` (pinned apps'), which
- * stay even if they alone are over it.
+ * Removes kept copies while all of them together are over `limit` bytes:
+ * the least recently opened first, never one in `held`, which stay even
+ * if they alone are over it.
  *
  * @param held the copies never evicted: every app at a pinned address
- * @returns how many were removed; or the first that couldn't be
- *
- * Example:
- *     evict(store, [kept_for(store, "notes.dafifi.net", origin)], KEPT_BYTES)?
+ * @returns how many were removed; `Err(Io)` for the first that couldn't be
  */
 fun evict(s: Store, held: Kept[], limit: i64): Result<i64, KeptError> {
     let root = "{s.dir}/kept";
@@ -283,12 +245,7 @@ fun evict(s: Store, held: Kept[], limit: i64): Result<i64, KeptError> {
     Ok(removed)
 }
 
-/**
- * Returns a plain sentence for a kept-copy error.
- *
- * Example:
- *     reason(e)
- */
+/** Returns a plain sentence for a kept-copy error. */
 fun reason(e: KeptError): string = match e {
     Io(path, why) => "{path}: {why}",
 };
@@ -306,7 +263,7 @@ fun file_of(path: string): Option<string> {
         return None;
     }
     let digits = path.slice(start.len, path.len - 4);
-    // Only a hash names a file: nothing else from the path reaches the disk.
+    // Only a hash names a file, so nothing else from the path reaches the disk.
     if digits.len != 64 || !digits.to_bytes().all(
         fun(c: u8) = c >= 48 && c <= 57 || c >= 97 && c <= 102,
     ) {

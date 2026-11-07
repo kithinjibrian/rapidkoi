@@ -1,6 +1,6 @@
-// Named instances (PRP-033): an app open more than once, each instance
-// with its own name and state; the header's strip; renaming; the dock's
-// one entry per app. Fixture guests; no display.
+// Named instances: an app open more than once, each instance with its own
+// name and state; the header's strip; renaming; the dock's one entry per app;
+// closing an instance and its saved state. Uses echo guests and no display.
 import rapidkoi.shell { update };
 import rapidkoi.window.window { Model, with_pages };
 import rapidkoi.window.instances { display_name, instances_of, next_instance };
@@ -49,7 +49,7 @@ fun plus_opens_another_instance_of_the_current_app() {
     let m = step(two(), Msg.NewInstance);
     assert_eq(m.tabs.len, 3);
     assert_eq(names(m), ["notes", "notes 2"]);
-    // The new one is current, and its own guest: an event reaches only it.
+    // The new one is current and has its own guest: an event reaches only it.
     let id = m.current.unwrap();
     let echoed = step(m, add(id));
     assert_eq(
@@ -78,15 +78,15 @@ fun the_strip_shows_the_current_apps_instances() {
     assert(click(v, "mail").is_err());
     assert_eq(pick(v, "notes 2", "Rename…"), Ok(Msg.RenameInstance(m.current.unwrap())));
     assert_eq(pick(v, "notes 2", "Close"), Ok(Msg.CloseTab(m.current.unwrap())));
-    // Its × too, shown on hover.
+    // Its ×, shown on hover, closes it too.
     assert_eq(click(v, "Close notes 2"), Ok(Msg.CloseTab(m.current.unwrap())));
-    // Every window is the same (session 189): the first closes on its own too.
+    // The first instance is no different from the others: it has a × too.
     assert_eq(click(v, "Close notes"), Ok(Msg.CloseTab(0)));
 }
 
 @test
 fun one_instance_shows_its_pill_and_the_empty_tab_nothing() {
-    // Session 177: the instance you're in always shows, so closing one of
+    // The instance you're in shows even when it's alone, so closing one of
     // two never looks like closing both.
     let v = strip.view(two());
     assert_eq(click(v, "New instance"), Ok(Msg.NewInstance));
@@ -103,8 +103,8 @@ fun past_three_the_rest_wait_behind_more() {
         m = step(m, Msg.NewInstance);
     }
     let v = strip.view(m);
-    // Five instances: the first two and the one in front show; the others
-    // are behind ⋯.
+    // With five instances, the first two and the one in front show; the
+    // others wait behind ⋯.
     assert_eq(click(v, "notes 5"), Ok(Msg.Select(m.current.unwrap())));
     assert(click(v, "notes 3").is_err());
     assert(click(v, "notes 4").is_err());
@@ -137,7 +137,7 @@ fun a_name_must_be_new_and_short() {
     ] {
         let typed = step(asked, Msg.InstanceName(bad));
         assert(texts(strip.rename_view(typed)).any(fun(s: string) = s == why));
-        // Not applied: the dialog stays.
+        // The name isn't applied, and the dialog stays open.
         assert_eq(step(typed, Msg.ConfirmRename).renaming.is_some(), true);
     }
 }
@@ -146,7 +146,7 @@ fun a_name_must_be_new_and_short() {
 fun opening_an_open_app_shows_its_last_used_instance() {
     let m = step(two(), Msg.NewInstance);
     let second = m.current.unwrap();
-    // Away to mail, then notes is asked for again (a pin, the address box).
+    // Go to Mail, then ask for Notes again, as a pin or the address box does.
     let away = step(m, Msg.Select(1));
     let back = step(away, Msg.OpenPinned("notes.wasm", None));
     assert_eq((back.current, back.tabs.len), (Some(second), 3));
@@ -157,7 +157,7 @@ fun the_dock_shows_one_entry_per_app_with_a_count() {
     let m = step(two(), Msg.NewInstance);
     let v = sidebar.view(m);
     assert(texts(v).any(fun(s: string) = s == "2"));
-    // One notes entry: it shows the last-used instance.
+    // The one Notes entry opens the last-used instance.
     assert_eq(click(v, "notes"), Ok(Msg.Select(m.current.unwrap())));
 }
 
@@ -166,7 +166,7 @@ fun closing_one_of_several_stays_in_the_app() {
     let m = step(two(), Msg.NewInstance);
     let closed = step(m, Msg.CloseTab(m.current.unwrap()));
     assert_eq((closed.tabs.len, closed.current), (2, Some(0)));
-    // Close all, from the dock's menu: every instance.
+    // Close all, from the dock's menu, closes every instance.
     let all = step(m, Msg.CloseApp(0));
     assert_eq(all.tabs.len, 1);
     assert_eq(display_name(all.tabs[0].page), "mail");
@@ -222,14 +222,13 @@ fun kept(dir: string, instance: string): bool = match saved_state_in(
 
 @test
 fun closing_a_window_ends_it_and_its_state() {
-    // PRP-035, session 189: every window is the same.
     let dir = "test/tmp/instances-close";
     let two = step(step(signed_window(dir), add(0)), Msg.NewInstance);
     let second = two.current.unwrap();
     let echoed = step(two, add(second));
     assert_eq((kept(dir, ""), kept(dir, "2")), (true, true));
-    // State lives with its window (session 189): closing either takes its
-    // state with it, the first included, and the other stays open.
+    // Each instance's state goes with it: closing either one removes its
+    // state, the first's included, and the other stays open.
     let one = step(echoed, Msg.CloseTab(0));
     assert_eq((one.tabs.len, kept(dir, ""), kept(dir, "2")), (1, false, true));
     let gone = step(one, Msg.CloseTab(second));

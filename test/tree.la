@@ -1,5 +1,5 @@
-// Screens (contract 7; boxes, texts and styles since PRP-037), pure: boxes,
-// texts and typing boxes, their styles and roles, and the limits.
+// Reading an app's screen, pure: boxes, texts and typing boxes, their
+// styles and roles, and the limits.
 import rapidkoi.guest.tree { read_tree };
 import rapidkoi.guest.nodes {
     Node,
@@ -97,7 +97,7 @@ fun typing_boxes_read() {
 
 @test
 fun other_kinds_are_placeholders_and_their_children_still_count() {
-    // Box, text and input; anything else (contract 4's button included) is shown as unsupported.
+    // Only box, text and input are read; anything else, such as an old app's `button`, is shown as unsupported.
     match read(leaf("button", [("label", t("Old"))])).unwrap() {
         Unsupported(kind) => assert_eq(kind, "button"),
         _ => panic("expected a placeholder"),
@@ -198,7 +198,7 @@ fun scrolling(axis: string, kids: Value[]): Value = parent(
 
 @test
 fun a_scroll_inside_a_scroll_the_same_way_is_refused() {
-    // PRP-046: never a dead scroll that silently doesn't.
+    // An inner box that scrolls the same way would never move, so the app is told instead.
     let inner = scrolling("vertical", [leaf("text", [("text", t("x"))])]);
     assert_eq(
         why(scrolling("vertical", [parent("box", [], [inner])])),
@@ -212,9 +212,9 @@ fun a_scroll_inside_a_scroll_the_same_way_is_refused() {
         why(scrolling("horizontal", [scrolling("both", [])])).ends_with("scrolls the same way"),
         true,
     );
-    // Across is fine: a row of thumbnails in a list.
+    // Scrolling across inside scrolling down is fine, like a row of thumbnails in a list.
     assert_eq(why(scrolling("vertical", [scrolling("horizontal", [])])), "ok");
-    // Side by side, each scrolls.
+    // Side by side, each one scrolls.
     assert_eq(why(parent("box", [], [scrolling("vertical", []), scrolling("vertical", [])])), "ok");
 }
 
@@ -225,7 +225,7 @@ fun moment(ms: i64, show: string): Value = kv([("time", Value.int(ms)), ("show",
 
 @test
 fun a_text_may_be_made_of_parts() {
-    // PRP-053: plain words, a name, a moment; Rapidkoi fills them in.
+    // Plain words, your name and a moment: Rapidkoi fills in the name and the time.
     let v = parts([
         t("Hello, "),
         kv([("name", t("first"))]),
@@ -264,7 +264,7 @@ fun bad_parts_stop_it_with_where() {
         why(parts([kv([("name", t("middle"))])])),
         "{here}a name part is \"first\" or \"last\"",
     );
-    // 0001-01-01 and 9999-12-31 are the ends.
+    // The first moment of 0001-01-01 and the last of 9999-12-31 are the ends.
     assert_eq(why(parts([moment(-62135596800000, "time")])), "ok");
     assert_eq(why(parts([moment(253402300799999, "time")])), "ok");
     let out = "{here}a time part is whole milliseconds within years 1 to 9999";
@@ -279,7 +279,7 @@ fun bad_parts_stop_it_with_where() {
 
 @test
 fun a_box_s_right_click_message_is_read() {
-    // PRP-070: `on_context`, beside `on_press`; a box without it is as before.
+    // `on_context` is read beside `on_press`; a box without it answers neither.
     let tile = parent("box", [("on_press", t("open")), ("on_context", t("details"))], [
         leaf("text", [("text", t("Notes"))]),
     ]);
@@ -306,7 +306,7 @@ fun with_menu(entries: Value): Value = parent("box", [("on_press", t("open")), (
 
 @test
 fun a_box_s_menu_is_read() {
-    // PRP-071: items, a separator, and a disabled item, in order.
+    // Items, a separator and a disabled item are kept in order.
     let off = kv([
         ("label", t("Forget")),
         ("on_pick", t("forget")),
@@ -355,7 +355,7 @@ fun a_bad_menu_stops_the_app() {
         [],
     );
     assert(read(both).is_err());
-    // MAX_MENU entries is fine.
+    // Exactly `MAX_MENU` entries is fine.
     let mut full: Value[] = [];
     for _ of range(0, MAX_MENU) {
         full.push(choice("Open", "open"));

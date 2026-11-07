@@ -1,15 +1,13 @@
 /**
- * An app's own data and the person's files (PRP-041, PRP-054, PRP-056):
- * its `sql`, `sql_batch`, `blob_get` and `blob_list` asks, sent to
- * `data.queries`; and `file_open`, `file_save` and `file_save_as`, which
- * open Rapidkoi's file dialog (kivuli's, titled with the app's name),
- * read or write the file in a task (`data.files`) and answer the app. One
- * dialog at a time per window; a handle reaches only the file the person
- * chose, for the tab and load it was given to. The app learns a name and a
- * size, never a path. Nothing touches the disk in `update`.
+ * An app's own data and the person's files: the `sql`, `sql_batch`,
+ * `blob_get` and `blob_list` asks, passed on to `data.queries`; and
+ * `file_open`, `file_save` and `file_save_as`, which open Rapidkoi's file
+ * dialog (titled with the app's name), read or write the file in a task
+ * (`data.files`) and answer the app.
  *
- * Depends on: kivuli, cbor, guest.nodes, guest.contract, data.queries, data.databases, data.files, window.window, window.tabs, window.handles, window.actions, net.network, ui.render
- * Used by: guest.effects, shell
+ * One dialog is open at a time per window. A handle reaches only the file
+ * the person chose, for the tab and load it was given to. The app learns
+ * a name and a size, never a path. Nothing touches the disk in `update`.
  */
 import kivuli { Cmd, FileFilter };
 import cbor { Value, Entry };
@@ -30,9 +28,6 @@ import ui.render;
  * the model, the answer to give now (a refusal, or none while a task or
  * the dialog works), and the command. Panics on any other ask: `effects`
  * sends only these here.
- *
- * Example:
- *     ask(m, Some(id), Effect.FileOpen(msg, open))
  */
 fun ask(m: Model, tab: Option<i64>, e: Effect): (Model, Option<Value>, Cmd<Msg>) = match e {
     Sql(msg, q) => queries.ask_in(m, tab, msg, Call.Read(q)),
@@ -82,7 +77,8 @@ fun choosing(
         FileOpen(msg, _) | FileSaveAs(msg, _) => msg,
         _ => Value.Null,
     };
-    // The extensions themselves name the filter: no words of Rapidkoi's beyond the title.
+    // The filter is named by its extensions, so the dialog has no words of
+    // Rapidkoi's beyond its title.
     let filters = if accept.len == 0 {
         []
     } else {
@@ -91,7 +87,6 @@ fun choosing(
     let waiting = Waiting { tab: id, load: p.load, msg: msg, wanted: wanted };
     let held = Model { files: Files { waiting: Some(waiting), ..m.files }, ..m };
     let chosen = fun(c: Option<string>) = Msg.FileChosen(c);
-    // The titles are the owner's words (DECISION-089).
     let cmd = match wanted {
         Open(_, true) => Cmd.open_file("Open a file for {p.name} to modify", filters, chosen),
         Open(_, false) => Cmd.open_file("Open a file for {p.name}", filters, chosen),
@@ -134,9 +129,6 @@ fun saving(
  * `null`; a chosen path starts reading or saving it in a task.
  *
  * @returns the model, and the task (none when cancelled or dropped)
- *
- * Example:
- *     chosen(m, Some("/home/a/notes.txt"))
  */
 fun chosen(m: Model, c: Option<string>): (Model, Cmd<Msg>) {
     let w = match m.files.waiting {
@@ -192,9 +184,6 @@ fun chosen(m: Model, c: Option<string>): (Model, Cmd<Msg>) {
  * otherwise a handle given out or brought up to date, and the app answered
  * (`{key, name, size, handle?}`, `{size}`, `{name, size, handle}`, or
  * `on_fail` with the sentence).
- *
- * Example:
- *     done(m, id, load, msg, got)
  */
 fun done(m: Model, tab: i64, load: i64, msg: Value, got: Filed): Model {
     let p = match app(m, tab) {

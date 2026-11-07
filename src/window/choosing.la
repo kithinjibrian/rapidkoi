@@ -1,12 +1,12 @@
 /**
- * Two apps at one address (PRP-049, DECISION-064): naming a separate app
- * before it opens, and "Which app?" when an address has several. A
- * separate app is another publisher's key at the same host, trusted as
- * its own app under the person's name; it opens in its own tab, and the
- * person's version stays. Never touches the disk; loads are tasks.
+ * Several apps at one address: naming a separate app before it opens,
+ * renaming one, ticking an address's default, and "Which app?" when an
+ * address has several. A separate app is another publisher's key at the
+ * same host, trusted as its own app under the name you give it; it takes
+ * the tab it was asked from, and your version of the app stays known.
  *
- * Depends on: kivuli, std.crypto, window.window, window.tabs, window.apps, window.actions, trust.verify, trust.publishers, net.loads, net.address
- * Used by: window.navigate, shell, ui.asking
+ * Loads from an address are background tasks (`net.loads`); a signed local
+ * file opens at once.
  */
 import kivuli { Cmd };
 import std.crypto { equal };
@@ -20,16 +20,10 @@ import trust.publishers { apps_at, default_at, set_default, renamed };
 import net.loads { begin_app };
 import net.address { is_address, parse, shown };
 
-/** The longest name a separate app is given, as an instance's (PRP-033). */
+/** The longest name a separate app can be given, in characters: the same limit as an instance's name. */
 const MAX_NAME: i64 = 64;
 
-/**
- * "Open as a separate app" on the question about a changed key: asks for
- * the new app's name first.
- *
- * Example:
- *     start_naming(m)
- */
+/** "Open as a separate app" on the question about a changed key: asks for the new app's name first. */
 fun start_naming(m: Model): Model = match (m.current, page_of(m)) {
     (Some(id), App(a)) => match a.screen {
         Unapproved(c, _) => Model { naming: Some(Naming.Separate(id, c, "")), ..m },
@@ -39,12 +33,10 @@ fun start_naming(m: Model): Model = match (m.current, page_of(m)) {
 };
 
 /**
- * "Open as a separate app" on the shield of an app whose site moved on
- * (PRP-049): the new publisher's app, named first, then in place; or its
- * tab, when it's already an app here.
- *
- * Example:
- *     separate_moved(m)
+ * "Open as a separate app" on the shield of an app whose site moved on to
+ * another publisher: asks for the new app's name, then opens it in place.
+ * When that publisher's app is already known here, it opens in a new tab,
+ * or its own tab if it's open.
  */
 fun separate_moved(m: Model): (Model, Cmd<Msg>) {
     let (a, t, new) = match page_of(m) {
@@ -63,10 +55,10 @@ fun separate_moved(m: Model): (Model, Cmd<Msg>) {
         let placed = add_tab(Model { shield: None, ..m }, failed_page(a.path, ""));
         return opened(placed, placed.current.unwrap_or(-1), a.path, i.origin);
     }
-    // Named first, from your version's tab: the new app's tab opens only
-    // with it (the owner, 2026-10-30).
+    // It's named first, from your version's tab, so no tab opens for the
+    // new app until it has a name.
     let c = Change { host: t.host, old: t.key, new: new };
-    // The shield's card closes: the dialog takes over (the owner, 2026-10-30).
+    // The shield's card closes, because the naming dialog takes its place.
     match m.current {
         Some(id) => (
             Model { naming: Some(Naming.Separate(id, c, "")), shield: None, ..m },
@@ -76,12 +68,7 @@ fun separate_moved(m: Model): (Model, Cmd<Msg>) {
     }
 }
 
-/**
- * The name typed in the naming dialog.
- *
- * Example:
- *     name_typed(m, "Bob's Notes")
- */
+/** Keeps the name typed in the naming dialog. */
 fun name_typed(m: Model, typed: string): Model = match m.naming {
     Some(Separate(id, c, _)) => Model { naming: Some(Naming.Separate(id, c, typed)), ..m },
     Some(Renaming(host, origin, _)) => Model {
@@ -91,13 +78,7 @@ fun name_typed(m: Model, typed: string): Model = match m.naming {
     None => m,
 };
 
-/**
- * Rename on a row of the chip's list (PRP-050): the naming dialog, holding
- * the app's name.
- *
- * Example:
- *     start_rename(m, origin)
- */
+/** Rename on a row of the chip's list: opens the naming dialog, holding the app's name. */
 fun start_rename(m: Model, origin: u8[]): Model {
     let host = match here(m) {
         Some(h) => h,
@@ -111,13 +92,7 @@ fun start_rename(m: Model, origin: u8[]): Model {
     Model { naming: Some(Naming.Renaming(host, origin, name)), chip: false, ..m }
 }
 
-/**
- * Default on a row of the chip's list or "Which app?" (PRP-050): ticks or
- * unticks that app as the address's default.
- *
- * Example:
- *     set_default_here(m, origin, true)
- */
+/** Default on a row of the chip's list or "Which app?": ticks or unticks that app as the address's default. */
 fun set_default_here(m: Model, origin: u8[], on: bool): Model {
     let host = match (here(m), m.choosing) {
         (Some(h), _) => h,
@@ -142,11 +117,8 @@ fun here(m: Model): Option<string> = match page_of(m) {
 };
 
 /**
- * Says why the name typed can't be used, or nothing when it can: empty,
- * longer than 64 characters, or another app's at this address.
- *
- * Example:
- *     naming_problem(m)
+ * Says why the name typed can't be used, or nothing when it can: it's
+ * empty, longer than 64 characters, or another app's at this address.
  */
 fun naming_problem(m: Model): Option<string> {
     // A rename may keep the app's own name.
@@ -176,13 +148,10 @@ fun naming_problem(m: Model): Option<string> {
 }
 
 /**
- * Opens the separate app under the name typed, if it can be used: its key
- * trusted as its own app, loaded from its site in place, in the tab it
- * was asked from. The person's version, when one was open, becomes where
- * they left off.
- *
- * Example:
- *     confirm_naming(m)
+ * Confirms the naming dialog, if the name typed can be used. A rename
+ * renames the app everywhere. A separate app has its key trusted as its
+ * own app and is loaded in the tab it was asked from; your version, if it
+ * was open, closes and goes into Recent.
  */
 fun confirm_naming(m: Model): (Model, Cmd<Msg>) {
     let (id, c, typed) = match m.naming {
@@ -202,15 +171,14 @@ fun confirm_naming(m: Model): (Model, Cmd<Msg>) {
             return (base, Cmd.none());
         }
     };
-    // In place (the owner, 2026-10-30): the new app takes this tab. Your
-    // version, if it was open, closes as any app does: where you left
-    // off, its window's state with it, for Continue.
+    // The new app takes this tab. Your version, if it was open, closes as
+    // any app does.
     let yours = match a.screen {
         Unapproved(_, kept) if kept.len > 0 => Some(kept[0]),
         Unapproved(_, _) => None,
         _ => Some(a),
     };
-    // Its place is kept (PRP-062), as closing it would.
+    // Its place goes into Recent, as closing it would.
     let recorded = match yours {
         Some(y) => Model { recent: remember(base.recent, base.people, y, base.now), ..base },
         None => base,
@@ -219,21 +187,13 @@ fun confirm_naming(m: Model): (Model, Cmd<Msg>) {
     opened(recorded, id, a.path, c.new)
 }
 
-/**
- * Cancel on the name: the window as it was (the question, if it asked).
- *
- * Example:
- *     cancel_naming(m)
- */
+/** Cancel on the naming dialog: the window as it was, with the question about the key if that's where it came from. */
 fun cancel_naming(m: Model): Model = Model { naming: None, ..m };
 
 /**
- * "Which app?" for an address with several apps (PRP-049): its tab and
- * the question, in place of opening one; or its default, opened (PRP-050).
- * `None` when the address has one app or none, so it opens as before.
- *
- * Example:
- *     asks_which(m, "rapidkoi://notes.dafifi.net")
+ * For an address with several apps, opens a new tab with "Which app?" in
+ * it, or opens the address's default when one is ticked. `None` when the
+ * address has one app or none, so the caller opens it as usual.
  */
 fun asks_which(m: Model, path: string): Option<(Model, Cmd<Msg>)> {
     if !is_address(path) {
@@ -246,7 +206,6 @@ fun asks_which(m: Model, path: string): Option<(Model, Cmd<Msg>)> {
     }
     let placed = add_tab(m, failed_page(path, ""));
     let id = placed.current.unwrap_or(-1);
-    // The default, when one is ticked (PRP-050): no question.
     if let Some(origin) = default_at(all, host) {
         return Some(opened(placed, id, path, origin));
     }
@@ -255,10 +214,7 @@ fun asks_which(m: Model, path: string): Option<(Model, Cmd<Msg>)> {
 
 /**
  * The apps "Which app?" lists for its address: one per first key, with
- * the name each is shown by (its own or the person's, else the host).
- *
- * Example:
- *     choices(m)
+ * the name each is shown by (its own or the one you gave it, else the host).
  */
 fun choices(m: Model): (string, Identity)[] = match m.choosing {
     Some((_, path)) => match parse(path) {
@@ -273,13 +229,10 @@ fun choices(m: Model): (string, Identity)[] = match m.choosing {
 /**
  * Opens the app picked from "Which app?" or the chip's list: its tab when
  * it's open, else in the asking tab or a new one.
- *
- * Example:
- *     choose(m, origin)
  */
 fun choose(m: Model, origin: u8[]): (Model, Cmd<Msg>) = match m.choosing {
     Some((id, path)) => opened(Model { choosing: None, ..m }, id, path, origin),
-    // From the chip's list (PRP-050): that app's tab, or a new one for it.
+    // From the chip's list: that app's tab, or a new one for it.
     None => match page_of(m) {
         App(a) => {
             let placed = add_tab(Model { chip: false, ..m }, failed_page(a.path, ""));
@@ -289,7 +242,7 @@ fun choose(m: Model, origin: u8[]): (Model, Cmd<Msg>) = match m.choosing {
     },
 };
 
-/** App `origin` at `path` in tab `id`: its own tab instead, when one is open. */
+/** Opens app `origin` at `path` in tab `id`, or, when it's open in another tab, closes tab `id` and shows that one. */
 fun opened(m: Model, id: i64, path: string, origin: u8[]): (Model, Cmd<Msg>) {
     let open = m.tabs.iter().find(
         fun(t: Tab) = t.id != id && t.page.path == path && t.page.trust.map(
@@ -302,16 +255,15 @@ fun opened(m: Model, id: i64, path: string, origin: u8[]): (Model, Cmd<Msg>) {
     if is_address(path) && parse(path).is_ok() {
         return begin_app(m, id, path, origin);
     }
-    // A signed file: its key is trusted now, so it opens as that app,
-    // through the pipeline (PRP-069).
+    // A signed file: its key is trusted now, so it opens as that app.
     let held = Ref.new(m.modules);
     let page = opened_app(held, m.engine, m.now, m.ring, path);
     (with_tab(Model { modules: held.get(), ..m }, id, fun(_: AppPage) = page), Cmd.none())
 }
 
 /**
- * App `origin` at `host` renamed (PRP-050): its identity, and its open
- * windows and pins, so the new name shows everywhere at once.
+ * Renames app `origin` at `host`: its identity, its open windows and its
+ * pins, so the new name shows everywhere at once.
  */
 fun renamed_here(m: Model, host: string, origin: u8[], name: string): Model {
     renamed(m.ring, host, origin, name);

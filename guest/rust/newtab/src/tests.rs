@@ -1,5 +1,5 @@
-//! The new tab's tests (split from lib.rs at the owner's word, 2026-11-01:
-//! files stay under 500 lines).
+//! The new tab's tests: what it asks Rapidkoi for, and what it shows from
+//! the answers.
 
 use super::*;
 
@@ -11,7 +11,7 @@ fn the_screen_names_only_packed_pictures() {
 
 #[test]
 fn the_screen_places_the_widgets_slot() {
-    // PRP-073: Rapidkoi draws the person's widgets there; this app never sees them.
+    // Rapidkoi draws the person's widgets in the slot; this app never sees them.
     let bytes = NewTab::default().view().encode();
     let at = |needle: &[u8]| bytes.windows(needle.len()).position(|w| w == needle);
     assert!(at(b"slot").is_some() && at(b"widgets").is_some());
@@ -45,7 +45,7 @@ fn session(count: u32, places: &[&str]) -> Vec<u8> {
 
 #[test]
 fn it_asks_for_the_session_places_and_notifications_each_time_it_s_shown_or_told_they_changed() {
-    // No pins (PRP-067): the dock has them, and All apps every app.
+    // There's no ask for pins: the dock has them, and All apps has every app.
     for e in [Event::Opened, Event::Resume, Event::Change { tables: vec![] }] {
         assert_eq!(
             NewTab::default().step(e).1,
@@ -81,7 +81,7 @@ fn your_places_become_recent_and_a_card_opens_its_place() {
     assert_eq!(t.recent.len(), 2);
     assert_eq!(t.recent[0].title.as_deref(), Some("Shopping"));
     assert_eq!(t.recent[1].icon, "icon:counter.rkb");
-    // Its app's primary colour reaches its card (PRP-063).
+    // Its app's primary colour reaches its card.
     assert_eq!(t.recent[0].colour, "#14b8a6");
     assert_eq!(rgb_of("#14b8a6"), (0x14, 0xb8, 0xa6));
     let _ = t.view();
@@ -122,7 +122,7 @@ fn pressing_restore_asks_rapidkoi_to_restore() {
 
 #[test]
 fn it_has_its_icon() {
-    // Every app has one (PRP-060).
+    // Rapidkoi refuses an app without an icon.
     let script = include_str!("../../../../scripts/newtab.sh");
     assert!(script.contains("--icon guest/rust/newtab/icon.svg"));
     assert!(std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/icon.svg")).is_file());
@@ -161,7 +161,6 @@ fn alerts(unread: u32, list: &[(&str, &str)]) -> Vec<u8> {
 
 #[test]
 fn notifications_show_only_while_one_is_unread_and_open_or_dismiss_by_index() {
-    // PRP-065: the newest four, each opening its place, × removing it.
     let five = alerts(5, &[("Counter", "a"), ("Counter", "b"), ("Notes", "c"), ("Notes", "d"), ("Notes", "e")]);
     let (t, asks) = NewTab::default().step(Event::Data { msg: "notifications".into(), cbor: five });
     assert!(asks.is_empty());
@@ -186,7 +185,7 @@ fn notifications_show_only_while_one_is_unread_and_open_or_dismiss_by_index() {
 
 #[test]
 fn notifications_sit_four_on_one_line() {
-    // The owner's word (2026-11-05): one line of four, as the widgets, not two by two.
+    // Like the widgets, not two by two like Recent.
     let items = || [text::<Msg>("a"), text("b")];
     let expected = wrap(items()).style([Layout::equal(), Layout::per_line(4), Spacing::gap(Space::Px(16))]);
     assert_eq!(notices::in_a_line(items()), expected);

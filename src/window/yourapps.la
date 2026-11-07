@@ -1,13 +1,12 @@
 /**
- * Your apps (PRP-067, DECISION-094), pure: every app you've opened, kept
- * until you Forget it, so All apps can list it and you never need its
- * address again. One entry per app, by its path and first key (PRP-049),
- * with its name, icon and colour, its host when signed, and when you first
- * and last opened it. Recent can't be this list: it keeps 100 places, and
- * an app goes with its last one. The new tab and All apps aren't listed.
+ * Your apps, pure: every app you've opened, kept until you Forget it, so
+ * All apps can list it and you never need its address again. There is one
+ * entry per app, by its path and first key, with its name, icon and
+ * colour, its host when signed, and when you first and last opened it.
+ * Recent can't serve as this list, because it keeps only 100 places and an
+ * app goes with its last one. The new tab and All apps aren't listed.
  *
- * Depends on: std.crypto, data.remembered, bundles.bundle, window.tabs, window.recent
- * Used by: window.window, window.remembering, window.pins, data.yourappsfile, data.saving, guest.home
+ * Saving the list is `data.yourappsfile`.
  */
 import std.crypto { equal };
 import data.remembered { Face };
@@ -30,7 +29,7 @@ struct App {
     face: Face,
     /** When you first opened it, in milliseconds since 1970; 0 when not known. */
     first: i64,
-    /** When you last opened it; 0 when not known. */
+    /** When you last opened it, in milliseconds since 1970; 0 when not known. */
     last: i64,
 }
 
@@ -39,29 +38,18 @@ struct Apps {
     items: App[],
 }
 
-/**
- * Returns no apps.
- *
- * Example:
- *     no_apps()
- */
+/** Returns no apps. */
 fun no_apps(): Apps = Apps { items: [] };
 
 /**
- * Whether an app at `path` is listed: not the new tab or All apps, the
- * pages you find apps from.
- *
- * Example:
- *     listable("builtin:settings") == true
+ * Whether an app at `path` is listed. The new tab and All apps aren't,
+ * since they are where you find apps.
  */
 fun listable(path: string): bool = path != "builtin:newtab" && path != "builtin:allapps";
 
 /**
- * Records an app opened: a new one is added; one already kept keeps its
+ * Records an app opened. A new one is added; one already kept keeps its
  * first time and takes the new last time, name, icon and colour.
- *
- * Example:
- *     opened(m.apps, app_of(page, m.now))
  */
 fun opened(a: Apps, x: App): Apps {
     if !listable(x.path) {
@@ -81,34 +69,24 @@ fun opened(a: Apps, x: App): Apps {
 }
 
 /**
- * Removes an app: Forget (PRP-052). At an address with several, only the
- * one with that first key.
- *
- * Example:
- *     forgotten(m.apps, page.path, origin)
+ * Removes an app when you Forget it. At an address with several apps, only
+ * the one with that first key goes.
  */
 fun forgotten(a: Apps, path: string, origin: Option<u8[]>): Apps = Apps {
     items: a.items.filter(fun(y: App) = !same(y, path, origin)),
 };
 
-/**
- * Returns your apps A–Z by name, ignoring case; the same name by path.
- *
- * Example:
- *     listed(m.apps)
- */
+/** Returns your apps A–Z by name, ignoring case, and apps with the same name by path. */
 fun listed(a: Apps): App[] = a.items.sort_by(fun(x: App, y: App) {
     let (p, q) = (lower(x.face.name), lower(y.face.name));
     p < q || p == q && x.path < y.path
 });
 
 /**
- * Your apps on a first run with no `apps` file (PRP-067): each app Recent
- * has a place of, first and last as its places' oldest and newest, then
- * each pin not among them, never opened as far as Rapidkoi knows (0).
- *
- * Example:
- *     seeded(m.recent, m.pinned)
+ * Builds your apps when there is no `apps` file yet, from what Rapidkoi
+ * already knows. Each app with a place in Recent comes first, opened first
+ * and last at its oldest and newest places; then each pin not among them,
+ * with both times 0 because Rapidkoi doesn't know when it was opened.
  */
 fun seeded(r: Recent, pins: Pin[]): Apps {
     let mut a = no_apps();
@@ -141,12 +119,7 @@ fun seeded(r: Recent, pins: Pin[]): Apps {
     a
 }
 
-/**
- * A page's app, opened `now`.
- *
- * Example:
- *     app_of(page, m.now)
- */
+/** A page's app, as opened at `now` (milliseconds since 1970). */
 fun app_of(p: AppPage, now: i64): App = App {
     path: p.path,
     origin: p.trust.map(fun(t) = t.origin),
@@ -171,7 +144,7 @@ fun same(y: App, path: string, origin: Option<u8[]>): bool = y.path == path && m
     _ => false,
 };
 
-/** At most `MAX_APPS`: the ones opened longest ago go first. */
+/** Keeps at most `MAX_APPS`, dropping the ones opened longest ago. */
 fun newest(items: App[]): App[] {
     if items.len <= MAX_APPS {
         return items;

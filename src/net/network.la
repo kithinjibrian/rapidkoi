@@ -1,13 +1,14 @@
 /**
- * Which requests an app may make (PRP-012), pure: its own host and the
- * servers its signed manifest declares, by name over HTTPS; plain HTTP to
- * this machine only for apps from this machine; never a switched-off
- * server; and the request's own method, headers and size. And what a name
- * may point to (PRP-013): never this computer or the local network.
- * Nothing is sent or looked up from here (`dialing.la` does both).
+ * Which requests an app may make, with no I/O. A request may go only to
+ * the app's own host or a server it declared, and never to one the person
+ * switched off. Another machine is reached by name, never by IP address,
+ * and over HTTPS only. This machine is reached only by apps that came from
+ * it. The method, headers and body size are checked too. Once a name is
+ * looked up, every address it points to must be public: never this
+ * computer or the local network.
  *
- * Depends on: net.address, guest.limits
- * Used by: bundles.bundle, guest.nodes, guest.contract, guest.effects, net.requests
+ * Doesn't send anything or look names up: that's `net.dialing`. Which
+ * servers an app's `Allowed` holds is decided by `net.requests`.
  */
 import net.address { parse, shown, site_url };
 import guest.limits { MAX_BODY_UP };
@@ -16,7 +17,7 @@ import guest.limits { MAX_BODY_UP };
 struct Request {
     /** GET, POST, PUT, PATCH or DELETE. */
     method: string,
-    /** Where: `https://host[:port]/path?query` (or `http://localhost:PORT/…` from this machine). */
+    /** Where it goes: an `https://` URL, or `http://` to this machine. */
     url: string,
     /** Its own headers, name and value. */
     headers: (string, string)[],
@@ -28,7 +29,7 @@ struct Request {
 struct Allowed {
     /** Its own host, as addresses show it (`counter.dafifi.net`, `localhost:8000`); none for a bare file. */
     own: Option<string>,
-    /** What its manifest declares. */
+    /** The servers it may reach besides its own host, as addresses show them. */
     servers: string[],
     /** What the person switched off for it. */
     off: string[],
@@ -38,27 +39,27 @@ struct Allowed {
 
 /** Why a request wasn't sent. */
 enum NetworkError {
-    /** Not its own host and not declared. */
+    /** Neither its own host nor one of its servers. */
     NotListed(string),
     /** Switched off on the Access page. */
     Off(string),
-    /** A remote app asking for this machine. */
+    /** An app that didn't come from this machine asking for it. */
     Local,
     /** Plain HTTP to another computer. */
     NotHttps,
-    /** An IP address instead of a name. */
+    /** Another machine's IP address instead of its name. */
     IpAddress,
-    /** Not an http(s) URL. */
+    /** Not an `http://` or `https://` URL, or one that doesn't parse. */
     BadUrl,
     /** A method other than the five. */
     BadMethod(string),
-    /** A header it can't set. */
+    /** A header it can't set, or one whose name or value is malformed. */
     BadHeader(string),
-    /** A body over the cap. */
+    /** A body over `MAX_BODY_UP`. */
     TooLarge,
     /** Too many in flight for this app. */
     TooMany,
-    /** The name points to this computer or the local network (PRP-013). */
+    /** The name points to this computer, the local network or another address that isn't public. */
     PointsLocal(string),
     /** The name has no address. */
     NoAddress(string),
@@ -75,11 +76,11 @@ enum Reply {
 }
 
 /**
- * Checks a server a manifest declares: a host name with a dot (an
- * optional port), or `localhost:PORT` for development; never an IP.
+ * Checks a server a manifest declares: a host name with at least one dot,
+ * or a local development host (`localhost`, `127.0.0.1`, `[::1]`), either
+ * with an optional port; never another machine's IP address.
  *
- * Example:
- *     check_server("api.notes.acme.com")?
+ * @returns `Ok`, or a sentence saying why not
  */
 fun check_server(name: string): Result<(), string> = match parse("https://{name}") {
     Ok(a) if shown(a) == name || "{shown(a)}:443" == name => Ok(()),
@@ -89,10 +90,10 @@ fun check_server(name: string): Result<(), string> = match parse("https://{name}
 /**
  * Checks one request against what the app may reach.
  *
- * @returns the request to send, its URL as Rapidkoi rebuilt it; or why not
- *
- * Example:
- *     check_request(request, allowed)?
+ * @returns the request to send, its URL rebuilt from the parsed host, port
+ *     and path; `Err(BadMethod)`, `Err(BadUrl)`, `Err(NotHttps)`,
+ *     `Err(IpAddress)`, `Err(Local)`, `Err(NotListed)`, `Err(Off)`,
+ *     `Err(BadHeader)` or `Err(TooLarge)`, checked in that order
  */
 fun check_request(r: Request, a: Allowed): Result<Request, NetworkError> {
     let methods = ["GET", "POST", "PUT", "PATCH", "DELETE"];
@@ -134,16 +135,11 @@ fun check_request(r: Request, a: Allowed): Result<Request, NetworkError> {
     if r.body.len > MAX_BODY_UP {
         return Err(NetworkError.TooLarge);
     }
-    // Rebuilt from what was checked, so nothing unchecked rides along.
+    // The URL is rebuilt from what was checked, so nothing unchecked rides along.
     Ok(Request { url: site_url(at, at.route), ..r })
 }
 
-/**
- * Returns a plain sentence for a refused request, naming the app.
- *
- * Example:
- *     reason(e, "Counter")
- */
+/** Returns a plain sentence for a refused request, naming the app. */
 fun reason(e: NetworkError, app: string): string = match e {
     NotListed(h) => "{h} isn't one of {app}'s servers",
     Off(h) => "You turned off {h} for {app}",
@@ -161,15 +157,13 @@ fun reason(e: NetworkError, app: string): string = match e {
 };
 
 /**
- * Checks every address a name points to: all must be public, or the name
- * is refused whole (a mixed answer is a sign of trickery, PRP-013).
+ * Checks every address a name points to. All must be public, or the name
+ * is refused whole: a public name that also points inside the local
+ * network is a sign of someone using it to reach what they shouldn't.
  *
  * @param host the name, as messages show it
- * @param addresses what the lookup gave
- * @returns the addresses to try, in order; or why not
- *
- * Example:
- *     check_addresses("api.acme.com", resolved)?
+ * @returns the addresses to try, in order; `Err(NoAddress)` when there are
+ *     none, `Err(PointsLocal)` when any isn't public
  */
 fun check_addresses(host: string, addresses: string[]): Result<string[], NetworkError> {
     if addresses.len == 0 {
@@ -187,15 +181,13 @@ fun check_addresses(host: string, addresses: string[]): Result<string[], Network
  * shared ISP space, multicast, broadcast, documentation and reserved
  * ranges, IPv6's own, and IPv4 inside IPv6 judged as IPv4. Text that isn't
  * an address counts as local, so it's refused rather than guessed.
- *
- * Example:
- *     local_address("169.254.169.254")
  */
 fun local_address(ip: string): bool {
     if let Some(v) = ipv4(ip) {
         return local_v4(v);
     }
-    // A zone (`fe80::1%eth0`) only exists on link-local addresses; judge the rest.
+    // A zone (`fe80::1%eth0`) only follows a link-local address, so the
+    // address before it is enough to judge.
     let bare = ip.split("%")[0];
     match ipv6(bare) {
         Some(g) => local_v6(g),
@@ -203,8 +195,9 @@ fun local_address(ip: string): bool {
     }
 }
 
-/** The IPv4 ranges that aren't public, as (first address, prefix length). */
+/** Says whether an IPv4 address, as a 32-bit number, is in a range that isn't public. */
 fun local_v4(v: i64): bool {
+    // Each range is its first address and its prefix length.
     let ranges = [
         (0x00000000, 8), // this network
         (0x0a000000, 8), // private
@@ -224,7 +217,7 @@ fun local_v4(v: i64): bool {
     ranges.any(fun(r: (i64, i64)) = v >> 32 - r.1 == r.0 >> 32 - r.1)
 }
 
-/** The IPv6 ranges that aren't public, on its eight 16-bit groups. */
+/** Says whether an IPv6 address, as its eight 16-bit groups, is in a range that isn't public. */
 fun local_v6(g: i64[]): bool {
     let zeros = fun(n: i64) = range(0, n).all(fun(i: i64) = g[i] == 0);
     let v4 = g[6] << 16 | g[7];
@@ -314,7 +307,7 @@ fun hex16(p: string): Option<i64> {
     let mut v = 0;
     for c of p.chars() {
         let n = c as i64;
-        // 0-9, a-f, A-F.
+        // The ASCII codes of 0-9, a-f and A-F.
         let d = if n >= 48 && n <= 57 {
             n - 48
         } else if n >= 97 && n <= 102 {
@@ -335,7 +328,7 @@ fun forbidden(name: string): bool {
     n == "host" || n == "cookie" || n == "content-length" || n == "connection" || n == "transfer-encoding" || n == "upgrade"
 }
 
-/** An HTTP token: letters, digits and !#$%&'*+-.^_`|~. */
+/** Says whether text is an HTTP token: ASCII letters, digits and !#$%&'*+-.^_`|~. */
 fun token(s: string): bool {
     if s.len == 0 {
         return false;
@@ -351,7 +344,7 @@ fun token(s: string): bool {
     true
 }
 
-/** No control characters (so no line breaks to smuggle a second header). */
+/** Says whether text has no control characters, so no line break can smuggle in a second header. */
 fun clean(s: string): bool {
     for c of s.chars() {
         if (c as u32) < 32 || c as u32 == 127 {

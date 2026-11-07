@@ -1,7 +1,7 @@
-// An app's calls to its database (PRP-041), end to end through the window:
-// asked, run as a task, answered, and the app's other windows told. A
-// fixture keeps the last event it got as its state. Real SQLite
-// files under test/tmp/.
+// An app's calls to its database, end to end through the window: asked,
+// run as a task, answered, and the app's other windows told. The stand-in
+// app keeps the last event it got as its state. Real SQLite files under
+// test/tmp/.
 import rapidkoi.shell { update };
 import rapidkoi.window.window as windows { Model, with_pages };
 import rapidkoi.guest.effects { answer_all };
@@ -162,7 +162,7 @@ fun data_outlives_the_window() {
             ),
         ]),
     );
-    // Another run, the same folder: the same app's database is there.
+    // A fresh window on the same folder stands in for Rapidkoi's next run.
     let dir = "test/tmp/queries-kept";
     let again = Model {
         store: Some(store_at(dir)),
@@ -198,14 +198,14 @@ fun tasks(c: Cmd<Msg>): i64 = match c {
 
 @test
 fun an_app_s_writes_run_one_at_a_time_and_reads_beside_them() {
-    // PRP-054: two windows of one app share its database; the second write waits its turn.
+    // Two windows of one app share its database, so the second write waits its turn.
     let engine = Engine.new();
     let first = app(engine, asking([batch("one", ["CREATE TABLE a (x)"])]));
     let second = app(engine, asking([batch("two", ["CREATE TABLE b (x)"])]));
     let reader = app(engine, asking([sql("r", "SELECT 1")]));
     let m = window("lane", [first, second, reader]);
     let (asked, c) = answer_all(m);
-    // The first write and the read run; the second write waits.
+    // Only the first write and the read run at first.
     assert_eq(tasks(c), 2);
     assert_eq(asked.writing.len, 1);
     let mut at = asked;
@@ -223,7 +223,7 @@ fun an_app_s_writes_run_one_at_a_time_and_reads_beside_them() {
             waiting.push(more);
         }
     }
-    // Both writes landed, one after the other, and the lane is free again.
+    // Both writes landed, one after the other, and no write is left running.
     assert_eq(at.writing.len, 0);
     assert_eq(at.tabs.iter().all(fun(tab) = tab.page.in_flight == 0), true);
     let check = Model {
@@ -245,7 +245,7 @@ fun an_app_s_writes_run_one_at_a_time_and_reads_beside_them() {
 
 @test
 fun a_stored_blob_is_read_back_through_the_window() {
-    // PRP-054: a blob kept by one window's batch, read by another's blob_get.
+    // A blob kept by one window's batch is read back by another window's `blob_get`.
     let engine = Engine.new();
     let writer = app(
         engine,
@@ -275,7 +275,7 @@ fun a_stored_blob_is_read_back_through_the_window() {
 
 @test
 fun a_write_that_changes_blobs_refreshes_every_window_s_blob_pictures() {
-    // PRP-055: two windows of one app keep a `blob:` picture and a server's.
+    // Two windows of one app each hold a `blob:` picture and a server's picture.
     let engine = Engine.new();
     let keeping = fun(page: AppPage) = AppPage {
         pictures: [
@@ -291,10 +291,10 @@ fun a_write_that_changes_blobs_refreshes_every_window_s_blob_pictures() {
     let sources = fun(at: Model, i: i64) = at.tabs[i].page.pictures.map(
         fun(e: (string, Kept)) = e.0,
     );
-    // A write touching no blob keeps them.
+    // A write that touches no blob keeps every picture.
     let plain = arrive(m, id, load, t("saved"), Queried.Answer(answered, ["notes"]));
     assert_eq(sources(plain, 1).len, 2);
-    // One that did drops the blob pictures in both windows, and only those.
+    // One that does drops the blob pictures in both windows, so they are read again.
     let changed = arrive(
         m,
         id,
@@ -305,7 +305,7 @@ fun a_write_that_changes_blobs_refreshes_every_window_s_blob_pictures() {
     for i in 0..2 {
         assert_eq(sources(changed, i), ["https://notes.dafifi.net/a.png"]);
     }
-    // The other window hears of its own table only.
+    // The other window is told of the app's own table only: Rapidkoi's blob table stays hidden.
     let heard = last_event(changed, 1);
     assert_eq(heard.get("tables") == Some(Value.Array([t("notes")])), true);
     clean("test/tmp/queries-fresh");

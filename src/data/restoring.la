@@ -1,14 +1,13 @@
 /**
- * Restore (PRP-068, DECISION-096): Rapidkoi's start reads what the data
- * folder holds as a list of parts, each reading its file into the window.
- * The list's order is the order: a part's default may use what an earlier
- * one restored (your apps are seeded from Recent and your pins). Each file
- * read is Read, Fresh (its default), Broken (set aside, with a notice) or
- * Newer (left alone with a notice, and never written this run), as
- * `settle` says.
+ * Reading what the data folder holds into a new window at start-up, as a
+ * list of parts, each reading its own file. The list's order matters: a
+ * part's default may use what an earlier one restored (your apps are
+ * seeded from Recent and your pins). Each file comes back read, fresh (its
+ * default), broken (set aside, with a notice), newer (left alone, with a
+ * notice, and never written this run) or failed (it couldn't be read or
+ * set aside: also left alone and never written), as `settle` says.
  *
- * Depends on: data.store, data.remembered, data.parts, data.pinfiles, data.recentfile, data.notificationsfile, data.yourappsfile, data.widgetsfile, data.preferences, people.people, people.people_codec, people.identity, trust.verify, ui.schemes, window.window, window.yourapps, window.recent, window.notifications, window.widgets, window.notices, window.settings_app
- * Used by: boot.boot, data.saving
+ * Doesn't decode the files themselves: each part's own module does.
  */
 import data.store { Store, skipping };
 import data.remembered { Recalled, MAX_TRUST_FILE, recall, read_trust };
@@ -32,7 +31,10 @@ import window.widgets { no_widgets };
 import window.notices { joined, with_more, set_aside, not_kept, identity_trouble, NEW_IDENTITY };
 import window.settings_app;
 
-/** What every part reads with: the data folder, the notices so far, and the store as it's become. */
+/**
+ * What every part reads with: the data folder, the notices so far, and the
+ * store as it has become, with the files it must not write this run.
+ */
 struct Reading {
     store: Store,
     notes: Ref<Notice[]>,
@@ -45,12 +47,7 @@ struct Restorer {
     into: fun(Model, Reading): Model,
 }
 
-/**
- * Returns the parts, in the order they're restored.
- *
- * Example:
- *     restorers().map(fun(p: Restorer) = p.name)
- */
+/** Returns the parts, in the order they're restored. */
 fun restorers(): Restorer[] = [
     Restorer {
         name: "trust",
@@ -64,7 +61,8 @@ fun restorers(): Restorer[] = [
     Restorer {
         name: "pins",
         into: fun(m: Model, r: Reading): Model {
-            // A first run, with no pins yet, starts with Settings pinned (PRP-064).
+            // A first run, with no pins file yet, starts with Settings pinned,
+            // so you can find Settings from the start.
             let read = recall(r.store, PINS.file, MAX_PINS_FILE, read_pins);
             let pins = match read {
                 Fresh => [settings_app.pin()],
@@ -93,10 +91,11 @@ fun restorers(): Restorer[] = [
     },
     Restorer {
         name: "identity",
-        // Read now if it exists (never made here), so Settings can
-        // name you though no app has asked yet this run.
-        // A 32-byte identity can't be backup words: kept as identity-v1, and
-        // a new one made when first needed, said once (PRP-076).
+        // The identity is read now if it exists, but never made here, so
+        // Settings can name you before any app has asked for it this run.
+        // An old 32-byte identity can't be written down as backup words, so
+        // it's kept aside as `identity-v1`, a new one is made when first
+        // needed, and a notice says so once.
         into: fun(m: Model, r: Reading): Model = match retire_old(r.store).and_then(
             fun(retired: bool) {
                 if retired {
@@ -114,7 +113,7 @@ fun restorers(): Restorer[] = [
     },
     Restorer {
         name: "preferences",
-        // Light or dark, contrast and text size (PRP-038): the defaults when unread.
+        // Light or dark, contrast and text size; the defaults when unread.
         into: fun(m: Model, r: Reading): Model {
             let prefs = settle(recall(r.store, PREFS.file, MAX_PREFS_FILE, read_prefs), PREFS, r).unwrap_or(
                 DEFAULT_PREFS,
@@ -144,7 +143,8 @@ fun restorers(): Restorer[] = [
     },
     Restorer {
         name: "apps",
-        // Your apps (PRP-067): with no file, or one set aside, from Recent and your pins.
+        // Your apps. With no file, or one that couldn't be read, they're
+        // seeded from Recent and your pins, which are restored before this.
         into: fun(m: Model, r: Reading): Model = Model {
             apps: settle(recall(r.store, APPS.file, MAX_APPS_FILE, read_apps), APPS, r).unwrap_or(
                 seeded(m.recent, m.pinned),
@@ -155,15 +155,11 @@ fun restorers(): Restorer[] = [
 ];
 
 /**
- * Reads what the data folder holds into a window, each part in turn; each
- * that can't be read starts as its default, with a notice.
+ * Reads what the data folder holds into a new window's model, each part in
+ * turn. A part that can't be read starts as its default, with a notice.
  *
- * @param m a new window's model
- * @param s the data folder
- * @returns the model with its store; the notices joined with " · "
- *
- * Example:
- *     restore(with_pages(engine, []), session_store()?)
+ * @returns the model with its store; the notices are joined with " · " and
+ *     added to any notice the model already had
  */
 fun restore(m: Model, s: Store): Model {
     let r = Reading { store: s, notes: Ref.new([]), held: Ref.new(s) };
@@ -175,11 +171,10 @@ fun restore(m: Model, s: Store): Model {
 }
 
 /**
- * One file's outcome: its value when read; otherwise a notice, and (when
- * newer or unreadable) the file is never written this session.
- *
- * Example:
- *     settle(recall(s, PINS.file, MAX_PINS_FILE, read_pins), PINS, r)
+ * Turns one file's outcome into its value when it was read. Otherwise it's
+ * `None`: a missing file says nothing, a broken one is reported as set
+ * aside, and a newer one, or one that couldn't be read or set aside, is
+ * reported and never written this run.
  */
 fun settle<T>(read: Recalled<T>, p: Part, r: Reading): Option<T> {
     match read {
@@ -204,7 +199,8 @@ fun settle<T>(read: Recalled<T>, p: Part, r: Reading): Option<T> {
             );
             r.held.update(fun(s: Store) = skipping(s, p.file));
         }
-        // Not even readable (permissions?): don't overwrite what couldn't be read.
+        // The file couldn't be read at all (its permissions, say) or couldn't
+        // be set aside, so writing over it could destroy what's still in it.
         Failed(why) => {
             say(
                 r,

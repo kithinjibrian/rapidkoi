@@ -1,13 +1,14 @@
 /**
  * Signed bundles, format 2. The manifest (format 1's fields plus the host
- * and a SHA-256 of the module and each asset) is stored as its exact CBOR
- * bytes and signed with Ed25519: "sign bytes, not shapes". Reading checks
- * the signature over those bytes before decoding them, then every hash,
- * then every format 1 rule. Whether the signing key is *trusted* is
- * `verify`'s question, not this module's.
+ * and a SHA-256 of the module and of each asset) is stored as its exact
+ * CBOR bytes and signed with Ed25519. Signing those bytes, rather than a
+ * value encoded again on reading, means the bytes checked are the bytes
+ * signed. Reading checks the signature over them before decoding them,
+ * then every hash, then every format 1 rule.
  *
- * Depends on: std.crypto, cbor, bundles.bundle, bundles.rules, trust.keys
- * Used by: commands.pack, commands.publish, bundles.loader, trust.verify
+ * The signature is checked against the key the bundle itself carries, so
+ * it only shows the bundle is unchanged since that key signed it. Whether
+ * the key is trusted is `trust.verify`'s question, not this module's.
  */
 import std.crypto { sha256, ed25519_sign, ed25519_verify, equal };
 import cbor { Value, Entry, Limits, decode, encode };
@@ -27,7 +28,7 @@ import bundles.rules { BundleError, check_host };
 import trust.keys { SecretKey };
 import guest.limits { MAX_BUNDLE, MAX_MODULE, MAX_ASSETS };
 
-/** What a signature says about a bundle. */
+/** What a valid signature says about a bundle. */
 struct Signed {
     /** The host the manifest names. */
     host: string,
@@ -41,7 +42,7 @@ struct Signed {
 struct Opened {
     /** The bundle, checked. */
     bundle: Bundle,
-    /** `None` for format 1 (unsigned). */
+    /** `None` for format 1, which is unsigned. */
     signed: Option<Signed>,
 }
 
@@ -53,10 +54,9 @@ const SIGNED_FORMAT: i64 = 2;
  *
  * @param b the bundle, checked by format 1's rules first
  * @param key the publisher's secret key
- * @returns the `.rkb` bytes, or why not (a rule, a bad host, a crypto failure)
- *
- * Example:
- *     write_signed(bundle, read_secret(path, host)?)?
+ * @returns the `.rkb` bytes; the broken rule's error, `Err(BadHost)` when
+ *     the key's host isn't a host name, or `Err(BadSignature)` when signing
+ *     fails
  */
 fun write_signed(b: Bundle, key: SecretKey): Result<u8[], BundleError> {
     check(b)?;
@@ -87,13 +87,15 @@ fun write_signed(b: Bundle, key: SecretKey): Result<u8[], BundleError> {
 }
 
 /**
- * Reads a `.rkb` of either format.
+ * Reads a `.rkb` of either format, treating its bytes as hostile.
  *
- * @param bytes the file, possibly hostile
- * @returns the bundle and, for format 2, who signed it; or why not
- *
- * Example:
- *     read_any(read_bytes(path)?)?
+ * @returns the bundle and, for format 2, who signed it; `Err(TooLarge)`
+ *     over the size limit, `Err(Decode)` or `Err(NotAMap)` for bytes that
+ *     aren't a bundle, `Err(Missing("format"))` or `Err(Format)` for a
+ *     missing or unknown format, `Err(BadSignature)` for a signature that
+ *     doesn't match, `Err(HashMismatch)`, `Err(UnsignedAsset)` or
+ *     `Err(AbsentAsset)` when the module or assets don't match the signed
+ *     hashes, or the error of the first other rule the bundle breaks
  */
 fun read_any(bytes: u8[]): Result<Opened, BundleError> {
     if bytes.len > MAX_BUNDLE {
@@ -117,12 +119,12 @@ fun read_any(bytes: u8[]): Result<Opened, BundleError> {
     }
 }
 
-/** Format 2: the signature over the manifest's bytes, then the hashes, then the rules. */
+/** Reads format 2: the signature over the manifest's bytes, then the hashes, then the rules. */
 fun signed(root: Value, bytes: u8[]): Result<Opened, BundleError> {
     let manifest = blob(root, "manifest")?;
     let signature = blob(root, "signature")?;
     let key = blob(root, "key")?;
-    // Checked before anything inside the manifest is read.
+    // A manifest whose signature doesn't match is never decoded.
     if !ed25519_verify(key, manifest, signature) {
         return Err(BundleError.BadSignature);
     }

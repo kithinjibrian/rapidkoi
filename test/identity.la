@@ -1,6 +1,6 @@
-// Identity (PRP-011, PRP-076): the master secret (16 bytes, so it can be
-// backup words), each app's key derived from it, host-bound sign-in
-// signatures, and backing up. Writes only under test/tmp/.
+// Your identity: the 16-byte master secret, short enough to write down as
+// 12 backup words, each app's key derived from it, sign-in signatures bound
+// to the host, and backing up. Writes only under test/tmp/.
 import rapidkoi.people.identity {
     Master,
     IdentityError,
@@ -50,7 +50,7 @@ fun the_master_is_made_once_and_read_back() {
     let m = master(s).unwrap();
     assert_eq(fs.is_file("{s.dir}/identity"), true);
     let again = master(s).unwrap();
-    // The same master: the same key for the same app.
+    // The master read back gives the same key for the same app.
     assert_eq(
         public_key(again, HOST, origin(1), 0).unwrap(),
         public_key(m, HOST, origin(1), 0).unwrap(),
@@ -68,7 +68,7 @@ fun each_app_and_generation_gets_its_own_key() {
     assert_eq(public_key(m, "chat.example", origin(1), 0).unwrap() != a, true);
     assert_eq(public_key(m, HOST, origin(2), 0).unwrap() != a, true);
     assert_eq(public_key(m, HOST, origin(1), 1).unwrap() != a, true);
-    // Another person's master: another key for the same app.
+    // Another person's master gives another key for the same app.
     let other = master(folder("other")).unwrap();
     assert_eq(public_key(other, HOST, origin(1), 0).unwrap() != a, true);
     clean(s.dir);
@@ -106,7 +106,8 @@ fun a_broken_or_newer_identity_is_refused_never_replaced() {
         Err(Broken(_)) => {}
         _ => panic("expected a broken identity"),
     }
-    // Never overwritten: replacing it would make you a stranger everywhere.
+    // It is never overwritten: replacing it would make you a stranger to
+    // every app.
     assert_eq(read_bytes("{s.dir}/identity").unwrap(), [1, 2, 3]);
     assert_eq(
         reason(IdentityError.Broken("x")).starts_with("Rapidkoi couldn't read your identity"),
@@ -124,7 +125,7 @@ fun a_new_master_is_16_bytes_and_not_backed_up() {
         backup_of(s).unwrap().map(fun(b: Backup) = (b.backed_up, b.reminded)),
         Some((false, false)),
     );
-    // Its 12 words are it.
+    // The 12 backup words hold the whole secret.
     assert_eq(words_for(m).len, 12);
     assert_eq(secret_of(words_for(m)), Ok(m.secret));
     clean(s.dir);
@@ -158,9 +159,8 @@ fun typed_words_become_who_you_are() {
             0,
         ).unwrap(),
     );
-    // Restored from the words: backed up already.
+    // A secret restored from its words counts as backed up already.
     assert_eq(backup_of(s).unwrap().map(fun(b: Backup) = b.backed_up), Some(true));
-    // Only 16 bytes are a secret.
     assert(adopt(s, [7; 32]).is_err());
     clean(s.dir);
 }
@@ -179,7 +179,8 @@ fun an_old_32_byte_identity_is_kept_aside_once() {
     assert_eq(retire_old(s).unwrap(), true);
     assert_eq(read_bytes("{s.dir}/identity-v1").unwrap(), old);
     assert_eq(fs.exists("{s.dir}/identity"), false);
-    // A new one, when first needed; and nothing more to set aside.
+    // A new master is made when one is first needed, and there is nothing
+    // more to set aside.
     assert_eq(master(s).unwrap().secret.len, 16);
     assert_eq(retire_old(s).unwrap(), false);
     clean(s.dir);

@@ -1,12 +1,11 @@
 /**
- * Running a guest (moved from `tabs.la`, PRP-011): opening it in a fresh
- * store, the init event (fresh starts) and the opened event (every open),
- * messages and Rapidkoi's answers through `handle`, reading each result
- * (its effects included), and `view`. Calls guests (bounded by fuel);
- * never draws.
+ * Runs a guest: opens it in a fresh store, sends it the init event on a
+ * fresh start and the opened event on every open, passes it messages and
+ * Rapidkoi's answers through `handle`, reads each result with its effects,
+ * and calls `view` for the screen. Any failure closes the guest and leaves
+ * a stopped screen saying why.
  *
- * Depends on: cbor, guest.guest, guest.contract, window.tabs
- * Used by: window.tabs
+ * Calls guests, which fuel bounds, but never draws: that's `ui.render`.
  */
 import guest.guest { Guest, open, reason };
 import guest.contract { read_update };
@@ -17,7 +16,7 @@ import guest.links { with_link };
 import guest.tree { read_tree };
 import window.tabs { Screen, Program };
 
-/** What one or more events left: the screen, what they asked for, and the address's change. */
+/** What one or more events left: the screen, what they asked for, and the change to the address. */
 struct Ran {
     /** The screen: running, or stopped with why. */
     screen: Screen,
@@ -28,11 +27,12 @@ struct Ran {
 }
 
 /**
- * Opens the guest in a fresh store and brings it up: on a fresh start the
- * init event (from an empty state) with a link's fields then set in its
- * state (PRP-036; `kinds` lets an empty field take one, DECISION-056),
- * then on every open the opened event, then `view`. Returns the screen and
- * everything both events asked for.
+ * Opens the guest in a fresh store and brings it up. With no saved state it
+ * sends the init event from an empty state, then sets the link's fields in
+ * the state it returns (an empty field takes one when init said its kind).
+ * Every start then sends the opened event and calls `view`.
+ *
+ * @returns the screen and everything both events asked for
  */
 fun start(p: Program, saved: Option<u8[]>, link: (string, string)[]): Ran = match open(
     p.engine,
@@ -56,7 +56,7 @@ fun start(p: Program, saved: Option<u8[]>, link: (string, string)[]): Ran = matc
                 for e of u.effects {
                     asks.push(e);
                 }
-                // `on_open`'s own change wins; without one, `on_init`'s stands.
+                // The opened event acts last, so its change to the address wins over init's.
                 let last = if u.link == LinkChange.Keep { named } else { u.link };
                 shown(g, u.state, asks, last)
             }
@@ -64,7 +64,7 @@ fun start(p: Program, saved: Option<u8[]>, link: (string, string)[]): Ran = matc
     }
 };
 
-/** A guest that stopped before it could run: why. */
+/** A guest that stopped before it could run, with why. */
 fun stopped(why: string): Ran = Ran {
     screen: Screen.Stopped(why, true),
     asks: [],
@@ -72,12 +72,9 @@ fun stopped(why: string): Ran = Ran {
 };
 
 /**
- * Sends an event to the guest's `handle`, then renders the new state.
+ * Sends an event to the guest's `handle`, then calls `view` on the new state.
  *
- * @returns the screen and what it asked for
- *
- * Example:
- *     happen(g, state, Happened.Resume)
+ * @returns the screen and what the event asked for
  */
 fun happen(g: Guest, state: u8[], h: Happened): Ran = match settle(
     g,
@@ -89,7 +86,10 @@ fun happen(g: Guest, state: u8[], h: Happened): Ran = match settle(
     Ok(u) => shown(g, u.state, u.effects, u.link),
 };
 
-/** One `handle` call, read; on any failure the guest is closed and the reason kept. */
+/**
+ * Makes one `handle` call and reads its result; on any failure it closes
+ * the guest and returns why.
+ */
 fun settle(g: Guest, state: u8[], event: u8[], what: string): Result<Update, string> {
     let bytes = match g.handle(state, event) {
         Ok(b) => b,
@@ -107,7 +107,7 @@ fun settle(g: Guest, state: u8[], event: u8[], what: string): Result<Update, str
     }
 }
 
-/** Renders a state; a screen that stops drops what was asked for. */
+/** Calls `view` on a state; when that stops the guest, what was asked for is dropped. */
 fun shown(g: Guest, state: u8[], asks: Effect[], link: LinkChange): Ran {
     let screen = show(g, state);
     match screen {
@@ -125,7 +125,7 @@ fun show(g: Guest, state: u8[]): Screen = match g.view(state) {
     },
 };
 
-/** Stops the guest: frees its store and keeps why. */
+/** Stops the guest, freeing its store, and keeps why. */
 fun halt(g: Guest, why: string): Screen {
     g.close();
     Screen.Stopped(why, true)

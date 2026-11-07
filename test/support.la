@@ -1,11 +1,7 @@
 /**
- * Helpers shared by the tests: short CBOR value builders for contract 10
- * trees, WebAssembly text for fixture guests, a stand-in new tab, and
- * `settle`, which runs a command's background tasks in place. Holds no
- * tests itself.
- *
- * Depends on: cbor, kivuli, wasmtime
- * Used by: contract, render, guest, shell, loading, opening, saving, counting
+ * Helpers shared by the tests: short CBOR builders for contract trees,
+ * WebAssembly text for stand-in apps, a stand-in new tab, and `settle`,
+ * which runs a command's background tasks in place. Holds no tests itself.
  */
 import cbor { Value, Entry, Limits, encode, decode };
 import std.fs;
@@ -18,7 +14,8 @@ import rapidkoi.window.notices { shown };
 /**
  * Runs a command's tasks now, in order, sending each result through
  * `update` and settling what that returns, as kivuli would in the
- * background. Other commands (focus, after, quit) are dropped.
+ * background. Every other command, such as a delay, a focus or a file
+ * chooser, is dropped.
  */
 fun settle<M, Msg>(m: M, c: Cmd<Msg>, update: fun(M, Msg): (M, Cmd<Msg>)): M = match c {
     Task(job) => {
@@ -90,7 +87,7 @@ fun wat_bytes(bytes: u8[]): string {
 fun pack(ptr: i64, len: i64): i64 = ptr << 32 | len;
 
 /**
- * A guest for the tests, speaking contract 9. `on_init` answers `init`;
+ * A guest for the tests, speaking contract 11. `on_init` answers `init`;
  * `on_open` answers `opened`, or keeps the state it was given; any other
  * event answers `other`, or, without one, becomes the state as
  * `{event: <its bytes>}`, so a test reads exactly what Rapidkoi sent
@@ -150,9 +147,10 @@ const SCRATCH: i64 = 40000;
  * `$echo(p, l)` makes `{state: {event: <those bytes>}, effects: []}`.
  */
 fun results(): string {
-    // {state: … and its end, effects: []
+    // A two-entry map and its `state` key; the state's own bytes follow.
     let keep_head: u8[] = [0xa2, 0x65, 115, 116, 97, 116, 101];
-    // {state: {event: <bytes, a 4-byte length follows>
+    // A two-entry map whose `state` is `{event: …}`, the event a byte
+    // string whose 4-byte length is written after this.
     let echo_head: u8[] = [
         0xa2,
         0x65,
@@ -170,6 +168,7 @@ fun results(): string {
         116,
         0x5a,
     ];
+    // The `effects` key and an empty array, closing the map.
     let tail: u8[] = [0x67, 101, 102, 102, 101, 99, 116, 115, 0x80];
     let k = SCRATCH;
     let e = SCRATCH + 16;
@@ -281,7 +280,7 @@ fun crashing(): string {
 }
 
 /**
- * A guest for links (PRP-036): `on_init` gets `init` (a whole result),
+ * A guest for testing links: `on_init` gets `init` (a whole result),
  * `on_open` keeps its state, and any other event gets `result`; `view`
  * shows a counter tree.
  */
@@ -312,10 +311,10 @@ fun png(w: i64, h: i64): u8[] {
 }
 
 /**
- * A guest standing in for a real app (PRP-042): its state is
- * `{count: n}`, its view `Count: n` and an `Add` button, and each message
- * adds one. `on_init` starts at 0; every other event keeps the count. Good
- * to 9: one CBOR byte, one digit.
+ * A guest standing in for a real app: its state is `{count: n}`, its view
+ * `Count: n` and an `Add` button, and each `on_message` adds one. `on_init`
+ * starts at 0; every other event keeps the count. It counts only to 9: one
+ * CBOR byte, one digit.
  */
 fun counting(): string {
     let result = encode(
@@ -381,7 +380,7 @@ fun after(hay: u8[], needle: u8[]): i64 {
     panic("the fixture's tree holds its own text")
 }
 
-/** What the notice bar says on hover now (PRP-051): the full message of the notice showing. */
+/** The full message of the notice showing now, which the notice bar shows on hover. */
 fun said(m: Model): Option<string> = shown(m).map(fun(n: Notice) = n.full);
 
 /**
@@ -435,7 +434,7 @@ fun holds(hay: u8[], needle: u8[]): bool {
     false
 }
 
-/** Writes a square 128 px PNG header at `{dir}/icon.png`: every app has an icon (PRP-060). */
+/** Writes a square 128-pixel PNG header at `{dir}/icon.png`, since every app must have an icon. */
 fun write_icon(dir: string) {
     fs.make_dirs(dir).unwrap();
     write_bytes("{dir}/icon.png", png(128, 128)).unwrap();

@@ -1,12 +1,11 @@
 /**
- * The header's instance strip and the rename dialog (PRP-033), pure: the
- * current app's instances where ← ⌂ → were, the one in front ringed, each
- * with a menu (Rename…, Close) and an × on hover; + for another; ⋯ for
- * those past three. Always `STRIP_WIDTH` wide, so the address box never
- * moves; an empty tab shows it empty.
+ * The header's instance strip and the rename dialog. The strip shows the
+ * current app's instances, the one in front ringed, each with a menu
+ * (Rename…, Close) and an × on hover; + opens another, and ⋯ lists those
+ * past three. It is always `STRIP_WIDTH` wide, so the address box never
+ * moves, and it is empty on an empty tab.
  *
- * Depends on: kivuli, kivuli.ui, window.actions, window.window, window.instances, window.tabs, ui.tokens, ui.themes, ui.frame_looks
- * Used by: ui.header, ui.settings
+ * Pure. Naming, renaming and listing instances is `window.instances`.
  */
 import kivuli {
     View,
@@ -60,20 +59,12 @@ import ui.frame_looks { app_button, instance_chip, instance_dot, tab_close_on_ho
 /** The most instances shown in the strip before the rest go behind ⋯. */
 const MAX_STRIP: i64 = 3;
 
-/**
- * Builds the strip for the header's start.
- *
- * @param m the model: the current tab and its app's instances
- * @returns the strip's row (empty on an empty tab)
- *
- * Example:
- *     header_bar([strip.view(m)], …)
- */
+/** Builds the strip for the header's start: an empty row of the same width on an empty tab. */
 fun view(m: Model): View<Msg> {
     let t = m.theme;
     let none: View<Msg>[] = [];
-    // Always this wide, on every tab: the header centres the address box
-    // only while its sides fit, so a strip that grew would push it over.
+    // The same width on every tab: the header centres the address box only
+    // while its sides fit, so a strip that grew would push it over.
     let fixed: Styling = Sizing {
         min_width: Width.Px(STRIP_WIDTH),
         max_width: Width.Px(STRIP_WIDTH),
@@ -89,8 +80,8 @@ fun view(m: Model): View<Msg> {
         app_button(t),
     ).tooltip("New instance").align(Align.Center);
     let all = instances_of(m, id);
-    // The one in front always shows: it takes the last place if it would
-    // otherwise be behind ⋯.
+    // The instance in front always shows: it takes the last place if it
+    // would otherwise be hidden behind ⋯.
     let mut shown: Tab[] = [];
     let mut hidden: Tab[] = [];
     for x of all {
@@ -116,10 +107,10 @@ fun view(m: Model): View<Msg> {
         let entries: MenuEntry<Msg>[] = hidden.map(
             fun(x: Tab) = item(display_name(x.page), Msg.Select(x.id)),
         );
-        // Bare, white: the Iconsax dots (the owner, session 177), set apart
-        // from the last pill.
-        // The picture exactly its size; the room around it on a box of its
-        // own, so GTK never measures the picture narrower than it needs.
+        // The dots are a bare white icon, with room on either side to set
+        // them apart from the last pill. The room goes on a box of its own,
+        // with the picture exactly its size, so GTK never measures the
+        // picture narrower than it needs.
         let dots: View<Msg> = image(iconsax(Icon.More, t.on_frame)).style([
             square(HEADER_ICON),
         ]).align(Align.Center);
@@ -141,12 +132,14 @@ fun chip(m: Model, x: Tab, current: bool): View<Msg> {
     let dot = column(none).style(instance_dot(instance_colour(t, x.page.instance))).align(
         Align.Center,
     );
-    // The frame's white, no padding, and the pill's height: kivuli.ui's
-    // button otherwise brings its own colour, 16 px sides and 36 px height.
+    // kivuli.ui's button brings its own colour, 16 px of padding at the
+    // sides and a 36 px height, so these set the frame's white, no padding
+    // and the pill's height instead.
     let white = Text { color: paint(t.on_frame), ..Text.theme() };
     let flush: Styling[] = [
         white,
-        // kivuli.ui's button turns its text dark under the pointer: white throughout.
+        // kivuli.ui's button turns its text dark under the pointer, so each
+        // state sets white again.
         When(State.Hover, [white]),
         When(State.Press, [white]),
         When(State.Focus, [white]),
@@ -161,7 +154,7 @@ fun chip(m: Model, x: Tab, current: bool): View<Msg> {
         [
             row([
                 dot,
-                // Cut with "…" past its width; the whole name on hover.
+                // A long name is cut with "…"; the tooltip shows it whole.
                 text(name).ellipsize().style([
                     Sizing { max_width: Width.Px(INSTANCE_NAME_WIDTH), ..Sizing.theme() },
                 ]).align(Align.Center),
@@ -169,7 +162,7 @@ fun chip(m: Model, x: Tab, current: bool): View<Msg> {
         ],
         Msg.Select(x.id),
     ).style(bare(t) + flush).tooltip(name);
-    // Every window is the same (the owner, session 189): each closes on its own.
+    // No instance is the main one, so each has its own Close.
     let named = face.menu([
         item("Rename…", Msg.RenameInstance(x.id)),
         menu_separator(),
@@ -185,9 +178,6 @@ fun chip(m: Model, x: Tab, current: bool): View<Msg> {
 /**
  * Builds the rename dialog's content while an instance is being renamed:
  * the name, why it can't be used if so, Cancel and Rename.
- *
- * Example:
- *     ui_dialog(Msg.Cancel, [strip.rename_view(m)])
  */
 fun rename_view(m: Model): View<Msg> {
     let t = m.theme;

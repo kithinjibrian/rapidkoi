@@ -1,12 +1,12 @@
 /**
- * Recent places (PRP-062, DECISION-044), pure: the places you were, newest
- * first. A place is a window's address (a site's link with its fields, or
- * a local file's path) with its app and its last title; opening one opens a
- * fresh window there, as following the link would. Each app's name and
- * icon are kept once beside them, as the session keeps its apps' (PRP-060).
+ * Recent places, pure: the places you were, newest first. A place is a
+ * window's address (a site's link with its fields, or a local file's path)
+ * with its app and its last title; opening one opens a fresh window there,
+ * as following the link would. Each app's name and icon are kept once,
+ * beside the places, rather than in every place.
  *
- * Depends on: data.remembered, net.address, bundles.bundle, window.tabs, people.people
- * Used by: window.window, window.navigate, window.choosing, window.remembering, data.recentfile, guest.home, ui.suggestions, ui.appicons
+ * When a window's place is recorded is `window.remembering`; saving the
+ * list is `data.recentfile`.
  */
 import data.remembered { Face };
 import net.address { parse, link_of, local_link };
@@ -39,26 +39,19 @@ struct Recent {
     apps: Face[],
 }
 
-/**
- * Returns no places.
- *
- * Example:
- *     no_recent()
- */
+/** Returns no places. */
 fun no_recent(): Recent = Recent { places: [], apps: [] };
 
 /**
- * Records a place: it moves to the front with its newest title and time,
- * and its app's name and icon are kept (the newest). Past `MAX_RECENT`, the
- * oldest go, and an app with no place left goes with them.
- *
- * Example:
- *     record(m.recent, place, Face { path: p.path, name: p.name, icon: p.icon, colour: None })
+ * Records a place. It moves to the front with its newest title and time,
+ * and its app's newest name and icon are kept. Past `MAX_RECENT` the
+ * oldest places go, and an app with no place left goes with them.
  */
 fun record(r: Recent, place: Place, app: Face): Recent {
     let mut places = [place];
     for p of r.places {
-        // Two apps at one address are two places (PRP-049): the address and the app name a place.
+        // Two apps at one address are two places, so a place is its address
+        // and its app's first key together.
         if !(p.address == place.address && p.origin == place.origin) && places.len < MAX_RECENT {
             places.push(p);
         }
@@ -73,11 +66,9 @@ fun record(r: Recent, place: Place, app: Face): Recent {
 }
 
 /**
- * Forgets one app's places: Show in Recent turned off, or the app
- * forgotten. At an address with several apps, only that one's (its origin).
- *
- * Example:
- *     forget_app(m.recent, page.path, origin)
+ * Forgets one app's places, when its Show in Recent is turned off or the
+ * app is forgotten. At an address with several apps, only the places of
+ * the one with first key `origin` go.
  */
 fun forget_app(r: Recent, path: string, origin: Option<u8[]>): Recent = kept(
     r.places.filter(fun(p: Place) = !(p.path == path && p.origin == origin)),
@@ -86,10 +77,7 @@ fun forget_app(r: Recent, path: string, origin: Option<u8[]>): Recent = kept(
 
 /**
  * Returns the places matching `query` by title, app name or address,
- * ignoring ASCII case, newest first; blank matches nothing.
- *
- * Example:
- *     matching(m.recent, "notes")
+ * ignoring ASCII case, newest first. A blank query matches nothing.
  */
 fun matching(r: Recent, query: string): Place[] {
     let q = lower(query.trim());
@@ -119,11 +107,8 @@ fun lower(s: string): string {
 }
 
 /**
- * Records a page's place when it's kept (`shown`): where a window is closed,
- * or its app replaced, and where it moves while open (`window.remembering`).
- *
- * Example:
- *     remember(m.recent, m.people, page, m.now)
+ * Records a page's place at `now` (milliseconds since 1970), if its place
+ * is kept at all (`shown`).
  */
 fun remember(r: Recent, who: People, p: AppPage, now: i64): Recent = if shown(who, p) {
     record(r, place_of(p, now), Face {
@@ -137,9 +122,10 @@ fun remember(r: Recent, who: People, p: AppPage, now: i64): Recent = if shown(wh
 };
 
 /**
- * Whether a page's place is kept: it's running, it isn't the new tab (the
- * page Recent lives on; PRP-064: Rapidkoi's other apps are), and its app's
- * "Show in Recent" is on (keyed as permissions are).
+ * Whether a page's place is kept: it's running, it isn't the new tab or
+ * All apps, and its app's Show in Recent is on. The setting is keyed as
+ * permissions are, by host when signed and by path otherwise. Rapidkoi's
+ * other built-in apps, such as Settings, are kept like any app.
  */
 fun shown(who: People, p: AppPage): bool {
     let running = match p.screen {
@@ -150,7 +136,8 @@ fun shown(who: People, p: AppPage): bool {
         Some(t) => t.host,
         None => p.path,
     };
-    // Nor All apps (PRP-067): like the new tab, it's where you find apps.
+    // All apps is left out as the new tab is, because both are where you
+    // go to find apps rather than places you were.
     running && p.path != "builtin:newtab" && p.path != "builtin:allapps" && shows_in_recent(
         who,
         key,
@@ -160,9 +147,6 @@ fun shown(who: People, p: AppPage): bool {
 /**
  * What opens a page's place again: a site's link with its fields, or a
  * local file's path.
- *
- * Example:
- *     address_of(page)
  */
 fun address_of(p: AppPage): string = match parse(p.path) {
     Ok(a) => link_of(a, p.manifest.map(fun(m: Manifest) = m.version), p.fields),
@@ -170,7 +154,7 @@ fun address_of(p: AppPage): string = match parse(p.path) {
     Err(_) => if p.path.starts_with("builtin:") { p.path } else { local_link(p.path, p.fields) },
 };
 
-/** A page's place, seen now. */
+/** A page's place, seen at `now`. */
 fun place_of(p: AppPage, now: i64): Place = Place {
     address: address_of(p),
     path: p.path,

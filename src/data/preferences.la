@@ -1,25 +1,20 @@
 /**
- * The person's choices (PRP-038): the `preferences` file (light or dark,
- * more contrast, text size, and what Rapidkoi opens with, PRP-075), read
- * as hostile input; what every app may read of them (four coarse values,
- * never colours); and a change asked for by Rapidkoi's Settings app, checked.
+ * The person's choices: light or dark, more contrast, text size, and what
+ * Rapidkoi opens with. Writes and reads the `preferences` file, read as
+ * hostile input; says what every app may read of them (four coarse
+ * values, never colours); and checks a change Rapidkoi's Settings app asks
+ * for.
  *
- * Depends on: cbor, ui.schemes, data.remembered
- * Used by: data.saving, guest.effects
+ * Doesn't decide what the choices look like: that's `ui.schemes`.
  */
 import cbor { Value, Entry, encode };
 import ui.schemes { Prefs, DEFAULT_PREFS, MIN_TEXT_SIZE, MAX_TEXT_SIZE };
 import data.remembered { Unreadable, root };
 
-/** The file's cap in bytes: three small fields. */
+/** The file's cap in bytes: it holds only a few small fields. */
 const MAX_PREFS_FILE: i64 = 4096;
 
-/**
- * Encodes the preferences file.
- *
- * Example:
- *     save(s, "preferences", prefs_file(m.prefs))?
- */
+/** Encodes the preferences file. */
 fun prefs_file(p: Prefs): u8[] = encode(
     Value.Map([
         entry("format", Value.int(1)),
@@ -37,9 +32,6 @@ fun prefs_file(p: Prefs): u8[] = encode(
  *
  * @returns the choices; `Err(Broken)` for a file that isn't Rapidkoi's
  *     preferences, `Err(Newer)` for a newer Rapidkoi's
- *
- * Example:
- *     read_prefs(bytes)?
  */
 fun read_prefs(bytes: u8[]): Result<Prefs, Unreadable> {
     let v = root(bytes, "preferences", 2, 32, MAX_PREFS_FILE)?;
@@ -55,17 +47,16 @@ fun read_prefs(bytes: u8[]): Result<Prefs, Unreadable> {
         light: flag("light", DEFAULT_PREFS.light),
         more_contrast: flag("more_contrast", DEFAULT_PREFS.more_contrast),
         text_size: size,
-        // Missing in files before PRP-075: a new tab, as before.
+        // Files saved before this choice existed don't have it, and get the
+        // default: a new tab, as Rapidkoi always opened then.
         restore: flag("restore", DEFAULT_PREFS.restore),
     })
 }
 
 /**
- * What an app reads (the `preferences` ask, open to every app): the theme,
- * more contrast, the text size and what Rapidkoi opens with, nothing else.
- *
- * Example:
- *     prefs_value(m.prefs)
+ * What an app reads with the `preferences` ask, which every app may make:
+ * the theme, more contrast, the text size and what Rapidkoi opens with,
+ * nothing else.
  */
 fun prefs_value(p: Prefs): Value = Value.Map([
     entry("theme", Value.Text(if p.light { "light" } else { "dark" })),
@@ -75,16 +66,13 @@ fun prefs_value(p: Prefs): Value = Value.Map([
 ]);
 
 /**
- * Applies one change the Settings app asked for (`set_preference`).
+ * Applies one change the Settings app asked for with `set_preference`.
  *
- * @param p the choices now
  * @param name `theme`, `more_contrast`, `text_size` or `start`
  * @param v its new value: `"dark"` or `"light"`, true or false, 80–200 in
  *     steps of 5, `"new_tab"` or `"restore"`
- * @returns the new choices; `Err` with the sentence that stops the app
- *
- * Example:
- *     apply(m.prefs, "text_size", Value.int(120))?
+ * @returns the new choices; `Err` with the sentence that stops the app,
+ *     for an unknown name or a value it doesn't take
  */
 fun apply(p: Prefs, name: string, v: Value): Result<Prefs, string> = match name {
     "theme" => match v.as_text() {
@@ -108,7 +96,7 @@ fun apply(p: Prefs, name: string, v: Value): Result<Prefs, string> = match name 
     _ => Err("there's no preference called {name}"),
 };
 
-/** 80 to 200, in steps of 5: the slider's stops 125 and 175 among them (PRP-075). */
+/** 80 to 200, in steps of 5, so the Settings slider's stops at 125 and 175 are allowed. */
 fun valid_size(n: i64): bool = n >= MIN_TEXT_SIZE && n <= MAX_TEXT_SIZE && n % 5 == 0;
 
 fun entry(key: string, v: Value): Entry = Entry { key: Value.Text(key), value: v };

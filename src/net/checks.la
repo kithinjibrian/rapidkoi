@@ -1,12 +1,12 @@
 /**
- * Checking kept apps against their sites (split from `net.loads`, PRP-049;
- * PRP-043, PRP-044): the check that follows an open from the kept copy and
- * the one every `CHECK_EVERY_MS`, and what each found: trust recorded, the
- * site noted as reached, a newer version offered to every window of the
- * app, a withdrawn window stopped.
+ * Checking kept apps against their sites, and what the windows show of
+ * it: the check that follows an open from the kept copy, the one asked for
+ * while a kept app is in front, and what each found. Trust is recorded,
+ * the site is noted as reached or not, a newer version is offered to the
+ * app's windows, a window whose version was withdrawn is stopped, and a
+ * site that moved on to another key is marked.
  *
- * Depends on: kivuli, std.time, std.crypto, window.tabs, window.window, window.apps, net.fetching, net.keeping, net.address, bundles.loader, trust.verify, trust.publishers, data.kept, window.actions, guest.limits
- * Used by: net.loads, shell
+ * The check itself, run in a task, is `net.keeping`.
  */
 import kivuli { Cmd };
 import std.time;
@@ -26,16 +26,14 @@ import window.actions { Msg };
 import guest.limits { FETCH_TIMEOUT_MS };
 
 /**
- * Takes a check of a kept app against its site (PRP-043, PRP-044):
- * records the trust it found, notes whether the site was reached, offers a
- * newer version kept to every window of the app running another one, and
- * stops the window when its running version was withdrawn. A result for a
- * closed tab, or one now running another build, is dropped.
+ * Takes the result of checking a kept app against its site: records the
+ * trust it found, notes whether the site was reached, offers a newer
+ * version to every window of the app running another one, marks or clears
+ * a site that moved on to another key, and stops the window when its
+ * running version was withdrawn. A result for a closed tab, or for one now
+ * running another build, is dropped; so is a check the site failed.
  *
  * @param build the SHA-256 of the build that was running when the check began
- *
- * Example:
- *     refreshed(m, id, build, r)
  */
 fun refreshed(m: Model, id: i64, build: u8[], r: Refreshed): Model {
     let p = match app(m, id) {
@@ -47,7 +45,8 @@ fun refreshed(m: Model, id: i64, build: u8[], r: Refreshed): Model {
     let now = time.now_ms();
     match r {
         Checked(rec, known, fresher, withdrawn) => {
-            // Checked against trust that's since changed: the next open records it.
+            // When the trust changed while the check ran, the result is
+            // stale, so it isn't recorded; the next open records it.
             if mine(m, rec.now.host, rec.now.origin) == known {
                 record(m.ring, rec);
             }
@@ -55,7 +54,8 @@ fun refreshed(m: Model, id: i64, build: u8[], r: Refreshed): Model {
                 Some(why) => stopped(m, id, p, why),
                 None => m,
             };
-            // Its site is its own again, if it had moved on (DECISION-064).
+            // The app's own key signs its site again, so a mark that it had
+            // moved on is cleared.
             offered(moved_on(noted(after, id, true, now), p, None), p.path, fresher)
         }
         Moved(key) => moved_on(noted(m, id, true, now), p, Some(key)),
@@ -73,7 +73,8 @@ fun refreshed(m: Model, id: i64, build: u8[], r: Refreshed): Model {
 
 /**
  * Marks every window of `p`'s app with the key its site moved on to, or
- * clears it (PRP-049): its shield says so, and it's offered no upgrade.
+ * clears the mark with `None`. A marked window's shield says so, and it's
+ * offered no newer version.
  */
 fun moved_on(m: Model, p: AppPage, key: Option<u8[]>): Model {
     let mut at = m;
@@ -106,11 +107,8 @@ fun mine(m: Model, host: string, origin: u8[]): Identity[] = known_of(
 );
 
 /**
- * Checks the app in front against its site, when it's a kept one: the
- * check every `CHECK_EVERY_MS` while an app stays open (PRP-044).
- *
- * Example:
- *     check_current(m)
+ * Checks the app in front against its site, in a task, when Rapidkoi keeps
+ * a copy of it; otherwise does nothing.
  */
 fun check_current(m: Model): Cmd<Msg> = match m.current {
     Some(id) => match app(m, id) {
@@ -120,7 +118,7 @@ fun check_current(m: Model): Cmd<Msg> = match m.current {
     None => Cmd.none(),
 };
 
-/** Whether the site was reached, and when: tab `id`'s kept copy, noted. */
+/** Notes on tab `id` whether its site was reached, and when, if it was. */
 fun noted(m: Model, id: i64, reached: bool, now: i64): Model = with_tab(
     m,
     id,
@@ -136,7 +134,7 @@ fun noted(m: Model, id: i64, reached: bool, now: i64): Model = with_tab(
     },
 );
 
-/** A newer version kept for the app at `path`: offered in each of its windows running another one. */
+/** Offers a newer version of the app at `path` in each of its windows running another one. */
 fun offered(m: Model, path: string, fresher: Option<string>): Model {
     let v = match fresher {
         Some(v) => v,
@@ -161,13 +159,17 @@ fun offered(m: Model, path: string, fresher: Option<string>): Model {
     at
 }
 
-/** The check that follows an open from the kept copy, when it opened from one and isn't offline. */
+/**
+ * The check that follows an open from the kept copy. There's none when the
+ * copy opened because the site couldn't be loaded, or when the app opened
+ * from its site.
+ */
 fun check_after(m: Model, id: i64, page: AppPage, source: Option<Source>): Cmd<Msg> = match source {
     Some(src) if src.kept && !src.offline => check_page(m, id, page),
     _ => Cmd.none(),
 };
 
-/** A kept app's page checked against its site, in a task. */
+/** Checks a kept app's page against its site, in a task; nothing when the page lacks what the check needs. */
 fun check_page(m: Model, id: i64, page: AppPage): Cmd<Msg> = match (
     m.store,
     page.cached,
@@ -176,7 +178,8 @@ fun check_page(m: Model, id: i64, page: AppPage): Cmd<Msg> = match (
     parse(page.path),
 ) {
     (Some(s), Some(_), Some(t), Some(mf), Ok(a)) => {
-        // Only this app's keys: another publisher's site is this app's moved on (PRP-049).
+        // Only this app's keys count: a site now signed by another
+        // publisher is this app's site moved on, not a new trust.
         let known = mine(m, t.host, t.origin);
         let net = m.network;
         let held = held_of(m);
@@ -202,8 +205,8 @@ fun check_page(m: Model, id: i64, page: AppPage): Cmd<Msg> = match (
 };
 
 /**
- * The window, its running version withdrawn: stopped, saying why. Its
- * kept copy's facts stay, so a newer version kept is offered (PRP-044).
+ * Stops the window whose running version was withdrawn, saying why. Its
+ * kept copy's facts stay, so a newer version can still be offered in it.
  */
 fun stopped(m: Model, id: i64, p: AppPage, why: string): Model {
     let version = p.manifest.map(fun(mf) = mf.version).unwrap_or("");
@@ -219,8 +222,8 @@ fun stopped(m: Model, id: i64, p: AppPage, why: string): Model {
 }
 
 /**
- * The kept copies never evicted: every app at a pinned address (PRP-049:
- * a pin of either app at an address holds both).
+ * The kept copies never evicted: those of every app at a pinned address,
+ * so a pin of one app there holds the others too.
  */
 fun held_of(m: Model): Kept[] {
     let mut held: Kept[] = [];

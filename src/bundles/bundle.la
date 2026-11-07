@@ -1,11 +1,12 @@
 /**
- * Bundle format 1: an app in one `.rkb` file. A CBOR map holding the format
- * number, the manifest, the module and the assets by name. Pure: reads and
- * writes bytes, checking every rule in `rules.la` both ways. Unsigned and
- * local; hashes and signatures come with format 2 (DECISION-009).
+ * Bundle format 1: an app in one `.rkb` file, a CBOR map holding the format
+ * number, the manifest, the module and the assets by name. Reading and
+ * writing check the same rules (`bundles.rules`), so a bundle Rapidkoi
+ * writes is always one it reads. Pure: bytes in, bytes out.
  *
- * Depends on: cbor, guest.limits, bundles.rules, bundles.widgetlist, net.network
- * Used by: commands.pack, window.tabs, panel
+ * Format 1 is unsigned. Signatures and hashes are format 2, in
+ * `bundles.signing`. Whether an app may load with what its manifest asks
+ * for, such as built-in permissions or controls, is `bundles.loader`'s call.
  */
 import cbor { Value, Entry, Limits, decode, encode };
 import guest.limits {
@@ -28,7 +29,7 @@ const FORMAT: i64 = 1;
 
 /** What a bundle says about its app. */
 struct Manifest {
-    /** The UI contract its module speaks. */
+    /** The contract version its module speaks. */
     contract: i64,
     /** The app's name. */
     name: string,
@@ -40,23 +41,29 @@ struct Manifest {
     state_version: i64,
     /** The asset that is its icon, if any. */
     icon: Option<string>,
-    /** Page → asset name, for banners. */
+    /** Each page's banner, as the page and the asset's name. */
     banners: (string, string)[],
-    /** The servers it may reach besides its own host (PRP-012); signed in format 2. */
+    /** The servers it may reach besides its own host; signed in format 2. */
     servers: string[],
-    /** What it may reach (PRP-030), by name; signed in format 2. Known and allowed is the loader's call. */
+    /**
+     * The permissions it declares, by name; signed in format 2. Whether each
+     * is known, and allowed for this app, is `bundles.loader`'s call.
+     */
     permissions: string[],
-    /** The frame it shows (PRP-031): only an app built into `./main` may choose. */
+    /**
+     * Which of Rapidkoi's controls it shows. The loader refuses an app that
+     * names them unless it's built into Rapidkoi.
+     */
     controls: Option<Controls>,
-    /** Its primary colour, `#rrggbb`, if it names one (PRP-063): `colors.primary` in the manifest. */
+    /** Its primary colour, `#rrggbb`, if it names one: `colors.primary` in the manifest. */
     primary_color: Option<string>,
-    /** The widgets it declares (PRP-073): none when it names none. */
+    /** The widgets it declares, empty when it names none. */
     widgets: Widget[],
 }
 
 /**
- * Which of Rapidkoi's own controls a built-in app shows (PRP-031): Rapidkoi
- * still draws each one and decides what it does.
+ * Which of Rapidkoi's own controls a built-in app shows. Rapidkoi still
+ * draws each one and decides what it does.
  */
 struct Controls {
     /** Icons in the address box: `settings`, `share`. */
@@ -93,20 +100,21 @@ struct Bundle {
 }
 
 /**
- * Reads a `.rkb` file's bytes. Every rule is checked before anything is used.
+ * Reads a format 1 `.rkb` file's bytes, which may be hostile. Every rule is
+ * checked before anything is used.
  *
- * @param bytes the file's contents, possibly hostile
- * @returns the bundle, or why not
- *
- * Example:
- *     read(read_bytes("counter.rkb")?)?
+ * @returns the bundle; `Err(TooLarge)` past `MAX_BUNDLE`, `Err(Decode)` for
+ *     bytes that aren't CBOR within the decoder's limits, `Err(NotAMap)`,
+ *     `Err(Format)` for any format but 1, or another `BundleError` naming
+ *     the first field or rule the bundle breaks
  */
 fun read(bytes: u8[]): Result<Bundle, BundleError> {
     if bytes.len > MAX_BUNDLE {
         return Err(BundleError.TooLarge("bundle", bytes.len));
     }
-    // A shallow map: the manifest's maps are the deepest part. Strings may be
-    // as long as a module; each asset's own cap is checked after.
+    // A valid bundle nests four levels at most, a widget inside the manifest,
+    // so 8 is plenty. One string may be as long as a module; each asset's own
+    // cap is checked afterwards.
     let bounds = Limits {
         max_depth: 8,
         max_items: 4096,
@@ -141,13 +149,8 @@ fun read(bytes: u8[]): Result<Bundle, BundleError> {
 }
 
 /**
- * Writes a bundle as `.rkb` bytes, after checking the same rules `read` does.
- *
- * @param b the bundle
- * @returns the bytes, or why not
- *
- * Example:
- *     write_bytes("counter.rkb", write(b)?)
+ * Writes a bundle as format 1 `.rkb` bytes, after checking the same rules
+ * `read` does; `Err` with any error `check` returns.
  */
 fun write(b: Bundle): Result<u8[], BundleError> {
     check(b)?;
@@ -163,7 +166,7 @@ fun write(b: Bundle): Result<u8[], BundleError> {
     )
 }
 
-/** A manifest's fields, as format 1 writes them (format 2 adds its own). */
+/** A manifest's fields, as format 1 writes them; format 2 adds its own. */
 fun manifest_fields(m: Manifest): Entry[] {
     let mut fields = [
         entry("contract", Value.int(m.contract)),
@@ -204,17 +207,12 @@ fun manifest_fields(m: Manifest): Entry[] {
     fields
 }
 
-/** Assets as a CBOR map of name → bytes. */
+/** Assets as a CBOR map from each name to its bytes. */
 fun assets_value(assets: (string, u8[])[]): Value = Value.Map(
     assets.map(fun(p: (string, u8[])) = entry(p.0, Value.Bytes(p.1))),
 );
 
-/**
- * Returns an asset's bytes by name.
- *
- * Example:
- *     asset(b, "icon.png")
- */
+/** Returns an asset's bytes by name, or `None` when the bundle has none by that name. */
 fun asset(b: Bundle, name: string): Option<u8[]> {
     for a of b.assets {
         if a.0 == name {
@@ -224,7 +222,10 @@ fun asset(b: Bundle, name: string): Option<u8[]> {
     None
 }
 
-/** Every rule of format 1, on an unpacked bundle. */
+/**
+ * Checks every rule of format 1 on an unpacked bundle; `Err` with the first
+ * one it breaks, from `bundles.rules` or this module's own checks.
+ */
 fun check(b: Bundle): Result<(), BundleError> {
     let m = b.manifest;
     rules.check_name(m.name)?;
@@ -257,7 +258,8 @@ fun check(b: Bundle): Result<(), BundleError> {
     for a of b.assets {
         rules.check_asset(a.0, a.1)?;
     }
-    // Every app has an icon (PRP-060): wherever it's shown, it's there.
+    // Every app must have an icon, so wherever Rapidkoi shows an app it has
+    // one to show.
     let i = m.icon.ok_or(BundleError.NoIcon)?;
     let bytes = asset(b, i).ok_or(BundleError.MissingAsset("icon", i))?;
     rules.check_role("icon", bytes, MAX_ICON_PX, MAX_ICON_PX)?;
@@ -282,7 +284,7 @@ fun manifest_of(m: Value): Result<Manifest, BundleError> {
             }
         }
     }
-    // Missing in bundles from before PRP-012: nothing beyond the own host.
+    // A manifest without `servers` reaches nothing beyond its own host.
     let mut servers: string[] = [];
     if let Some(given) = m.get("servers") {
         let names = match given {
@@ -291,7 +293,7 @@ fun manifest_of(m: Value): Result<Manifest, BundleError> {
                 return Err(BundleError.Wrong("servers", "must be a list of names"));
             }
         };
-        // Counted before anything is copied out.
+        // Refuse a list that's too long before copying any of it out.
         if names.len > MAX_SERVERS {
             return Err(
                 BundleError.Wrong("servers", "lists too many ({names.len}; at most {MAX_SERVERS})"),
@@ -325,8 +327,9 @@ fun manifest_of(m: Value): Result<Manifest, BundleError> {
 }
 
 /**
- * A manifest's primary colour (PRP-063), from its `colors` map; other names
- * there are later colours, ignored here. Checked by `check`.
+ * A manifest's primary colour, from its `colors` map. Other names in that
+ * map are ignored, leaving room for more colours later. The value's shape
+ * is checked by `check`.
  */
 fun primary_of(m: Value): Result<Option<string>, BundleError> = match m.get("colors") {
     None => Ok(None),
@@ -357,7 +360,7 @@ fun controls_of(m: Value): Result<Option<Controls>, BundleError> {
     Ok(Some(Controls { address: address, settings: settings }))
 }
 
-/** Each control a known one, named once. */
+/** Checks that each control is one Rapidkoi knows, named once. */
 fun check_controls(c: Controls): Result<(), BundleError> {
     let mut seen: string[] = [];
     for n of c.address {
@@ -383,8 +386,9 @@ fun check_controls(c: Controls): Result<(), BundleError> {
 }
 
 /**
- * A manifest's list of names (`permissions`), counted before anything is
- * copied out; each name's own rules are `check_permissions`'.
+ * A manifest's list of names, such as `permissions`, counted against `most`
+ * before anything is copied out. A missing list is empty. Each name's own
+ * rules are checked elsewhere.
  */
 fun names_of(m: Value, field: string, most: i64): Result<string[], BundleError> {
     let given = match m.get(field) {
@@ -409,7 +413,10 @@ fun names_of(m: Value, field: string, most: i64): Result<string[], BundleError> 
     Ok(out)
 }
 
-/** Permission names: lowercase letters and `_`, 1 to `MAX_PERMISSION_NAME` bytes, each once. */
+/**
+ * Checks permission names: at most `MAX_PERMISSIONS`, each 1 to
+ * `MAX_PERMISSION_NAME` bytes of lowercase letters and `_`, and each once.
+ */
 fun check_permissions(names: string[]): Result<(), BundleError> {
     if names.len > MAX_PERMISSIONS {
         return Err(
@@ -442,7 +449,7 @@ fun assets_of(root: Value): Result<(string, u8[])[], BundleError> {
         Some(a) => a.as_map().ok_or(BundleError.Wrong("assets", "must be a map"))?,
         None => [],
     };
-    // Counted before anything is copied out.
+    // Refuse too many assets before copying any of them out.
     if entries.len > MAX_ASSETS {
         return Err(BundleError.TooManyAssets(entries.len));
     }
@@ -480,7 +487,7 @@ fun maybe_text(m: Value, field: string): Result<Option<string>, BundleError> = m
     None => Ok(None),
 };
 
-/** A field that, if present, must be an empty array in format 1. */
+/** A field kept for later use: if present, format 1 requires it to be an empty list. */
 fun empty(m: Value, field: string): Result<(), BundleError> = match m.get(field) {
     Some(Array(xs)) if xs.len == 0 => Ok(()),
     Some(Array(_)) => Err(BundleError.NotEmpty(field)),

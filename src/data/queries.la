@@ -1,14 +1,13 @@
 /**
- * An app's calls to its database (PRP-041): each `sql`, `sql_batch`,
- * `blob_get` or `blob_list` ask sent in a `Cmd.task`, never in `update`;
- * its result answered to the app when it arrives; and the app's other
- * windows told which tables a write changed. An app's writes run one at a
- * time, across its windows (PRP-054): a write's blob files and the sweep
- * after it must not race another write. Reads run beside them. Mirrors
- * `net.requests`.
+ * An app's calls to its database: each `sql`, `sql_batch`, `blob_get` or
+ * `blob_list` ask runs in a `Cmd.task`, never in `update`; its result is
+ * answered to the app when it arrives; and the app's other windows are
+ * told which tables a write changed. An app's writes run one at a time,
+ * across all its windows, because a write's blob files and the sweep after
+ * it must not race another write. Reads run beside them. Works the way
+ * `net.requests` does for the network.
  *
- * Depends on: kivuli, cbor, guest.nodes, guest.pictures, window.downloaded, data.databases, window.window, window.tabs, window.actions, guest.contract, guest.limits, net.network, ui.render
- * Used by: guest.effects, shell
+ * Doesn't run the calls itself: that's `data.databases`.
  */
 import kivuli { Cmd };
 import cbor { Value };
@@ -29,9 +28,6 @@ import ui.render;
  * one asked by the new tab (`None`), which keeps no data.
  *
  * @returns as `ask`
- *
- * Example:
- *     ask_in(m, Some(id), msg, Call.Read(query))
  */
 fun ask_in(
     m: Model,
@@ -44,14 +40,12 @@ fun ask_in(
 };
 
 /**
- * Asks for one call to tab `id`'s app's database: refused at once (with
- * the sentence the app gets), or counted in flight and returned as a task.
- * A write while another of the app's writes runs waits its turn (`wrote`).
+ * Asks for one call to the database of the app in tab `id`: refused at
+ * once with the sentence the app gets, or counted in flight and returned
+ * as a task. A write asked while another of the app's writes runs waits
+ * its turn, which `wrote` starts. Nothing happens when the tab holds no app.
  *
  * @returns the model; the answer to give now, if refused; the task
- *
- * Example:
- *     ask(m, id, msg, Call.Read(query))
  */
 fun ask(m: Model, id: i64, msg: Value, c: Call): (Model, Option<Value>, Cmd<Msg>) {
     let p = match app(m, id) {
@@ -89,7 +83,8 @@ fun ask(m: Model, id: i64, msg: Value, c: Call): (Model, Option<Value>, Cmd<Msg>
             writing[path] = [];
             (Model { writing: writing, ..counted }, None, writing_task(path, id, load, msg, steps))
         }
-        // Plain data for the task: the file and the call.
+        // The task captures only plain data, the file and the call, never
+        // the model.
         _ => (
             counted,
             None,
@@ -101,13 +96,7 @@ fun ask(m: Model, id: i64, msg: Value, c: Call): (Model, Option<Value>, Cmd<Msg>
     }
 }
 
-/**
- * Makes every window of the app whose database is at `db` read its `blob:`
- * pictures again (PRP-055): its blobs changed.
- *
- * Example:
- *     refreshed(m, db)
- */
+/** Makes every window of the app whose database is at `db` read its `blob:` pictures again, after its blobs changed. */
 fun refreshed(m: Model, db: string): Model {
     let mut at = m;
     for t of m.tabs {
@@ -125,14 +114,11 @@ fun unpictured(page: AppPage): AppPage = AppPage {
 };
 
 /**
- * Takes a write's result (as `arrive`), then starts the next write
+ * Takes a write's result as `arrive` does, then starts the next write
  * waiting on the same database, skipping any whose tab closed or loaded
  * again since.
  *
  * @returns the model, and the next write's task (none when nothing waits)
- *
- * Example:
- *     wrote(m, path, id, load, msg, got)
  */
 fun wrote(m: Model, path: string, id: i64, load: i64, msg: Value, got: Queried): (Model, Cmd<Msg>) {
     let after = arrive(m, id, load, msg, got);
@@ -174,13 +160,11 @@ fun writing_task(
 );
 
 /**
- * Takes a call's result: dropped when its tab closed or loaded again
- * since; otherwise answered to the app (`on_answer`, or `on_fail` with
- * the sentence), and, when it changed tables, each other running window of
- * the same app told (`on_change` with the tables).
- *
- * Example:
- *     arrive(m, id, load, msg, got)
+ * Takes a call's result. It is dropped when its tab closed or loaded again
+ * since; otherwise it is answered to the app (`on_answer`, or `on_fail`
+ * with the sentence). When it changed tables, each other window of the
+ * same app is told (`on_change` with the tables), and when it changed
+ * blobs, every window of the app reads its `blob:` pictures again.
  */
 fun arrive(m: Model, id: i64, load: i64, msg: Value, got: Queried): Model {
     let p = match app(m, id) {
@@ -209,11 +193,11 @@ fun arrive(m: Model, id: i64, load: i64, msg: Value, got: Queried): Model {
             return answered;
         }
     };
-    // Rapidkoi names its own table when blobs changed (PRP-055): every window
-    // of the app reads its `blob:` pictures again. Apps hear only their tables.
+    // A write that changed blobs names Rapidkoi's own table among those it
+    // changed. Apps hear only of their own tables.
     let blobs = tables.any(fun(t: string) = t == "rapidkoi_blobs");
     let theirs = tables.filter(fun(t: string) = t != "rapidkoi_blobs");
-    // The same database is the same app: only its own windows hear of it.
+    // Windows sharing the database are the same app, so only they hear of it.
     let mut told = answered;
     for t of answered.tabs {
         let same = answered.store.and_then(fun(s) = path_for(s, t.page)) == Some(mine);

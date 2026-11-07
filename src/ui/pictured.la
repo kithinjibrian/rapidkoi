@@ -1,11 +1,10 @@
 /**
- * Drawing an app's picture (PRP-047), pure: an empty box while it loads,
- * the picture once its bytes are here (a bundle SVG in its colour), or
- * Rapidkoi's broken-picture mark. The box's style (size, corners, border)
- * applies to all three. A picture sends nothing, so its view is any `M`.
+ * Draws an app's picture: an empty box while it loads, the picture once
+ * its bytes are here (an SVG from the bundle in its colour), or Rapidkoi's
+ * broken-picture mark. The box's style (size, corners, border) applies to
+ * all three. A picture sends nothing, so its view is any `M`.
  *
- * Depends on: kivuli, guest.nodes, ui.paint, ui.icons, ui.schemes
- * Used by: ui.render
+ * Doesn't fetch the picture or decide whether it may be shown.
  */
 import kivuli { View, Fit, Image, Accessible, column, image };
 import guest.nodes { Look, Picture, Fitting, Colour };
@@ -14,15 +13,11 @@ import ui.paint { Own, resolve_for, styles_of, align_of, rgba };
 import ui.icons { Icon, icon };
 import ui.schemes { Theme };
 
-/**
- * Draws a picture as it stands, in its box.
- *
- * Example:
- *     picture_view(p, look, m.theme, own)
- */
+/** Draws a picture as it stands, in its box. */
 fun picture_view<M>(p: Picture, look: Look, t: Theme, own: Own): View<M> {
     let drawn: View<M> = match p.shown {
-        // Its box keeps its size while the picture comes.
+        // An empty box keeps its size while the picture comes, so nothing
+        // moves when it arrives.
         Waiting => column([]),
         Ready(bytes) => image(of_bytes(p, bytes, t, own)).fit(match p.fit {
             Contain => Fit.Contain,
@@ -30,7 +25,7 @@ fun picture_view<M>(p: Picture, look: Look, t: Theme, own: Own): View<M> {
         }),
         Broken => image(icon(Icon.BrokenPicture, t.dim)).fit(Fit.Contain),
     };
-    // Named for tests, and heard by screen readers (kivuli 0.59).
+    // Named so tests can find it, and labelled for screen readers.
     let named = match p.label {
         Some(l) => drawn.name(l).style([Accessible.label(l)]),
         None => drawn,
@@ -62,11 +57,9 @@ fun of_bytes(p: Picture, bytes: u8[], t: Theme, own: Own): Image = match (
 };
 
 /**
- * A colour as an SVG writes it: `#rrggbb`, or `rgba(…)` when it's see-through.
- * With Use my colours, the app's own colours are the theme's text colour.
- *
- * Example:
- *     svg_colour(Colour.Named("accent"), m.theme, own)
+ * A colour as an SVG writes it: `#rrggbb`, or `rgba(…)` when it's
+ * see-through. With Use my colours, the app's own colours become the
+ * theme's text colour.
  */
 fun svg_colour(c: Colour, t: Theme, own: Own): string {
     let forced = match c {
@@ -77,7 +70,7 @@ fun svg_colour(c: Colour, t: Theme, own: Own): string {
     if x.alpha >= 255 {
         "#{two(x.red)}{two(x.green)}{two(x.blue)}"
     } else {
-        // Three decimals: enough for 256 steps.
+        // Three decimals are enough to tell all 256 steps apart.
         let a = (x.alpha * 1000 + 127) / 255;
         let frac = if a % 1000 < 10 {
             "00{a % 1000}"

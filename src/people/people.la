@@ -1,43 +1,48 @@
 /**
- * You to each app (PRP-011): whether each signed app may know who you are
- * (Sign in), the generation its key is made with, the name apps may show
- * with `{FIRST_NAME}` and `{LAST_NAME}` (one for every app, and optionally
- * one per app), each app's servers (PRP-012), permissions (PRP-031) and
- * looks (PRP-038), and the apps you forgot (PRP-052). Pure; the file
- * itself is `people_codec`.
+ * Your settings for each app, as they are held in the model: whether a
+ * signed app may know who you are (Sign in), the name apps may show with
+ * `{FIRST_NAME}` and `{LAST_NAME}` (one for every app, and optionally one
+ * per app), the servers you switched off, your permission settings, the
+ * look switches, which apps stay out of Recent, and the apps you forgot.
  *
- * Depends on: std.crypto, bundles.permissions, people.forgotten
- * Used by: people.people_codec, guest.effects, people.account, data.saving, ui.render
+ * Doesn't read or write the people file (`people_codec`), make keys
+ * (`identity`), or work out a key's generation (`account`).
  */
 import std.crypto { equal };
 import bundles.permissions { Permission, Setting, name_of, default_of };
 import people.forgotten { Forgotten };
 
-/** The longest name part, in characters. */
+/** The longest first or last name, in characters. */
 const MAX_NAME: i64 = 64;
 
-/** The most apps the file holds. */
+/** The most entries each list in the people file may hold. */
 const MAX_PEOPLE: i64 = 10_000;
 
 /** You, to one app. */
 struct Person {
     /** The app's host. */
     host: string,
-    /** The key first trusted for the app (its identity, kept through rotations). */
+    /** The key first trusted for the app: with the host, its identity, kept through key changes. */
     origin: u8[],
-    /** Its key's own generation: 0, unless kept from before format 5's Forget. */
+    /**
+     * Its key's own generation. Nothing raises it any more: it is 0, or a
+     * number read from an older people file, where starting over raised it.
+     */
     generation: i64,
-    /** Sign in: whether it gets your key and signatures when it asks (on by default). */
+    /**
+     * Sign in: whether the app gets your public key for it and sign-in
+     * signatures when it asks. On by default.
+     */
     signs_in: bool,
     /** Your first name in this app only; "" uses the one for every app. */
     first: string,
     /** Your last name in this app only; "" uses the one for every app. */
     last: string,
-    /** The servers you switched off for it, its own host included (PRP-012). */
+    /** The servers you switched off for it; its own host can be one of them. */
     off: string[],
-    /** The servers it declared that you've been told about (the notice, or its first open). */
+    /** The servers it declared that you've been told about, by a notice or by its first open. */
     seen: string[],
-    /** Those told about since you last looked at its Access page: marked new there. */
+    /** Those you were told about since you last left its Access page, marked "New" there. */
     fresh: string[],
 }
 
@@ -47,44 +52,39 @@ struct People {
     first: string,
     /** Your last name for every app ("" for none). */
     last: string,
-    /** The apps you've signed in to or changed settings for. */
+    /** Each signed app's settings, once any were saved. */
     apps: Person[],
-    /** The permission settings you changed from their defaults (PRP-031). */
+    /** The permission settings you changed from their defaults. */
     grants: Grant[],
-    /** The apps you switched to your colours or text size (PRP-038). */
+    /** The apps you switched to your colours or text size. */
     looks: OwnLooks[],
-    /** The apps you forgot: where each one's next key starts (PRP-052). */
+    /** The apps you forgot: where each one's next key starts. */
     forgotten: Forgotten[],
-    /** The apps you took out of Recent ("Show in Recent" off, PRP-062), by key. */
+    /** The apps you turned "Show in Recent" off for, by key (`access.key_of`). */
     unlisted: string[],
 }
 
-/** The person's switch for one app's looks (PRP-038). */
+/** Your look switches for one app. */
 struct OwnLooks {
     /** The app's key, as for permissions. */
     app: string,
-    /** Use my colours. */
+    /** The "Use my colours" switch. */
     colours: bool,
-    /** Use my text size. */
+    /** The "Use my text size" switch. */
     text_size: bool,
 }
 
 /** One permission setting you chose for one app. */
 struct Grant {
-    /** The app: `builtin:<file>` for one built into `./main`. */
+    /** The app's key (`access.key_of`), like a host or `builtin:newtab`. */
     app: string,
-    /** The permission's name (`read_pins`). */
+    /** The permission's name, like `read_pins`. */
     permission: string,
     /** What you chose. */
     setting: Setting,
 }
 
-/**
- * Nobody yet: no name, no apps.
- *
- * Example:
- *     nobody()
- */
+/** Nobody yet: no name and no settings for any app. */
 fun nobody(): People = People {
     first: "",
     last: "",
@@ -96,11 +96,8 @@ fun nobody(): People = People {
 };
 
 /**
- * Returns you to one app: its saved settings, or the defaults (generation
- * 0, signed in, no name of its own).
- *
- * Example:
- *     person(people, host, origin)
+ * Returns your settings for one app: those saved, or the defaults
+ * (generation 0, signed in, no name of its own, no servers off).
  */
 fun person(p: People, host: string, origin: u8[]): Person {
     for x of p.apps {
@@ -122,22 +119,14 @@ fun person(p: People, host: string, origin: u8[]): Person {
 }
 
 /**
- * Says whether an app has settings saved: false until its first open,
- * when what it declares is seen without a notice.
- *
- * Example:
- *     known(people, host, origin)
+ * Says whether an app has settings saved. It is false until the app's
+ * first open, when the servers it declares are noted without a notice.
  */
 fun known(p: People, host: string, origin: u8[]): bool = p.apps.any(
     fun(x: Person) = x.host == host && equal(x.origin, origin),
 );
 
-/**
- * Saves one app's settings in place of its old ones.
- *
- * Example:
- *     with_person(people, Person { signs_in: false, ..person(people, host, origin) })
- */
+/** Saves one app's settings in place of its old ones. */
 fun with_person(p: People, x: Person): People {
     let mut apps = forget_person(p, x.host, x.origin).apps;
     apps.push(x);
@@ -145,10 +134,9 @@ fun with_person(p: People, x: Person): People {
 }
 
 /**
- * Removes one app's settings; Forget also keeps its generation (`account.forget_app`).
- *
- * Example:
- *     forget_person(people, host, origin)
+ * Removes one app's settings. Its permission settings, look switches and
+ * "Show in Recent" are kept elsewhere and stay. Forget also keeps where
+ * its next key starts: that's `account.forget_app`.
  */
 fun forget_person(p: People, host: string, origin: u8[]): People = People {
     apps: p.apps.filter(fun(x: Person) = !(x.host == host && equal(x.origin, origin))),
@@ -156,11 +144,8 @@ fun forget_person(p: People, host: string, origin: u8[]): People = People {
 };
 
 /**
- * Returns the name an app may show, first and last: its own where set,
- * else the one for every app; "" where neither is.
- *
- * Example:
- *     name_in(people, host, origin)
+ * Returns the name an app may show, first and last: the app's own where
+ * set, else the one for every app, and "" where neither is.
  */
 fun name_in(p: People, host: string, origin: u8[]): (string, string) {
     let x = person(p, host, origin);
@@ -170,13 +155,7 @@ fun name_in(p: People, host: string, origin: u8[]): (string, string) {
 /**
  * Returns the setting you chose for an app's permission, or its default.
  *
- * @param p everything in the people file
- * @param app the app's key: `builtin:<file>` for a built-in app
- * @param permission the permission
- * @returns the setting
- *
- * Example:
- *     setting_of(people, "builtin:newtab", Permission.ReadPins)
+ * @param app the app's key (`access.key_of`)
  */
 fun setting_of(p: People, app: string, permission: Permission): Setting {
     for g of p.grants {
@@ -187,12 +166,7 @@ fun setting_of(p: People, app: string, permission: Permission): Setting {
     default_of(permission)
 }
 
-/**
- * Sets an app's permission; a setting back at its default isn't kept.
- *
- * Example:
- *     with_setting(people, "builtin:newtab", Permission.ReadPins, Setting.Blocked)
- */
+/** Sets an app's permission. A setting back at its default isn't kept. */
 fun with_setting(p: People, app: string, permission: Permission, s: Setting): People {
     let name = name_of(permission);
     let mut kept = p.grants.filter(fun(g: Grant) = !(g.app == app && g.permission == name));
@@ -202,12 +176,7 @@ fun with_setting(p: People, app: string, permission: Permission, s: Setting): Pe
     People { grants: kept, ..p }
 }
 
-/**
- * Returns an app's look switches: Use my colours, Use my text size.
- *
- * Example:
- *     looks_of(people, "notes.acme.com")
- */
+/** Returns an app's look switches: Use my colours, then Use my text size. */
 fun looks_of(p: People, app: string): (bool, bool) {
     for l of p.looks {
         if l.app == app {
@@ -217,12 +186,7 @@ fun looks_of(p: People, app: string): (bool, bool) {
     (false, false)
 }
 
-/**
- * Sets an app's look switches; both off isn't kept.
- *
- * Example:
- *     with_looks(people, "notes.acme.com", true, false)
- */
+/** Sets an app's look switches. Both off isn't kept. */
 fun with_looks(p: People, app: string, colours: bool, text_size: bool): People {
     let mut kept = p.looks.filter(fun(l: OwnLooks) = l.app != app);
     if colours || text_size {
@@ -231,21 +195,10 @@ fun with_looks(p: People, app: string, colours: bool, text_size: bool): People {
     People { looks: kept, ..p }
 }
 
-/**
- * Whether an app's places go into Recent (PRP-062): yes unless you turned
- * "Show in Recent" off for it.
- *
- * Example:
- *     shows_in_recent(people, "notes.dafifi.net")
- */
+/** Says whether an app's places go into Recent: yes unless its "Show in Recent" is off. */
 fun shows_in_recent(p: People, app: string): bool = !p.unlisted.any(fun(a: string) = a == app);
 
-/**
- * Turns an app's "Show in Recent" on or off (PRP-062).
- *
- * Example:
- *     with_shown_in_recent(people, "notes.dafifi.net", false)
- */
+/** Turns an app's "Show in Recent" on or off. */
 fun with_shown_in_recent(p: People, app: string, on: bool): People {
     let rest = p.unlisted.filter(fun(a: string) = a != app);
     People { unlisted: if on { rest } else { rest + [app] }, ..p }

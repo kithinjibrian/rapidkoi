@@ -1,10 +1,7 @@
 /**
- * Pictures in a screen (PRP-047; blobs, PRP-055), pure: the `image` node's props read and
- * checked, and the sources a screen names. Where a source points (the
- * bundle, an allowed server) is checked against the app in `net.pictures`.
- *
- * Depends on: cbor, guest.nodes, guest.limits, guest.styles, bundles.rules
- * Used by: guest.tree, net.pictures, ui.content
+ * Pictures in a screen, pure: the `image` node's props read and checked,
+ * and the sources a screen names. Whether a source may be shown (the
+ * bundle, an allowed server) is checked against the app in `net.downloads`.
  */
 import cbor { Value };
 import guest.nodes { Node, Look, Picture, Fitting, Shown, ContractError, invalid };
@@ -16,9 +13,6 @@ import bundles.rules { check_asset_name };
  * Reads an `image` node's props: its source, fit, colour, label and
  * messages, and its style. A source not yet in `seen` is added to it; one
  * past `MAX_PICTURES` stops the app.
- *
- * Example:
- *     read_picture(props, "root > image", seen)?
  */
 fun read_picture(
     given: Value,
@@ -81,14 +75,15 @@ fun read_picture(
 
 /**
  * Whether a source is `asset:` and a good asset name, `blob:` and a good
- * key (PRP-054), `icon:` and a place (PRP-060), or an http(s) address,
+ * key, `icon:` and a place, or an http(s) address,
  * within `MAX_SOURCE`.
  */
 fun good_source(s: string): bool {
     if s.len > MAX_SOURCE {
         return false;
     }
-    // An app's icon by its place (PRP-060): a host, or a file's name.
+    // An app's icon is named by its place: a host, or a file's name, so it
+    // may hold no slash, backslash or control character.
     if let Some(place) = icon_of(s) {
         return place.len >= 1 && place.len <= MAX_PLACE && !place.to_bytes().any(
             fun(b: u8) = b < 32 || b == 127 || b == 47 || b == 92,
@@ -106,12 +101,7 @@ fun good_source(s: string): bool {
     }
 }
 
-/**
- * The blob key a source names, if it's one the app stored (PRP-055).
- *
- * Example:
- *     blob_of("blob:photo-17") == Some("photo-17")
- */
+/** The blob key a source names, if it's one the app stored. */
 fun blob_of(source: string): Option<string> = if source.starts_with("blob:") {
     Some(source.slice(5, source.len))
 } else {
@@ -119,11 +109,8 @@ fun blob_of(source: string): Option<string> = if source.starts_with("blob:") {
 };
 
 /**
- * The place an icon source names (PRP-060): `icon:PLACE`, which only
- * Rapidkoi's own apps may show (`net.downloads` stops any other).
- *
- * Example:
- *     icon_of("icon:notes.dafifi.net") == Some("notes.dafifi.net")
+ * The place an icon source names: `icon:PLACE`, which only Rapidkoi's own
+ * apps may show (`net.downloads` stops any other).
  */
 fun icon_of(source: string): Option<string> = if source.starts_with("icon:") {
     Some(source.slice(5, source.len))
@@ -131,32 +118,17 @@ fun icon_of(source: string): Option<string> = if source.starts_with("icon:") {
     None
 };
 
-/**
- * The asset a source names, if it's from the bundle.
- *
- * Example:
- *     asset_of("asset:trash.svg") == Some("trash.svg")
- */
+/** The asset a source names, if it's from the bundle. */
 fun asset_of(source: string): Option<string> = if source.starts_with("asset:") {
     Some(source.slice(6, source.len))
 } else {
     None
 };
 
-/**
- * The pictures a screen names, in the order it shows them, each once.
- *
- * Example:
- *     sources(d.root)
- */
+/** The pictures a screen names, in the order it shows them, each once. */
 fun sources(root: Node): string[] = pictures_in(root).map(fun(p: Picture) = p.source);
 
-/**
- * The pictures in a screen, the first of each source, in the order it shows them.
- *
- * Example:
- *     pictures_in(d.root)
- */
+/** The pictures in a screen, the first of each source, in the order it shows them. */
 fun pictures_in(root: Node): Picture[] {
     let out: Ref<Picture[]> = Ref.new([]);
     gather(root, out);

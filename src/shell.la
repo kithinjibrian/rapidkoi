@@ -1,12 +1,9 @@
 /**
- * Rapidkoi's window as a kivuli app: `boot` from the command line (its
- * stages are `boot.boot`'s, PRP-068), `update` for every message (ending in
- * `boot.settle`), and `view`, the bare frame from `layout.la` (PRP-014).
- * The state and what changes it live in `window.la`; `view` never calls a
- * guest.
- *
- * Depends on: kivuli, boot.boot, boot.settle, window.actions, window.tabs, window.window, data.saving, data.store, net.loads, guest.effects, net.requests, people.access, people.account, ui.render, ui.layout
- * Used by: main
+ * Rapidkoi's window as a kivuli app: `boot` builds the first window from the
+ * command line (its stages are `boot.boot`), `update` handles every message
+ * and ends in Settle (`boot.settle`), and `view` draws the frame
+ * (`ui.layout`). The state and what changes it live in `window.window` and
+ * the other `window` modules. `view` never calls a guest.
  */
 import kivuli { View, Cmd, Sub, FileFilter };
 import std.time;
@@ -48,15 +45,11 @@ import ui.frame { address_of };
 import net.address { is_address };
 
 /**
- * Builds the first window from the command line, remembering what this
- * person's data folder holds: `./main` shows home, `./main path/to/app.wasm`
- * opens that app in a tab.
+ * Builds the first window from the command line, with what this person's
+ * data folder holds. When there's no data folder, nothing is saved and the
+ * window shows a notice saying so.
  *
  * @param argv the program's arguments, `argv[0]` its path
- * @returns the first model, and a command focusing the box on home
- *
- * Example:
- *     App { init: boot(args()), … }
  */
 fun boot(argv: string[]): (Model, Cmd<Msg>) = match session_store() {
     Ok(s) => start(argv, Some(s)),
@@ -71,11 +64,8 @@ fun start(argv: string[], s: Option<Store>): (Model, Cmd<Msg>) = start_with(argv
 
 /**
  * Builds the first window on a data folder (or none, saving nothing), the
- * new tab running `bundle`: Rapidkoi's start, stage by stage (`boot.boot`,
- * PRP-068). Tests start here with a folder of their own.
- *
- * Example:
- *     start_with(["./main"], Some(store_at("test/tmp/s")), newtab.BUNDLE)
+ * new tab running `bundle`: Rapidkoi's start, stage by stage (`boot.boot`).
+ * Tests start here with a folder of their own.
  */
 fun start_with(
     argv: string[],
@@ -83,18 +73,15 @@ fun start_with(
     bundle: u8[],
 ): (Model, Cmd<Msg>) = stages.start_with(argv, s, bundle);
 
-/** A minute, in milliseconds: the time tick (PRP-053). */
+/** A minute, in milliseconds: how often times on screen are brought up to date. */
 const MINUTE_MS: i64 = 60_000;
 
 /**
- * What the window listens to: the loading tick (120 ms) while some tab is
- * loading in the background, a minute's tick while the screen in front
- * shows a time, and, while a kept app is in front, a check
+ * What the window listens to: the loading tick (every 120 milliseconds)
+ * while some tab is loading in the background, a minute's tick while the
+ * screen in front shows a time, and, while a kept app is in front, a check
  * against its site every `CHECK_EVERY_MS` and when the window comes back to
- * the front (PRP-044).
- *
- * Example:
- *     App { subscriptions: subscriptions, … }
+ * the front.
  */
 fun subscriptions(m: Model): Sub<Msg> {
     let mut subs: Sub<Msg>[] = [];
@@ -105,13 +92,12 @@ fun subscriptions(m: Model): Sub<Msg> {
         App(p) => p.cached.is_some(),
         Home => false,
     };
-    // A minute's tick while the screen in front shows a time: "5 minutes ago" moves on (PRP-053).
+    // A time on screen such as "5 minutes ago" has to move on as minutes pass.
     if zones.shows_time(m) {
         subs.push(Sub.every(MINUTE_MS, Msg.Tick));
     }
     if in_front {
         subs.push(Sub.every(CHECK_EVERY_MS, Msg.CheckForUpdates));
-        // And when the window comes back to the front (PRP-044, DECISION-054).
         subs.push(Sub.window_active(fun(on: bool) = Msg.WindowActive(on)));
     }
     match subs.len {
@@ -122,21 +108,18 @@ fun subscriptions(m: Model): Sub<Msg> {
 }
 
 /**
- * Handles one message from the window, then saves whatever it changed
- * that Rapidkoi remembers (PRP-007).
- *
- * Example:
- *     update(m, Msg.NewTab)
+ * Handles one message from the window, then settles it (`boot.settle`),
+ * which also saves whatever changed that Rapidkoi remembers.
  */
 fun update(m: Model, msg: Msg): (Model, Cmd<Msg>) {
-    // The keyring is shared by every copy of the model: mark it first.
+    // Every copy of the model shares one keyring, so where it stood before
+    // the message has to be marked before the message changes it.
     let at = mark(m);
     let (handled, cmd) = handle_msg(m, msg);
-    // The shield's card belongs to one page: leaving it (another tab, home,
-    // another app in this tab) closes it (PRP-021).
-    // Site settings too (PRP-022).
-    // A card the message itself opened (About or Forget from another tab's
-    // menu) stays: only what was open on the old page closes.
+    // The shield's card and site settings belong to one page, so leaving it
+    // for another tab, home or another app in this tab closes them. A card
+    // the message itself opened, such as About or Forget from another tab's
+    // menu, stays: only what was open on the old page closes.
     let next = if shown(handled) != shown(m) {
         Model {
             shield: if handled.shield == m.shield { None } else { handled.shield },
@@ -146,9 +129,8 @@ fun update(m: Model, msg: Msg): (Model, Cmd<Msg>) {
     } else {
         handled
     };
-    // An approval waits on its own tab now, not a no when it goes to the back
-    // (PRP-057). Leaving All apps closes it (PRP-067). The rest is Settle's,
-    // as after Rapidkoi starts (PRP-068).
+    // Leaving All apps closes it. The rest is Settle's, as after Rapidkoi
+    // starts.
     settled(m, ownapps.left_all_apps(m, next), cmd, at)
 }
 
@@ -161,40 +143,30 @@ fun shown(m: Model): Option<(i64, string)> = match (m.current, window.page_of(m)
 /** What share copies: an app's link at an address, else its file's path. */
 fun shared(p: AppPage): string = if is_address(p.path) { address_of(p) } else { p.path };
 
-/**
- * Handles one message from the window.
- *
- * @param m the model
- * @param msg what was pressed or typed
- * @returns the next model, and a command (focusing the box, or none)
- *
- * Example:
- *     handle_msg(m, Msg.NewTab)
- */
+/** Handles one message from the window, before the window is settled. */
 fun handle_msg(m: Model, msg: Msg): (Model, Cmd<Msg>) = match msg {
     Tab(id, inner) => (window.with_tab(m, id, fun(a: AppPage) = handle(a, inner)), Cmd.none()),
-    // Choosing a tab, from the address box's suggestions too, closes them.
+    // A tab can be chosen from the address box's suggestions, and clearing
+    // the draft closes them.
     Select(id) => (window.show_tab(Model { draft: "", ..m }, id), Cmd.none()),
-    // Home isn't a tab: + and ⌂ both show it, keeping every app open.
-    // + adds an empty tab; Home shows one, the current if it's empty (PRP-024).
     NewTab => (window.new_blank(m), Cmd.focus("address")),
     Home => (window.go_home(m), Cmd.focus("address")),
-    // One of several instances closes to another of the same app (PRP-033).
     CloseTab(id) => (close_instance(m, id), Cmd.none()),
     CloseApp(id) => (close_app(m, id), Cmd.none()),
-    // The new tab's own clicks (session 185): what it asks for is answered
-    // after, as for any app.
-    // The new tab's widgets are Rapidkoi's own, never the app's (PRP-073).
+    // The widgets on the new tab are Rapidkoi's, not the new tab app's, so
+    // their clicks are handled here and never reach the app.
     FromNewTab(OpenWidget(i)) => widgetchoices.opened(m, i),
     FromNewTab(OpenWidgetPlace(i, k)) => widgetchoices.opened_at(m, i, k),
     FromNewTab(RemoveWidget(i)) => (widgetchoices.removed(m, i), Cmd.none()),
+    // Everything else goes to the new tab's app, and what it asks is
+    // answered by Settle, as for any app.
     FromNewTab(inner) => (
         Model { newtab: m.newtab.map(fun(p: AppPage) = handle(p, inner)), ..m },
         Cmd.none(),
     ),
-    // The new tab's Restore (PRP-035): the last session's windows, added.
-    // Stacked under what's open, the current winning where they overlap;
-    // then it's part of the current session (the owner, session 186).
+    // Restore adds the last session's windows to what's open, and the
+    // current windows win where the two overlap. The restored session then
+    // becomes part of the current one, so it can't be restored twice.
     RestoreSession => match m.previous {
         Some(o) => navigate.reopen_all(restored(Model { previous: None, ..m }), o),
         None => (m, Cmd.none()),
@@ -206,12 +178,12 @@ fun handle_msg(m: Model, msg: Msg): (Model, Cmd<Msg>) = match msg {
         Cmd.none(),
     ),
     ConfirmRename => (confirm_rename(m), Cmd.none()),
-    // Typing in the field starts editing: on an app, what's typed replaces
-    // its address in the box until Enter or Dismiss (PRP-025).
+    // Typing in the box starts editing: on an app, what's typed replaces its
+    // address in the box until Enter or Dismiss.
     Draft(text) => (Model { draft: text, editing: true, ..m }, Cmd.none()),
     Go => navigate.go(m),
     Dismiss => (Model { draft: "", editing: false, ..m }, Cmd.none()),
-    // One card at a time: opening the shield's closes site settings (PRP-022).
+    // One card at a time: opening the shield's closes site settings.
     Shield(page) => (
         Model { shield: page, panel: if page.is_some() { None } else { m.panel }, ..m },
         Cmd.none(),
@@ -231,16 +203,18 @@ fun handle_msg(m: Model, msg: Msg): (Model, Cmd<Msg>) = match msg {
     TogglePanel => (
         Model {
             panel: if m.panel.is_some() { None } else { Some(PanelPage.Main) },
-            // One card at a time: site settings close the shield's (PRP-022).
-            // A question stays: it's over the app's area, not in the card (PRP-057).
+            // One card at a time: site settings close the shield's. A
+            // question stays open, because it sits over the app's area, not
+            // in the card.
             shield: None,
             ..m,
         },
-        // Opening it: its app's data's size, read in a task (PRP-041).
+        // Opening the card reads the size of the app's database, in a task
+        // because it reads a file.
         if m.panel.is_none() { sizing(m) } else { Cmd.none() },
     ),
-    // Closing only, never a toggle: a popover may say it closed more than
-    // once, and a toggle reopened it over everything (session 171).
+    // This only ever closes, never toggles: a popover may report closing
+    // more than once, and a toggle would reopen it over everything.
     ClosePanel => (Model { panel: None, ..m }, Cmd.none()),
     TogglePin => (pins.toggle_pin(m), Cmd.none()),
     Menu(open) => (Model { menu: open, ..m }, Cmd.none()),
@@ -248,7 +222,7 @@ fun handle_msg(m: Model, msg: Msg): (Model, Cmd<Msg>) = match msg {
     OpenSettings => (ownapps.open_settings(Model { menu: false, ..m }), Cmd.none()),
     BackUp => (backup.back_up(m), Cmd.none()),
     OpenAllApps => (ownapps.open_all_apps(m), Cmd.none()),
-    // The owner's words (PRP-058); the chosen file opens as a typed path does.
+    // The chosen file opens as a typed path does.
     OpenApp => (
         Model { menu: false, ..m },
         Cmd.open_file(
@@ -277,10 +251,11 @@ fun handle_msg(m: Model, msg: Msg): (Model, Cmd<Msg>) = match msg {
     PanelBack => (Model { panel: Some(PanelPage.Main), ..m }, Cmd.none()),
     Ask(c) => (Model { confirm: Some(c), ..m }, Cmd.none()),
     Cancel => (Model { confirm: None, renaming: None, ..m }, Cmd.none()),
-    // App info's app, open or not (PRP-072).
+    // Forget asked from App info acts on that app, which may not be open.
     Forget if m.confirm == Some(Confirm.ForgetInfo) => (appinfo.forget_info(m), Cmd.none()),
     Forget => {
-        // The app the question asked about, wherever you are now (PRP-057).
+        // Forget acts on the app the question asked about, which may no longer
+        // be the tab in front. If that tab has closed, nothing is forgotten.
         let m = match m.confirm {
             Some(Forget(tab)) if m.tabs.any(fun(t: Tab) = t.id == tab) => window.show_tab(m, tab),
             Some(Forget(_)) => {
@@ -288,8 +263,9 @@ fun handle_msg(m: Model, msg: Msg): (Model, Cmd<Msg>) = match msg {
             }
             _ => m,
         };
-        // Its database and its kept copy go with it (PRP-041, PRP-043); a failure is the notice.
-        // Its next key is kept past it in forget_account (PRP-052), which never depends on these.
+        // Its database and its kept copy go with it, and a failure to remove
+        // either becomes the notice. `forget_account` moves its next key past
+        // the one it had whether or not these succeed.
         let said = match (m.current, window.page_of(m)) {
             (Some(id), App(a)) => {
                 let copy = copy_removed(m, id);
@@ -301,7 +277,7 @@ fun handle_msg(m: Model, msg: Msg): (Model, Cmd<Msg>) = match msg {
             _ => None,
         };
         let gone = forget_account(m, forgotten(m, pins.forget(m)));
-        // Its tab is gone: Rapidkoi says it (PRP-051).
+        // Its tab is gone, so the failure is Rapidkoi's notice, not the tab's.
         (Model { notice: with_more(gone.notice, said), ..gone }, Cmd.none())
     }
     FocusSearch => (m, Cmd.focus("address")),
@@ -314,7 +290,7 @@ fun handle_msg(m: Model, msg: Msg): (Model, Cmd<Msg>) = match msg {
     CancelSeparate => (choosing.cancel_naming(m), Cmd.none()),
     Choose(origin) => choosing.choose(m, origin),
     Chip(open) => (Model { chip: open, ..m }, Cmd.none()),
-    // The reminder closed is kept closed (PRP-076).
+    // Closing the backup reminder is remembered, so it never comes back.
     DismissNotice => (dismiss(backup.reminder_closed(m)), Cmd.none()),
     Backup(s) => (backup.step(m, s), Cmd.none()),
     SetDefault(origin, on) => (choosing.set_default_here(m, origin, on), Cmd.none()),
@@ -340,7 +316,8 @@ fun handle_msg(m: Model, msg: Msg): (Model, Cmd<Msg>) = match msg {
         Cmd.none(),
     ),
     ToggleServer(server) => (on_access(m, server), Cmd.none()),
-    // A new minute looks the zone up again; the app isn't called (PRP-053).
+    // Time zone offsets are looked up again only when a new minute starts,
+    // not on every loading tick. No app is called.
     Tick(now) => (
         if now / MINUTE_MS != m.now / MINUTE_MS {
             zones.refresh(m, now)
@@ -366,7 +343,7 @@ fun on_tab(m: Model, id: i64, action: TabAction): (Model, Cmd<Msg>) {
     match action {
         Reload => navigate.reload(at),
         TogglePin => (pins.toggle_pin(at), Cmd.none()),
-        // About this app is the shield's card now (PRP-022).
+        // About this app is in the shield's card.
         About => (Model { shield: Some(ShieldPage.Main), panel: None, ..at }, Cmd.none()),
         Close => (window.close(at, id), Cmd.none()),
         Forget => (
@@ -376,19 +353,11 @@ fun on_tab(m: Model, id: i64, action: TabAction): (Model, Cmd<Msg>) {
     }
 }
 
-/**
- * Draws the window: the bare frame (PRP-014). Never calls a guest.
- *
- * @param m the model
- * @returns the window's view
- *
- * Example:
- *     view(m)
- */
+/** Draws the window. Never calls a guest. */
 fun view(m: Model): View<Msg> = layout.view(m);
 
 /**
- * Removes tab `id`'s app's kept copy (PRP-043), when it's a signed app: a
+ * Removes tab `id`'s app's kept copy, when it's a signed app: a
  * folder in Rapidkoi's own data folder, removed as Forget asks. Returns
  * why, when it couldn't.
  */
@@ -404,8 +373,8 @@ fun copy_removed(m: Model, id: i64): Option<string> = match (
 };
 
 /**
- * Removes tab `id`'s app's database (PRP-041): a file in Rapidkoi's own
- * data folder, as saving's are. Returns why, when it couldn't.
+ * Removes tab `id`'s app's database, a file in Rapidkoi's own data folder,
+ * as Forget asks. Returns why, when it couldn't.
  */
 fun data_cleared(m: Model, id: i64): Option<string> = match (
     m.store,

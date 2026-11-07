@@ -1,7 +1,6 @@
-// Connecting to a named server (PRP-013): looked up by Rapidkoi, every
-// address checked, then connected to one of exactly those addresses. Live
-// sockets on local ports; names are pointed where a test wants through the
-// test-only `Network.hosts`.
+// Connecting to a named server: Rapidkoi looks the name up, checks every
+// address, then connects to one of exactly those addresses. Live sockets on
+// local ports; a test points a name where it wants through `Network.hosts`.
 import rapidkoi.net.dialing { Network, Dialed, dial, lookup, send_to, try_each };
 import rapidkoi.net.network { reason };
 import rapidkoi.net.address { parse };
@@ -85,7 +84,7 @@ fun the_connection_goes_to_the_checked_address_with_the_name_verified() {
         Ok(got) => assert_eq((got.status, got.text().unwrap()), (200, "localhost:18942")),
         Err(why) => panic(why),
     }
-    // Pinned to the same place under another name: the certificate doesn't name it.
+    // The same address under another name fails, because the certificate doesn't name it.
     let wrong = send_to("127.0.0.1", "GET", "https://wrong.example:18942/", #{}, [], bounds(), net);
     assert_eq(wrong.map_err(fun(w: string) = w.contains("certificate verify failed")), Err(true));
 }
@@ -106,7 +105,7 @@ fun addresses_are_tried_in_order_within_one_deadline() {
         fun(r: Response) = r.text().unwrap(),
     );
     assert_eq((got, tried.get()), (Ok("8.8.8.8"), ["1.1.1.1", "8.8.8.8"]));
-    // A certificate that fails is the server's answer: not tried elsewhere.
+    // A certificate that fails is the server's own answer, so no other address is tried.
     tried.set([]);
     let bad_cert = fun(a: string, _: i64): Result<Response, string> {
         note(a);
@@ -114,7 +113,7 @@ fun addresses_are_tried_in_order_within_one_deadline() {
     };
     assert_eq(try_each(["1.1.1.1", "8.8.8.8"], 3000, bad_cert).is_err(), true);
     assert_eq(tried.get(), ["1.1.1.1"]);
-    // No time left: nothing is tried.
+    // With no time left, nothing is tried.
     tried.set([]);
     assert_eq(
         try_each(["1.1.1.1"], 0, refused_first).map_err(fun(w: string) = w),
@@ -128,7 +127,8 @@ fun development_addresses_are_never_looked_up() {
     spawn http.serve("127.0.0.1:18943", fun(_: Request) = http.text(200, "dev"));
     sleep(100);
     let at = parse("rapidkoi://localhost:18943").unwrap();
-    // A test name for localhost would be refused if it were looked up: it isn't.
+    // The test name for localhost points to the local network and would be
+    // refused if it were looked up, so the 200 shows it never was.
     assert_eq(
         outcome(
             dial(

@@ -1,16 +1,15 @@
 /**
- * App info's screen (PRP-072), pure: in All apps' place, two columns,
- * drawn from the ⚙'s and the shield's own parts. On the left, who the app
- * is: its icon, name and version, its description, Open and Pin, its
- * publisher (the shield's facts), when you first and last opened it, and
- * Forget across the column. On the right, across the rest, the ⚙'s
- * sections: Account (Public key ›, Sign in, Name ›), App settings
- * (Permissions ›, Servers ›, Widgets ›, its looks, Recent) and App data; or one of
- * the ⚙'s pages (Public key, Name, Servers, Permissions, Widgets) with ← back. Rows its manifest
- * gives wait for the read; a built-in's `controls` choose, as in the ⚙.
+ * App info's screen, drawn in All apps' place from the same parts as the ⚙
+ * card and the shield. It has two columns. The left says who the app is:
+ * its icon, name and version, its description, Open and Pin, its
+ * publisher, when you first and last opened it, and Forget. The right holds
+ * the ⚙'s sections (Account, App settings, App data), or one of the ⚙'s
+ * pages with a back button. Rows that come from the app's manifest wait
+ * until it has been read, and a built-in app's `controls` choose which rows
+ * it shows, as in the ⚙.
  *
- * Depends on: kivuli, kivuli.ui, window.window, window.actions, window.info, window.pins, people.account, people.access, ui.settings, ui.grants, ui.questions, ui.widgets, ui.shield, ui.cards, ui.frame, ui.icons, ui.tokens, ui.themes
- * Used by: ui.layout
+ * Pure: it draws the model and changes nothing. What its buttons do is
+ * `window.appinfo`.
  */
 import kivuli { View, Align, Border, Radius, column, row, text, image, scroll };
 import kivuli.ui { Button, button as ui_button, button_with as ui_button_with };
@@ -60,12 +59,7 @@ import ui.tokens {
 import ui.themes { body, dim, title, group, button as button_look };
 import ui.schemes { Theme };
 
-/**
- * Builds App info for `i`, scrolling when the window is short.
- *
- * Example:
- *     appinfo.view(m, info)
- */
+/** Builds App info for `i`, scrolling when the window is short. */
 fun view(m: Model, i: Info): View<Msg> {
     let t = m.theme;
     let back = ui_button_with(
@@ -76,11 +70,13 @@ fun view(m: Model, i: Info): View<Msg> {
             ]).style([gap(SPACE_XS)]),
         ],
         Msg.CloseInfo,
-    // Its arrow flush with the column under it: no inset at the sides, its
-    // hover reaching out past the edge instead.
+    // The negative margin lines its arrow up with the column below, while
+    // its hover background still reaches past that edge.
     ).style([Button.ghost(), padding_xy(SPACE_XS, SPACE_XS), margin_x(-SPACE_XS)]);
-    // While a question is asked over App info, Escape is its Cancel: kivuli
-    // stops on two enabled buttons with one shortcut, inert or not.
+    // While a question is asked over App info, Escape belongs to the
+    // question's Cancel. kivuli stops the app when two enabled buttons share
+    // a shortcut, even when one of them sits under the question, so Back
+    // gives up Escape meanwhile.
     let back = if questions.asked_here(m) { back } else { back.shortcut("Escape") }.align(
         Align.Start,
     );
@@ -146,7 +142,7 @@ fun who(m: Model, i: Info): View<Msg>[] {
         ]).style([gap(SPACE_SM)]),
     );
     let mut parts: View<Msg>[] = [column(top).style([gap(SPACE_MD)])];
-    // The shield's facts, as its pages say them (PRP-021).
+    // The shield's facts, in the words the shield uses for them.
     let mut publisher: View<Msg>[] = [line(t, "Signed", signature_label(f.signature))];
     if let Some(who) = f.publisher {
         publisher.push(line(t, "Publisher", who));
@@ -172,7 +168,7 @@ fun who(m: Model, i: Info): View<Msg>[] {
         parts.push(section(t, "Used", used));
     }
     if grants.shows_row(p, "forget") {
-        // Across the column, as the ⚙'s is.
+        // Across the whole column, as Forget is in the ⚙.
         parts.push(
             ui_button("Forget this app…", Msg.Ask(Confirm.ForgetInfo)).style(
                 button_look(t, ButtonLook.Danger),
@@ -189,7 +185,8 @@ fun main_page(m: Model, i: Info): View<Msg>[] {
     let shows = fun(r: string): bool = grants.shows_row(p, r);
     let you = account_of(m, p);
     let mut parts: View<Msg>[] = [];
-    // An unsigned app has no account: no section rather than a dead one.
+    // An unsigned app has no account, so it gets no Account section rather
+    // than one whose rows do nothing.
     if let Some(x) = you.person {
         let mut rows: View<Msg>[] = [];
         if shows("account.public_key") {
@@ -209,7 +206,7 @@ fun main_page(m: Model, i: Info): View<Msg>[] {
         }
     }
     let mut app_rows: View<Msg>[] = [];
-    // Its manifest's rows wait for the read.
+    // Rows that come from the manifest wait until it has been read.
     if i.ready && shows("app_settings.permissions") {
         if let Some(said) = grants.summary(m, p) {
             app_rows.push(choice(t, "Permissions", Some(said), Msg.InfoGo(InfoPage.Permissions)));
@@ -225,7 +222,7 @@ fun main_page(m: Model, i: Info): View<Msg>[] {
             ),
         );
     }
-    // Only an app that declares widgets has a Widgets row (PRP-073).
+    // Only an app that declares widgets has a Widgets row.
     if i.ready && shows("app_settings.widgets") {
         if let Some(said) = widgets.summary(m, p) {
             app_rows.push(choice(t, "Widgets", Some(said), Msg.InfoGo(InfoPage.Widgets)));
@@ -237,7 +234,7 @@ fun main_page(m: Model, i: Info): View<Msg>[] {
     if app_rows.len > 0 {
         parts.push(section(t, "App settings", app_rows));
     }
-    // What it keeps here: its database and its kept copy, once read.
+    // What the app keeps on this computer: its database and its kept copy.
     let kept = p.data_size.unwrap_or(0) + p.cached.map(fun(c) = c.size).unwrap_or(0);
     if i.ready && shows("app_data.state") {
         parts.push(section(t, "App data", [fact_row(t, "Data", size(kept))]));

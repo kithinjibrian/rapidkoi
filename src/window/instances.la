@@ -1,13 +1,12 @@
 /**
- * Named instances (PRP-033): an app open more than once, each instance a
- * tab with its own state, a stable key ("" for the first, then "2", "3"…)
- * and a name (its app's name and number, until the person renames it).
- * Which instance was used last, renaming, closing one or all, and starting
- * another from an app's compiled program (`another`; `navigate.new_instance`
- * opens it in a tab). Calls a guest only in `another`; never draws.
+ * Named instances: an app open more than once, each instance a tab with
+ * its own state, a stable key ("" for the first, then "2", "3"…) and a name
+ * (its app's name and number, until you rename it). This module tracks
+ * which instance was used last, renames them, closes one or all, and starts
+ * another from an app's compiled program.
  *
- * Depends on: window.window, window.tabs, guest.running
- * Used by: window.navigate, ui.strip, ui.sidebar, shell
+ * It calls a guest only in `another`, and draws nothing. Opening the new
+ * instance in a tab is `window.navigate`.
  */
 import window.window { Model, close, same_app, show_tab, with_tab, is_blank };
 import window.tabs { AppPage, Tab, Program, ran };
@@ -18,11 +17,8 @@ import guest.running { start };
 const MAX_INSTANCE_NAME: i64 = 64;
 
 /**
- * Returns an instance's name: the one the person gave it, else its app's
- * name, numbered after the first ("Notes", "Notes 2").
- *
- * Example:
- *     display_name(page)
+ * Returns an instance's name: the one you gave it, or else its app's name,
+ * numbered after the first ("Notes", "Notes 2").
  */
 fun display_name(p: AppPage): string = match p.label {
     Some(l) => l,
@@ -32,9 +28,6 @@ fun display_name(p: AppPage): string = match p.label {
 /**
  * Returns the instances of the app in tab `id`, in the order they were
  * opened; none for an empty tab.
- *
- * Example:
- *     instances_of(m, m.current.unwrap_or(-1))
  */
 fun instances_of(m: Model, id: i64): Tab[] {
     let mut page: Option<AppPage> = None;
@@ -43,7 +36,8 @@ fun instances_of(m: Model, id: i64): Tab[] {
             page = Some(t.page);
         }
     }
-    // One app's windows: at an address with several, by its first key (PRP-050).
+    // One address can hold several apps, so windows are matched by app
+    // (`window.apps`), not by address alone.
     match page {
         Some(p) => m.tabs.filter(fun(t: Tab) = same(t.page, p)),
         None => [],
@@ -52,10 +46,7 @@ fun instances_of(m: Model, id: i64): Tab[] {
 
 /**
  * Returns the key for another instance of the app at `path`: "" when its
- * first isn't open, else the lowest number from 2 not in use.
- *
- * Example:
- *     next_instance(m, "notes.wasm")
+ * first isn't open, or else the lowest number from 2 not in use.
  */
 fun next_instance(m: Model, path: string): string {
     let used = m.tabs.filter(fun(t: Tab) = same_app(t.page.path, path)).map(
@@ -72,12 +63,9 @@ fun next_instance(m: Model, path: string): string {
 }
 
 /**
- * Returns the key for another window of `p`'s app: as `next_instance`,
- * counting only that app's windows, so two apps at one address each number
- * their own (PRP-050).
- *
- * Example:
- *     next_instance_of(m, page)
+ * Returns the key for another window of `p`'s app, as `next_instance` does
+ * but counting only that app's windows, so two apps at one address each
+ * number their own.
  */
 fun next_instance_of(m: Model, p: AppPage): string {
     let used = m.tabs.filter(fun(t: Tab) = same(t.page, p)).map(fun(t: Tab) = t.page.instance);
@@ -92,11 +80,8 @@ fun next_instance_of(m: Model, p: AppPage): string {
 }
 
 /**
- * Marks the tab now current as used last, when the current tab changed:
- * opening its app again shows this instance (PRP-033).
- *
- * Example:
- *     touched(m, next)
+ * Marks the tab now current as used last, when the current tab changed, so
+ * that opening its app again shows this instance.
  */
 fun touched(before: Model, after: Model): Model = match after.current {
     Some(id) if before.current != Some(id) && !is_blank(after, id) => {
@@ -111,12 +96,7 @@ fun touched(before: Model, after: Model): Model = match after.current {
     _ => after,
 };
 
-/**
- * Opens the rename dialog for an instance, its name filled in.
- *
- * Example:
- *     start_rename(m, 3)
- */
+/** Opens the rename dialog for an instance, with its name filled in. */
 fun start_rename(m: Model, id: i64): Model {
     for t of m.tabs {
         if t.id == id {
@@ -127,12 +107,9 @@ fun start_rename(m: Model, id: i64): Model {
 }
 
 /**
- * Says why the name typed can't be used, or nothing when it can: empty,
- * longer than `MAX_INSTANCE_NAME` characters, or another instance of the
- * same app is already called that.
- *
- * Example:
- *     rename_problem(m)
+ * Says why the name typed can't be used, or nothing when it can. It can't
+ * be empty, longer than `MAX_INSTANCE_NAME` characters, or the name of
+ * another instance of the same app.
  */
 fun rename_problem(m: Model): Option<string> {
     let (id, typed) = match m.renaming {
@@ -158,9 +135,6 @@ fun rename_problem(m: Model): Option<string> {
 /**
  * Applies the name typed and closes the dialog, if the name can be used;
  * otherwise leaves the dialog open, saying why.
- *
- * Example:
- *     confirm_rename(m)
  */
 fun confirm_rename(m: Model): Model = match (m.renaming, rename_problem(m)) {
     (Some((id, typed)), None) => Model {
@@ -171,12 +145,9 @@ fun confirm_rename(m: Model): Model = match (m.renaming, rename_problem(m)) {
 };
 
 /**
- * Closes one instance. Closing the one in front shows another instance of
- * the same app, the one used last, rather than a neighbour; the last one
+ * Closes one instance. Closing the one in front shows the instance of the
+ * same app used last, rather than a neighbouring tab; closing the last one
  * closes the app.
- *
- * Example:
- *     close_instance(m, 3)
  */
 fun close_instance(m: Model, id: i64): Model {
     let others = instances_of(m, id).filter(fun(t: Tab) = t.id != id);
@@ -193,12 +164,7 @@ fun close_instance(m: Model, id: i64): Model {
     show_tab(closed, next.id)
 }
 
-/**
- * Closes every instance of the app in tab `id`: the dock's Close.
- *
- * Example:
- *     close_app(m, 0)
- */
+/** Closes every instance of the app in tab `id`, as the dock's Close does. */
 fun close_app(m: Model, id: i64): Model {
     let mut at = m;
     for t of instances_of(m, id) {
@@ -208,19 +174,13 @@ fun close_app(m: Model, id: i64): Model {
 }
 
 /**
- * Starts another instance of a page's app (PRP-033): the same compiled
- * program, fresh, in a store of its own, under `instance`. Nothing for a
- * page with no program (still loading, or never loaded).
- *
- * @param p the page whose app to start again
- * @param instance the new instance's key ("2", "3"…)
- * @returns the new page, or `None`
- *
- * Example:
- *     another(page, "2")
+ * Starts another instance of a page's app: the same compiled program,
+ * fresh, in a store of its own, under the key `instance` ("2", "3"…).
+ * `None` for a page with no program, still loading or never loaded.
  */
 fun another(p: AppPage, instance: string): Option<AppPage> = p.program.map(fun(prog: Program) {
-    // A new window starts fresh: its address names nothing until the app says.
+    // A new window starts fresh, so its address names nothing until the app
+    // gives it a link.
     ran(
         AppPage {
             title: None,

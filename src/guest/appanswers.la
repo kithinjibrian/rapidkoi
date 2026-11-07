@@ -1,16 +1,14 @@
 /**
- * Answering All apps (PRP-067): `apps` lists your apps A–Z, Settings
- * always among them; `pin_app` and `unpin_app` change your pins; and
- * `open_app`, `app_info` and `forget_app` are the window's own
- * messages, so App info and Forget are Rapidkoi's own screens over All
- * apps (PRP-072), where the person decides. Each app
- * is given as the new tab gives places: a name, a host or a file's name,
- * an icon for Rapidkoi to draw; never a folder, state or key. Whether the
- * app may ask is `guest.needs`' question; a blocked one is answered with
- * no apps, and changes nothing.
+ * Answers All apps' asks. `apps` lists the person's apps A–Z, with Settings
+ * always among them, and `pin_app` and `unpin_app` change the pins.
+ * `open_app`, `app_info` and `forget_app` become the window's own messages,
+ * so App info and Forget are Rapidkoi's own screens, where the person
+ * decides. Each app is described as the new tab describes places: a name, a
+ * host or a file's name, and an icon for Rapidkoi to draw, never a folder,
+ * a state or a key. An ask that isn't allowed gets no apps and changes
+ * nothing.
  *
- * Depends on: cbor, kivuli, guest.nodes, guest.home, data.remembered, window.window, window.tabs, window.yourapps, window.pins, window.settings_app, window.actions
- * Used by: guest.effects
+ * Doesn't decide whether the app may ask: that's `guest.needs`.
  */
 import cbor { Value, Entry };
 import kivuli { Cmd };
@@ -25,11 +23,8 @@ import window.settings_app;
 import window.actions { Msg };
 
 /**
- * Your apps as All apps lists them, A–Z: Rapidkoi's Settings always among
- * them, opened or not.
- *
- * Example:
- *     shown_apps(m)
+ * Returns the person's apps as All apps lists them, A–Z, with Settings
+ * among them even if it was never opened.
  */
 fun shown_apps(m: Model): App[] {
     let all = listed(m.apps);
@@ -51,9 +46,6 @@ fun shown_apps(m: Model): App[] {
 /**
  * Returns the `apps` answer: `{items: [...]}`, A–Z, each
  * `{name, place, icon, from, address, publisher, signed, pinned, opened}`.
- *
- * Example:
- *     apps_of(m)
  */
 fun apps_of(m: Model): Value = Value.Map([entry("items", Value.Array(shown_apps(m).map(fun(a: App) {
     let place = place_of(a.path);
@@ -61,7 +53,7 @@ fun apps_of(m: Model): Value = Value.Map([entry("items", Value.Array(shown_apps(
     Value.Map([
         entry("name", Value.Text(a.face.name)),
         entry("place", Value.Text(place)),
-        // Named for Rapidkoi to draw, never sent (PRP-060).
+        // The app gets only a name for the icon: Rapidkoi draws it, and the picture is never sent.
         entry("icon", Value.Text("icon:{place}")),
         entry("from", Value.Text(if own { "" } else { place })),
         entry("address", Value.Text(address_shown(a.path))),
@@ -75,15 +67,10 @@ fun apps_of(m: Model): Value = Value.Map([entry("items", Value.Array(shown_apps(
 /**
  * Answers one All apps ask.
  *
- * @param m the window
- * @param p the page that asked
  * @param ask an `Apps`, `OpenApp`, `PinApp`, `UnpinApp`, `AppInfo` or `ForgetApp`
  * @param grant false when its permission is blocked or wasn't allowed
- * @returns the window, the answer (only `apps` has one), and what opening
- *     sends: the window's own message, after this update
- *
- * Example:
- *     answer_app(m, page, ask, true)
+ * @returns the window, the answer (only `apps` has one), and the window's
+ *     own message for opening, App info or Forget, sent after this update
  */
 fun answer_app(m: Model, p: AppPage, ask: Effect, grant: bool): (Model, Option<Value>, Cmd<Msg>) {
     if !grant {
@@ -107,7 +94,7 @@ fun answer_app(m: Model, p: AppPage, ask: Effect, grant: bool): (Model, Option<V
                 fun(a: App) = Msg.ForgetFromInfo(a.path, a.origin),
             ),
         ),
-        // Pinned at the dock's end, unless it's there already.
+        // A new pin goes at the dock's end, and an app already pinned isn't pinned twice.
         PinApp(_, i) => match at(m, i) {
             Some(a) if !m.pinned.any(fun(q: Pin) = pins_app(q, a.path, a.origin)) => {
                 let mut docked = m.pinned;
@@ -136,13 +123,16 @@ fun answer_app(m: Model, p: AppPage, ask: Effect, grant: bool): (Model, Option<V
     }
 }
 
-/** Your app at `i` as All apps lists them now; nothing past the end. */
+/** The app at `i` in All apps' list as it is now, or `None` past either end. */
 fun at(m: Model, i: i64): Option<App> {
     let all = shown_apps(m);
     if i >= 0 && i < all.len { Some(all[i]) } else { None }
 }
 
-/** The window's own message for an app, after this update; nothing for none. */
+/**
+ * Sends the window's own message for an app after this update, or nothing
+ * for no app.
+ */
 fun after(a: Option<App>, f: fun(App): Msg): Cmd<Msg> = match a {
     Some(x) => Cmd.after(0, f(x)),
     None => Cmd.none(),

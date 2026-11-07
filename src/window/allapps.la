@@ -1,12 +1,8 @@
 /**
- * Rapidkoi's All apps (PRP-067): a built-in app, a bundle built into
- * `./main` from `assets/apps/allapps.rkb` (`scripts/allapps.sh` packs it),
- * as Settings is. It alone holds `read_apps` and `manage_pins`. Unsigned:
- * it's trusted because it's part of Rapidkoi. Still a guest, under every
- * limit.
- *
- * Depends on: wasmtime, bundles.loader, trust.verify, window.tabs
- * Used by: window.navigate
+ * Starts Rapidkoi's All apps, a built-in app whose bundle is compiled into
+ * the program. It holds `read_apps` and `manage_pins`, which only Rapidkoi's
+ * own apps may. It's unsigned, trusted because it's part of Rapidkoi, and
+ * still a guest under every limit.
  */
 import wasmtime { Engine };
 import bundles.loader { Refusal };
@@ -21,28 +17,18 @@ const ALL_APPS_KEY: string = "builtin:allapps";
 /** All apps' bundle, as built into the program. */
 const BUNDLE: u8[] = include_bytes("../../assets/apps/allapps.rkb");
 
-/**
- * Starts All apps.
- *
- * @param engine the engine to compile it with
- * @returns its page, running; or why it couldn't start
- *
- * Example:
- *     allapps.open(engine)
- */
+/** Starts All apps, compiled with `engine`: its running page, or why it couldn't start. */
 fun open(engine: Engine): Result<AppPage, Refusal> = open_kept(Ref.new(no_modules()), engine, 0);
 
 /**
- * Starts All apps, its module compiled through the modules kept for the run
- * (PRP-068): opened again, it compiles nothing.
+ * Starts All apps, its module compiled through the modules kept for the
+ * run, so opening it again compiles nothing.
  *
- * @param held the modules kept; what's compiled is kept there
- *
- * Example:
- *     allapps.open_kept(held, m.engine, m.now)
+ * @param held the modules kept; what's compiled is added there
  */
 fun open_kept(held: Ref<Modules>, engine: Engine, now: i64): Result<AppPage, Refusal> {
-    // Built in: the only bytes that may hold built-in permissions (PRP-030).
+    // Only bytes built into the program may hold permissions reserved for
+    // Rapidkoi's own apps.
     let l = loaded(held, engine, now, keyring(), Source.BuiltIn("allapps.rkb", BUNDLE))?;
     Ok(started(engine, l, ALL_APPS_KEY, []))
 }

@@ -1,17 +1,17 @@
 /**
- * What a background load does (PRP-008): fetch an address's key file,
- * index and build, and check them against a snapshot of the identities
- * trusted for its host, recording nothing. Or, for a plain-HTTP
- * development server with no key, fetch its bundle. Remote and HTTPS
- * sites must be signed; redirects are refused, never followed; every
- * certificate is checked as std checks it (PRP-009). Runs in a kivuli
- * task, so it holds only plain data (the address, the snapshot, the
- * network) and returns plain data: the window records trust and compiles
- * when the result arrives (`loader.from_fetched`). A signed load also
- * hands back the site's files it checked, for keeping (PRP-043).
+ * What a background load does: fetches an address's key file, index and
+ * build, and checks them against a snapshot of the identities trusted for
+ * its host, recording nothing. From a plain-HTTP development server on
+ * this computer with no key, or an `http://` address naming a bundle
+ * file, it fetches the bundle unchecked instead. Remote and HTTPS sites must be signed;
+ * redirects are refused, never followed; every certificate is checked as
+ * std checks it. A signed load also hands back the site's files it
+ * checked, so they can be kept.
  *
- * Depends on: std.http, net.dialing, net.network, trust.verify, bundles.loader, net.address, guest.limits
- * Used by: bundles.loader, window.navigate
+ * Touches the network, so it runs in a kivuli task and takes and returns
+ * only plain data. Doesn't
+ * record trust or compile the app: that happens when the result arrives,
+ * in `net.loads`.
  */
 import std.http { Limits };
 import std.time;
@@ -35,13 +35,13 @@ import net.network { reason as network_reason };
 enum Fetched {
     /** A signed site, checked: the build, what to record, the snapshot it was checked against, and where it came from. */
     Signed(Verified, Record, Identity[], Source),
-    /** A bundle from a server with no key (or an `http://` address): what to call it, its bytes, unchecked. */
+    /** A bundle from a local plain-HTTP server with no key, or from an `http://` address naming it: what to call it and its bytes, unchecked. */
     Unsigned(string, u8[]),
     /** It couldn't be fetched or verified. */
     Refused(Refusal),
 }
 
-/** Where a signed load's build came from, and the site's files it checked (PRP-043). */
+/** Where a signed load's build came from, and the site's files it checked. */
 struct Source {
     /** The site's key file, as checked; empty when read from the kept copy. */
     key: u8[],
@@ -49,7 +49,7 @@ struct Source {
     index: u8[],
     /** The build, as checked; empty when read from the kept copy. */
     build: u8[],
-    /** How many bytes the app takes kept: its build, key and index. */
+    /** How many bytes the app takes when kept: its build, key and index together. */
     size: i64,
     /** Read from the kept copy rather than fetched. */
     kept: bool,
@@ -57,32 +57,35 @@ struct Source {
     offline: bool,
     /** When the site was last reached and checked, in milliseconds since 1970: now, when fetched. */
     checked: i64,
-    /** The key the app's site moved on to, with no signed trail from the app's (PRP-049): it opened as the person's version. */
+    /** The key the app's site moved on to with no signed trail from the app's key, when the person's version opened instead. */
     moved: Option<u8[]>,
 }
 
 /**
- * Fetches and checks the app at an address. Safe to run in a task.
+ * Fetches and checks the app at an address. Touches the network: run it
+ * in a task.
  *
- * @param a the address
  * @param known a snapshot of the identities trusted for its host (`verify.known_for`)
  * @param net the system's roots (and, in tests only, an extra CA)
- * @param timeout_ms how long each request may take
- * @returns the checked build and what to record; a plain-HTTP development
- *     server's bundle; or why not (unreachable, timed out, a certificate,
- *     a redirect, no key over HTTPS, a failed check, a changed key)
- *
- * Example:
- *     Cmd.task(fun(): Fetched = fetch_app(a, known, Network { ca_file: None, hosts: [] }, FETCH_TIMEOUT_MS), done)
+ * @param timeout_ms how long each request may take, in milliseconds
+ * @returns `Signed` for a checked site; `Unsigned` for a local plain-HTTP
+ *     server's bundle; `Refused(Unapproved)` when the site's key changed
+ *     with no signed trail from a trusted one; `Refused(Unverified)` when
+ *     a check failed or a file's server answered with an error status;
+ *     `Refused(Failed)` when a server couldn't be reached, timed out,
+ *     redirected, failed its certificate, pointed at this computer or the
+ *     local network, or served HTTPS with no key, and when a development
+ *     server's bundle came back with any status but 200
  */
 fun fetch_app(a: Address, known: Identity[], net: Network, timeout_ms: i64): Fetched {
     let host = shown(a);
     let fail = fun(why: string) = Fetched.Refused(Refusal.Failed(host, why));
-    // An http:// address naming no file is a site's own (a link, PRP-036).
+    // An http:// address naming no file is a link to the site itself, so
+    // it is checked like a rapidkoi:// one.
     if !a.http || a.route == "/" {
         // A site with a key is verified; without one, only a plain-HTTP
-        // development server on this machine may serve an unsigned bundle.
-        // A link's version opens while the site lists it (PRP-036).
+        // development server on this computer may serve an unsigned bundle.
+        // A link's version opens while the site lists it.
         let (fetched, source) = check_signed(a, known, net, timeout_ms, a.version);
         match fetched {
             Ok((v, r)) => {
@@ -95,7 +98,9 @@ fun fetch_app(a: Address, known: Identity[], net: Network, timeout_ms: i64): Fet
             Err(Unapproved(c)) => {
                 return Fetched.Refused(Refusal.Unapproved(host, c));
             }
-            // A status on the index or build: which file, as before.
+            // A file the server answered with an error status is worded by
+            // `verify.reason`, which names the file; any other failure to
+            // fetch is a network failure, worded as one.
             Err(Fetch(_, why)) if !why.starts_with("the server answered") => {
                 return fail(failure(host, why, timeout_ms));
             }
@@ -113,13 +118,11 @@ fun fetch_app(a: Address, known: Identity[], net: Network, timeout_ms: i64): Fet
 
 /**
  * Checks a signed site at an address, as `fetch_app` does, keeping the
- * files it fetched. Safe to run in a task.
+ * files it fetched. Touches the network: run it in a task.
  *
  * @param wanted a link's version, if it names one
- * @returns the check's outcome, and the site's files as fetched (whatever of them was)
- *
- * Example:
- *     let (checked, source) = check_signed(a, known, net, FETCH_TIMEOUT_MS, None);
+ * @returns the check's outcome, and the site's files that came back with
+ *     status 200, whether or not the check passed; `moved` is always `None`
  */
 fun check_signed(
     a: Address,
@@ -168,9 +171,10 @@ fun check_signed(
 
 /**
  * One GET, as (status, body): at most `MAX_BUNDLE` bytes, within
- * `timeout_ms`. A redirect is an error here, so nothing ever follows one.
- * A name pointing to this computer or the local network is refused before
- * anything is sent (PRP-013), as "refused: " and the sentence.
+ * `timeout_ms` milliseconds. A redirect is an error here, so nothing ever
+ * follows one. A remote name pointing to this computer or the local
+ * network is refused before anything is sent, as "refused: " and the
+ * sentence.
  */
 fun get(a: Address, target: string, net: Network, timeout_ms: i64): Result<(i64, u8[]), string> {
     let bounds = Limits { body: MAX_BUNDLE, timeout_ms: timeout_ms, ..http.limits() };
@@ -202,7 +206,7 @@ fun failure(host: string, why: string, timeout_ms: i64): string = if why.starts_
     "Couldn't reach rapidkoi://{host}: {why}"
 };
 
-/** "HOST didn't answer in N seconds". */
+/** "HOST didn't answer in N seconds", for a timeout in milliseconds. */
 fun late(host: string, timeout_ms: i64): string {
     let n = timeout_ms / 1000;
     "{host} didn't answer in {n} {if n == 1 { "second" } else { "seconds" }}"

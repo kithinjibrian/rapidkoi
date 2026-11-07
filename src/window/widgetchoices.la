@@ -1,12 +1,11 @@
 /**
- * Your choices about widgets (PRP-073), pure: a switch on a Widgets page
- * (App info's or the ⚙'s) puts that app's widget on the new tab or takes
- * it off; a fifth asks "Replace a widget?" first; a card's click opens its
- * place and its menu takes it off. Only these change what's shown: an app
- * never can.
+ * Your choices about widgets, pure. A switch on a Widgets page (App info's
+ * or the ⚙'s) puts that app's widget on the new tab or takes it off, and a
+ * fifth asks "Replace a widget?" first. Clicking a card opens its place,
+ * and its menu takes it off. Only your choices here change which widgets
+ * are shown; an app never can.
  *
- * Depends on: kivuli, window.window, window.actions, window.widgets, guest.cards, net.address
- * Used by: shell
+ * Keeping the cards apps send is `window.widgets`.
  */
 import kivuli { Cmd };
 import window.window { Model, settings_page };
@@ -16,11 +15,9 @@ import guest.cards { places_of };
 import net.address { parse, link_of, local_link, local_place, is_address };
 
 /**
- * A widget's switch: on adds it at the end of the new tab's row, or asks
- * which card to replace when four are there; off takes it off.
- *
- * Example:
- *     switched(m, "count", true)
+ * Turns a widget's switch on or off. On adds it at the end of the new
+ * tab's row, or asks which card to replace when the row is full; off takes
+ * it off.
  */
 fun switched(m: Model, name: string, on: bool): Model {
     let c = match settings_page(m).and_then(fun(p) = chosen_of(p, name)) {
@@ -34,18 +31,14 @@ fun switched(m: Model, name: string, on: bool): Model {
     }
     match add(m.widgets, c) {
         Some(w) => Model { widgets: w, ..m },
-        // Full: the first card is picked to start with (board 6). The ⚙'s
-        // card closes, so the question isn't under it.
+        // The row is full, so you're asked which card to replace, with the
+        // first one picked to start with. The ⚙'s card closes so that it
+        // doesn't cover the question.
         None => Model { replacing: Some((c, 0)), panel: None, ..m },
     }
 }
 
-/**
- * Picks the card "Replace a widget?" would replace.
- *
- * Example:
- *     picked(m, 2)
- */
+/** Picks the card "Replace a widget?" would replace. */
 fun picked(m: Model, index: i64): Model = match m.replacing {
     Some((c, _)) if index >= 0 && index < m.widgets.shown.len => Model {
         replacing: Some((c, index)),
@@ -54,31 +47,18 @@ fun picked(m: Model, index: i64): Model = match m.replacing {
     _ => m,
 };
 
-/**
- * Replace: the waiting widget takes the picked card's place.
- *
- * Example:
- *     replaced(m)
- */
+/** Replace in "Replace a widget?": the waiting widget takes the picked card's place. */
 fun replaced(m: Model): Model = match m.replacing {
     Some((c, i)) => Model { widgets: replace(m.widgets, i, c), replacing: None, ..m },
     None => m,
 };
 
-/**
- * Cancel: nothing changes, and the switch stays off.
- *
- * Example:
- *     cancelled(m)
- */
+/** Cancel in "Replace a widget?": nothing changes, and the switch stays off. */
 fun cancelled(m: Model): Model = Model { replacing: None, ..m };
 
 /**
- * A card on the new tab clicked: its app opens at the card's place, as a
- * recent place opens; one not sent yet opens its app where it starts.
- *
- * Example:
- *     opened(m, 0)
+ * Opens a clicked card's app at the card's place, as a recent place opens.
+ * A card whose app hasn't sent it yet opens the app where it starts.
  */
 fun opened(m: Model, index: i64): (Model, Cmd<Msg>) {
     if index < 0 || index >= m.widgets.shown.len {
@@ -87,18 +67,14 @@ fun opened(m: Model, index: i64): (Model, Cmd<Msg>) {
     let c = m.widgets.shown[index];
     match card_of(m.widgets, c) {
         Some(x) => (m, Cmd.after(0, Msg.OpenPlace(x.address, x.origin))),
-        // Not sent yet: its app, where it starts.
         None => (m, Cmd.after(0, Msg.OpenPlace(c.path, c.origin))),
     }
 }
 
 /**
- * One of a card's places clicked (PRP-074): its app opens at that place's
- * fields, read from the kept card, never from the click. A place the card
- * doesn't have opens nothing.
- *
- * Example:
- *     opened_at(m, 0, 2)
+ * Opens the app at one of a card's places, when you click it. The place's
+ * fields are read from the kept card, never from the click, and a place
+ * the card doesn't have opens nothing.
  */
 fun opened_at(m: Model, index: i64, place: i64): (Model, Cmd<Msg>) {
     if index < 0 || index >= m.widgets.shown.len {
@@ -122,12 +98,7 @@ fun at(card: string, fields: (string, string)[]): string = match parse(card) {
     _ => local_link(local_place(card).0, fields),
 };
 
-/**
- * A card's "Remove from new tab".
- *
- * Example:
- *     removed(m, 0)
- */
+/** Takes a card off the new tab, as its "Remove from new tab" does. */
 fun removed(m: Model, index: i64): Model {
     if index < 0 || index >= m.widgets.shown.len {
         return m;

@@ -1,13 +1,11 @@
 /**
- * Notification asks (PRP-065), pure: `notify` and `withdraw` from any app
- * that declares `notifications`, and the new tab's `notifications`,
- * `open_notification` and `dismiss_notification`, read and held to their
- * shapes before anything is kept. A bad one stops the app with its
- * sentence, as other bad asks do. Whether the app may is `guest.effects`'
- * question.
+ * Reads notification asks and holds them to their shapes before anything is
+ * kept: `notify` and `withdraw` from any app that declares `notifications`,
+ * and the new tab's `notifications`, `open_notification` and
+ * `dismiss_notification`. A bad one stops the app with its sentence, as
+ * other bad asks do.
  *
- * Depends on: cbor, guest.nodes, guest.limits, guest.links, net.address
- * Used by: guest.contract
+ * Pure. Whether the app may ask is `guest.effects`.
  */
 import cbor { Value, encode };
 import guest.nodes { ContractError };
@@ -17,16 +15,13 @@ import guest.links { fields_in };
 import net.address { MAX_LINK_FIELDS, name_ok };
 
 /**
- * Reads a notification ask, or `None` when `kind` names none.
+ * Reads a notification ask.
  *
  * @param kind the effect's kind
- * @param msg its `msg`
- * @param e the effect
- * @returns the ask; `Err(Invalid)` for a missing or overlong sentence, a
- *     bad key, bad fields or a bad index
- *
- * Example:
- *     notice_ask_of("notify", msg, e)?
+ * @param msg the effect's `msg`
+ * @returns the ask, or `None` when `kind` isn't a notification ask;
+ *     `Err(Invalid)` for a missing or overlong sentence, a bad key, bad
+ *     fields or a bad index
  */
 fun notice_ask_of(kind: string, msg: Value, e: Value): Result<Option<Effect>, ContractError> {
     if kind == "notify" {
@@ -60,7 +55,7 @@ fun notice_ask_of(kind: string, msg: Value, e: Value): Result<Option<Effect>, Co
     Ok(None)
 }
 
-/** A key: 1 to `MAX_NOTICE_KEY` bytes of `a–z`, `0–9`, `_` and `-`. */
+/** Reads a notification's key: 1 to `MAX_NOTICE_KEY` bytes of `a–z`, `0–9`, `_` and `-`. */
 fun key_of(k: Value): Result<string, ContractError> {
     let shaped = fun(
         c: char,
@@ -72,8 +67,9 @@ fun key_of(k: Value): Result<string, ContractError> {
 }
 
 /**
- * A notification's place: its fields, a map of names to simple values, as
- * a link carries them (at most `MAX_LINK_FIELDS`, each at most 1 KB).
+ * Reads the fields that say where a notification opens its app: a map of
+ * names to simple values, as a link carries them, at most `MAX_LINK_FIELDS`
+ * of them and each at most 1 KB.
  */
 fun fields_of(v: Option<Value>): Result<(string, string)[], ContractError> {
     let entries = match v {
@@ -101,13 +97,14 @@ fun fields_of(v: Option<Value>): Result<(string, string)[], ContractError> {
         }
         names.push(name);
     }
-    // Read as a link reads a state's fields, so a place says what a link would.
+    // These are read the way a link's fields are read from a state, so opening the
+    // notification means what following the same link would.
     fields_in(encode(Value.Map(entries)), names).map_err(
         fun(why: string) = bad("a notify's fields: {why}"),
     )
 }
 
-/** An index of 0 or more. */
+/** Reads an ask's `index`, a whole number of 0 or more. */
 fun index_of(e: Value, kind: string): Result<i64, ContractError> = match e.get("index").map(
     fun(i: Value) = i.as_i64(),
 ) {

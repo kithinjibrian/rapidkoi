@@ -1,10 +1,8 @@
 /**
- * Starting an app page again (moved from `tabs.la`, PRP-036): reopening a
- * window that was left, with its saved state; starting a page again from a
- * saved state; and ⟳ Reload's load from where it came from.
+ * Starting an app page again: from a saved state, and loading a local file
+ * again for ⟳ Reload, continuing with its state when it still fits.
  *
- * Depends on: wasmtime, bundles.loader, trust.verify, guest.running, window.tabs
- * Used by: window.navigate, net.loads
+ * Reloading an app from an address happens in the background, in `net.loads`.
  */
 import wasmtime { Engine };
 import boot.appboot { Source, loaded };
@@ -26,18 +24,17 @@ import window.tabs {
 
 /**
  * Starts a page again from a saved state, when the state's version is the
- * page's: how a signed app picks up where it was after a restart.
+ * page's: a reloaded page continuing, or a restored window picking up where
+ * it was.
  *
  * @returns the page, and whether the saved state had to be dropped
- *     because its shape changed (the page is left as it was then)
- *
- * Example:
- *     with_saved(page, saved.state, saved.state_version)
+ *     because its version changed (the page is then left as it was)
  */
 fun with_saved(p: AppPage, state: u8[], version: i64): (AppPage, bool) = match p.program {
     Some(prog) if state_version_of(p) == version => {
         close_page(p);
-        // The window keeps the fields its address named.
+        // Saved state skips init, so no fields are passed and the page
+        // keeps the ones its address already named.
         (ran(p, start(prog, Some(state), [])), false)
     }
     Some(_) => (p, true),
@@ -45,23 +42,19 @@ fun with_saved(p: AppPage, state: u8[], version: i64): (AppPage, bool) = match p
 };
 
 /**
- * Loads an app again from where it came from (its file, or its development
- * server) and starts it with `saved` state when the new build's state
- * version matches; otherwise fresh. ⟳ Reload uses it.
+ * Loads an app again from its local file and starts it with `saved` state
+ * when the new build's state version matches; otherwise it starts fresh.
+ * ⟳ Reload uses it for local files.
  *
- * @param held the modules kept for the run: through the pipeline (PRP-069),
- *     an unchanged file compiles nothing
- * @param engine the program's engine
- * @param now when, for the modules kept
- * @param ring this session's trusted keys
- * @param path the page's file or address
+ * @param held the modules kept for the run, so an unchanged file compiles
+ *     nothing
+ * @param now the time now, for the modules kept
+ * @param ring the keys trusted now
+ * @param path the page's file
  * @param saved the running page's state and state version, if it had one
  * @param link the fields the running page's address named, kept with its state
  * @returns the page, and whether a saved state had to be dropped because
- *     its shape changed (`migrate` comes with PRP-006)
- *
- * Example:
- *     load_again(held, engine, now, ring, page.path, Some((state, 1)), page.link)
+ *     its version changed
  */
 fun load_again(
     held: Ref<Modules>,
@@ -74,14 +67,16 @@ fun load_again(
 ): (AppPage, bool) = match loaded(held, engine, now, ring, Source.File(path)) {
     Err(r) => (refused(r, path), false),
     Ok(l) => {
-        // Its manifest before its first screen, as `tabs.from_loaded` gives it (PRP-073).
+        // `tabs.from_loaded` sets the manifest before the first screen,
+        // because what an app may place depends on what it declared.
         let fresh = from_loaded(engine, l, path, []);
         let now = state_version_of(fresh);
         match saved {
             Some((state, version)) if version == now => {
                 close_page(fresh);
                 let program = Program { engine: engine, module: l.module, assets: l.assets };
-                // Continued with its state, the window keeps its address's fields.
+                // Continuing with its state, the page keeps the fields its
+                // address named before the reload.
                 (
                     ran(
                         AppPage { program: Some(program), link: link, ..fresh },

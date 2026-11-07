@@ -1,6 +1,6 @@
 # TLS fixtures (tests only)
 
-Made by `make.sh` (OpenSSL 3.4 or newer) for PRP-009's tests:
+Made by `make.sh` (OpenSSL 3.4 or newer) for Rapidkoi's TLS tests:
 
 | File | What |
 | --- | --- |

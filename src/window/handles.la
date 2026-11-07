@@ -1,13 +1,12 @@
 /**
- * The window's files (PRP-056): the file dialog waiting for the person,
- * if one is open (one at a time per window), and the handles apps were
- * given. A handle names one file the person chose, for the tab and load
- * that got it: a closed tab or another load makes it stale. Paths live
- * only here, never in an app's state, never on disk. Data only; asking and
- * answering are `guest.storing`'s.
+ * The window's files: the file dialog waiting for the person, if one is
+ * open (there's one at a time per window), and the handles apps were given.
+ * A handle names one file the person chose, for the tab and load that got
+ * it, so a closed tab or another load makes it stale. Paths live only here,
+ * never in an app's state and never on disk, because an app never gets a
+ * file path.
  *
- * Depends on: cbor
- * Used by: window.window, guest.storing
+ * Data only: asking for files and answering apps is `guest.storing`.
  */
 import cbor { Value };
 
@@ -43,20 +42,10 @@ struct Files {
     next: i64,
 }
 
-/**
- * Returns a window's files before any was opened.
- *
- * Example:
- *     no_files()
- */
+/** Returns a window's files before any was opened. */
 fun no_files(): Files = Files { waiting: None, handles: #{}, next: 0 };
 
-/**
- * Gives out a new handle for a file, returning it with the files that hold it.
- *
- * Example:
- *     let (files, handle) = held_as(f, Held { tab: 1, load: 1, path: p, hash: h })
- */
+/** Gives out a new handle for a file, returning it with the files that hold it. */
 fun held_as(f: Files, h: Held): (Files, string) {
     let handle = "h{f.next + 1}";
     let mut handles = f.handles;
@@ -64,12 +53,7 @@ fun held_as(f: Files, h: Held): (Files, string) {
     (Files { handles: handles, next: f.next + 1, ..f }, handle)
 }
 
-/**
- * Returns the file a handle names, if it was given to this tab and load.
- *
- * Example:
- *     held_by(f, "h1", 1, 1)
- */
+/** Returns the file a handle names, if it was given to this tab and load. */
 fun held_by(f: Files, handle: string, tab: i64, load: i64): Option<Held> = match f.handles.get(
     handle,
 ) {
@@ -77,12 +61,7 @@ fun held_by(f: Files, handle: string, tab: i64, load: i64): Option<Held> = match
     _ => None,
 };
 
-/**
- * Records a file's new hash after it was saved through its handle.
- *
- * Example:
- *     rehashed(f, "h1", hash)
- */
+/** Records a file's new hash after it was saved through its handle. */
 fun rehashed(f: Files, handle: string, hash: u8[]): Files {
     let mut handles = f.handles;
     if let Some(h) = handles.get(handle) {

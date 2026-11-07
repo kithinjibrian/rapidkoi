@@ -1,12 +1,14 @@
 /**
- * Addresses, pure. Local development addresses (localhost, 127.0.0.1,
- * [::1]): `rapidkoi://HOST:PORT[/route]`, `http://HOST:PORT/…` (a bundle's
- * own URL) and `https://HOST:PORT` (a site over TLS). Remote hosts, by
- * name and over HTTPS only (PRP-009): `rapidkoi://HOST[:PORT][/route]` or
- * `https://HOST[:PORT]…`, port 443 by default. Never a remote IP address.
+ * Reading and writing addresses and links, with no I/O. A local
+ * development address names `localhost`, `127.0.0.1` or `[::1]`:
+ * `rapidkoi://HOST:PORT[/route]`, `http://HOST:PORT/…` (a bundle's own URL)
+ * or `https://HOST[:PORT]` (a site over TLS). Any other host is remote: it
+ * is named, never an IP address, and reached over HTTPS only, as
+ * `rapidkoi://HOST[:PORT][/route]` or `https://HOST[:PORT]…`, on port 443
+ * unless another is given. A link adds a version (`/@1.2.0`) and fields
+ * (`?count=3`) to an address; a local app's place adds fields to its file.
  *
- * Depends on: bundles.rules
- * Used by: bundles.loader, net.fetching, net.loads, window.navigate, window.tabs, ui.frame, panel
+ * Doesn't fetch anything or look names up.
  */
 
 import bundles.rules { check_host };
@@ -17,15 +19,15 @@ struct Address {
     host: string,
     /** From 1 to 65535. */
     port: i64,
-    /** The path after the port, `/` without one: kept for the links step, not yet given to apps. */
+    /** The path after the port and any version, `/` without one. */
     route: string,
     /** Whether it was an `http://` address (the bundle's own URL) rather than `rapidkoi://`. */
     http: bool,
-    /** Whether the host is another machine: then it's always HTTPS, and must be signed. */
+    /** Whether the host is another machine, which is always reached over HTTPS. */
     remote: bool,
     /** Whether it's fetched over HTTPS. */
     secure: bool,
-    /** The version a link names (`/@1.2.0`, PRP-036), if it names one. */
+    /** The version a link names (`/@1.2.0`), if it names one. */
     version: Option<string>,
     /** A link's fields (`?count=3`), decoded, in order: the app's, not Rapidkoi's. */
     fields: (string, string)[],
@@ -33,28 +35,23 @@ struct Address {
 
 /** Why an address can't open. */
 enum AddressError {
-    /** Plain `http://` to another machine: remote apps are HTTPS only. */
+    /** Plain `http://` to another machine, which is HTTPS only. */
     NotSecure(string),
-    /** A remote IP address: apps are opened by host name. */
+    /** Another machine's IP address, where a host name is needed. */
     IpAddress(string),
     /** Not `rapidkoi://`, `http://` or `https://`. */
     NotAnAddress,
-    /** No host, or a malformed one. */
+    /** No host, or a malformed one: a remote name must be lowercase, with at least one dot. */
     NoHost,
-    /** A local host without a port. */
+    /** A local `rapidkoi://` or `http://` address without a port. */
     NoPort,
     /** A port that isn't a number from 1 to 65535. */
     BadPort,
-    /** A link's version or fields break the rules (PRP-036): why. */
+    /** A link's version or fields break the rules, with a sentence saying how. */
     BadLink(string),
 }
 
-/**
- * Says whether text is an address rather than a file path or a search.
- *
- * Example:
- *     is_address("rapidkoi://localhost:8000")
- */
+/** Says whether text is an address rather than a file path or a search. */
 fun is_address(text: string): bool = text.starts_with("rapidkoi://") || text.starts_with(
     "http://",
 ) || text.starts_with("https://");
@@ -62,13 +59,12 @@ fun is_address(text: string): bool = text.starts_with("rapidkoi://") || text.sta
 /**
  * Parses an address: a local development one, or a remote host over HTTPS.
  *
- * @param text what the person typed or passed
- * @returns the address; `Err(NotSecure)` for remote plain http,
- *     `Err(IpAddress)` for a remote IP, `Err(NoHost)`, `Err(NoPort)`,
- *     `Err(BadPort)` or `Err(NotAnAddress)`
- *
- * Example:
- *     parse("rapidkoi://localhost:8000/folder/42")?
+ * @returns the address; `Err(NotAnAddress)` for another scheme,
+ *     `Err(NotSecure)` for `http://` to a remote host, `Err(IpAddress)` for
+ *     a remote IP, `Err(NoHost)` for a missing or malformed host,
+ *     `Err(NoPort)` for a local `rapidkoi://` or `http://` address without
+ *     a port, `Err(BadPort)` for a port that isn't 1 to 65535, and
+ *     `Err(BadLink)` for a version or fields that break a link's rules
  */
 fun parse(text: string): Result<Address, AddressError> {
     let scheme = if text.starts_with("https://") {
@@ -81,11 +77,12 @@ fun parse(text: string): Result<Address, AddressError> {
         return Err(AddressError.NotAnAddress);
     };
     let whole = text.slice(scheme.len + 3, text.len);
-    // A link's fields follow the first `?` (PRP-036).
+    // A link's fields follow the first `?`.
     let q = find(whole, "?");
     let rest = if q < 0 { whole } else { whole.slice(0, q) };
     let query = if q < 0 { "" } else { whole.slice(q + 1, whole.len) };
-    // host[:port][/@version][/route]; an IPv6 host is bracketed, so its colons aren't the port's.
+    // The rest is host[:port][/@version][/route]. An IPv6 host is in
+    // brackets, so `split_authority` can tell its colons from the port's.
     let slash = find(rest, "/");
     let authority = if slash < 0 { rest } else { rest.slice(0, slash) };
     let path = if slash < 0 { "/" } else { rest.slice(slash, rest.len) };
@@ -96,7 +93,8 @@ fun parse(text: string): Result<Address, AddressError> {
     if !local && is_ip(host) {
         return Err(AddressError.IpAddress(host));
     }
-    // A remote name: what a site signs for, lowercase, with at least one dot.
+    // A remote host must be a name a site can sign for: lowercase, with at
+    // least one dot, and no colon (`check_host` allows one).
     if !local && (check_host(host).is_err() || !host.contains(".") || host.contains(":")) {
         return Err(AddressError.NoHost);
     }
@@ -106,7 +104,7 @@ fun parse(text: string): Result<Address, AddressError> {
     let secure = scheme == "https" || !local;
     let port = match port_text {
         Some(p) => parse_i64(p).ok_or(AddressError.BadPort)?,
-        // A local development server has no usual port; HTTPS has 443.
+        // HTTPS has a usual port, 443; a local development server has none.
         None => if secure {
             443
         } else {
@@ -134,18 +132,15 @@ const MAX_LINK_FIELDS: i64 = 16;
 /** The longest field name in a link, in bytes. */
 const MAX_LINK_NAME: i64 = 64;
 
-/** How deep a link field's path may reach (PRP-039): `a.b.c.d`. */
+/** How many segments a link field's path may have, as in `a.b.c.d`. */
 const MAX_LINK_DEPTH: i64 = 4;
 
 /**
- * Checks a link field's name: 1 to 64 bytes of lowercase letters, digits
- * and `_`; with `paths` (PRP-039), up to `MAX_LINK_DEPTH` such
- * segments joined by `.`.
+ * Checks a link field's name: 1 to `MAX_LINK_NAME` bytes of lowercase
+ * letters, digits and `_`. With `paths`, the name may also be up to
+ * `MAX_LINK_DEPTH` such segments joined by `.`, none of them empty.
  *
- * @returns `Ok`, or why not as a sentence
- *
- * Example:
- *     name_ok("editor.task", true)
+ * @returns `Ok`, or a sentence saying why not
  */
 fun name_ok(name: string, paths: bool): Result<(), string> {
     let words = if paths {
@@ -181,17 +176,11 @@ const MAX_LINK_VALUE: i64 = 1024;
 const MAX_LINK_QUERY: i64 = 4096;
 
 /**
- * Writes a link (PRP-036): the address's scheme and host, `/@version` when
- * given, then the fields, each encoded. Remote apps are always `https://`,
- * so a link is a real web address on the app's own domain.
+ * Writes a link: the address's scheme and host, `/@version` when given,
+ * then the fields, each value encoded. A remote app's link is always
+ * `https://`, so it's a real web address on the app's own domain.
  *
- * @param a the app's address
- * @param version the running version, if known
  * @param fields the names and values the app put in its address
- * @returns the link
- *
- * Example:
- *     link_of(a, Some("0.3.0"), [("count", "3")])
  */
 fun link_of(a: Address, version: Option<string>, fields: (string, string)[]): string {
     let scheme = if a.remote {
@@ -217,9 +206,6 @@ fun link_of(a: Address, version: Option<string>, fields: (string, string)[]): st
 /**
  * Returns an address without a link's parts: its `/@version` and its
  * fields. A window is kept, pinned and reopened under this.
- *
- * Example:
- *     without_link("https://counter.dafifi.net/@0.3.0?count=3")
  */
 fun without_link(text: string): string {
     let q = find(text, "?");
@@ -234,12 +220,9 @@ fun without_link(text: string): string {
 }
 
 /**
- * Returns a local app's place: its file, and the fields its link names
- * after `?`, as a site's link carries them, so a place in it outlives its
- * window (Recent, notifications, widgets). No fields: the file alone.
- *
- * Example:
- *     local_link("/home/a/counter.rkb", [("count", "2")]) == "/home/a/counter.rkb?count=2"
+ * Returns a local app's place: its file, then its fields after `?` as a
+ * site's link carries them, so a place in it outlives its window (in
+ * Recent, notifications and widgets). With no fields, it's the file alone.
  */
 fun local_link(path: string, fields: (string, string)[]): string {
     if fields.len == 0 {
@@ -250,13 +233,10 @@ fun local_link(path: string, fields: (string, string)[]): string {
 }
 
 /**
- * Reads a local app's place back into its file and fields: only a `?`
- * after a bundle's or module's name (`.rkb`, `.wasm`) starts them, so a
- * file whose own name holds a `?` is still that file. Fields that don't
- * read as a link's are no fields.
- *
- * Example:
- *     local_place("counter.rkb?count=2") == ("counter.rkb", [("count", "2")])
+ * Reads a local app's place back into its file and fields. Only a `?`
+ * right after a name ending `.rkb` or `.wasm` starts the fields, so a file
+ * whose own name holds a `?` is still that file. When the fields don't
+ * read as a link's, the whole text is the file and there are no fields.
  */
 fun local_place(text: string): (string, (string, string)[]) {
     let q = find(text, "?");
@@ -273,7 +253,7 @@ fun local_place(text: string): (string, (string, string)[]) {
     }
 }
 
-/** `/@1.2.0[/rest]` → the version and the rest; any other path → no version. */
+/** Splits `/@1.2.0[/rest]` into the version and the rest; any other path has no version. */
 fun version_of(path: string): Result<(Option<string>, string), AddressError> {
     if !path.starts_with("/@") {
         return Ok((None, path));
@@ -292,7 +272,7 @@ fun version_of(path: string): Result<(Option<string>, string), AddressError> {
     Ok((Some(v), route))
 }
 
-/** `count=3&filter=work%20items` → decoded pairs, every limit checked first. */
+/** Reads `count=3&filter=work%20items` into decoded pairs, checking every limit. */
 fun fields_of(query: string): Result<(string, string)[], AddressError> {
     if query == "" {
         return Ok([]);
@@ -309,7 +289,8 @@ fun fields_of(query: string): Result<(string, string)[], AddressError> {
         let eq = find(p, "=");
         let name = if eq < 0 { p } else { p.slice(0, eq) };
         let raw = if eq < 0 { "" } else { p.slice(eq + 1, p.len) };
-        // Any app's link may carry paths: whether they reach anything is the app's state's to say.
+        // Any app's link may carry paths; whether one reaches anything
+        // depends on the app's state, which isn't known here.
         if let Err(why) = name_ok(name, true) {
             return Err(AddressError.BadLink(why));
         }
@@ -327,7 +308,7 @@ fun fields_of(query: string): Result<(string, string)[], AddressError> {
     Ok(out)
 }
 
-/** A value made safe for a link: everything but letters, digits and `-._~` as `%XX`. */
+/** A value made safe for a link: every byte but ASCII letters, digits and `-._~` as `%XX`. */
 fun encode_value(v: string): string {
     let digits = "0123456789ABCDEF";
     let mut out = "";
@@ -344,7 +325,7 @@ fun encode_value(v: string): string {
     out
 }
 
-/** `%XX` and `+` decoded; `None` for a broken escape or bytes that aren't UTF-8. */
+/** Decodes `%XX` and `+` (a space); `None` for a broken escape or bytes that aren't UTF-8. */
 fun decode_value(raw: string): Option<string> {
     let mut bytes: u8[] = [];
     let src = raw.to_bytes();
@@ -386,9 +367,6 @@ fun hex_digit(b: u8): Option<i64> {
 /**
  * Returns the URL of a file on an address's site: `https://` or `http://`,
  * the host, the port unless it's HTTPS's own 443, then `path`.
- *
- * Example:
- *     site_url(a, "/.well-known/rapidkoi/key")
  */
 fun site_url(
     a: Address,
@@ -396,12 +374,9 @@ fun site_url(
 ): string = "{if a.secure { "https" } else { "http" }}://{authority(a)}{path}";
 
 /**
- * Returns the URL a bundle is fetched from: the well-known bundle path for
- * `rapidkoi://`, the address itself for `http://` naming a file (an
- * `http://` link names none: it's the site's own address, PRP-036).
- *
- * Example:
- *     url(a)
+ * Returns the URL a bundle is fetched from: the address itself when it's
+ * an `http://` one naming a file, and otherwise the site's well-known
+ * bundle path. An `http://` address with no path is a site, not a file.
  */
 fun url(a: Address): string = if a.http && a.route != "/" {
     "http://{a.host}:{a.port}{a.route}"
@@ -410,11 +385,8 @@ fun url(a: Address): string = if a.http && a.route != "/" {
 };
 
 /**
- * Returns the address as the bar shows it: host and port (the host alone
- * for HTTPS on 443): also the host a site signs for.
- *
- * Example:
- *     shown(a)
+ * Returns the address as the bar shows it: host and port, or the host
+ * alone for HTTPS on 443. It's also the host a site signs for.
  */
 fun shown(a: Address): string = authority(a);
 
@@ -425,7 +397,7 @@ fun authority(a: Address): string = if a.secure && a.port == 443 {
     "{a.host}:{a.port}"
 };
 
-/** A dotted IPv4 address, or a bracketed IPv6 one. */
+/** Says whether a host looks like an IP address: four dotted numbers, or anything in brackets. */
 fun is_ip(host: string): bool {
     if host.starts_with("[") {
         return true;
@@ -434,12 +406,7 @@ fun is_ip(host: string): bool {
     parts.len == 4 && parts.all(fun(p: string) = p.len > 0 && parse_i64(p).is_some())
 }
 
-/**
- * Returns a plain sentence for an address error.
- *
- * Example:
- *     reason(AddressError.NotYet)
- */
+/** Returns a plain sentence for an address error. */
 fun reason(e: AddressError): string = match e {
     NotSecure(host) => "Remote apps open over HTTPS only: rapidkoi://{host}",
     IpAddress(_) => "Open apps by their host name, not an IP address",
@@ -450,7 +417,7 @@ fun reason(e: AddressError): string = match e {
     BadLink(why) => why,
 };
 
-/** `host` and an optional port, from `host`, `host:port`, `[v6]` or `[v6]:port`. */
+/** Splits `host`, `host:port`, `[v6]` or `[v6]:port` into the host and an optional port. */
 fun split_authority(a: string): Result<(string, Option<string>), AddressError> {
     if a.starts_with("[") {
         let close = find(a, "]");

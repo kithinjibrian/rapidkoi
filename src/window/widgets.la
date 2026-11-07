@@ -1,12 +1,12 @@
 /**
- * Widgets (PRP-073, DECISION-097), pure: each app's newest card for every
- * widget it declares, filled while it runs, and the ones you put on the new
- * tab, four at most, in the order you added them. An app gives a name, a
- * card and a place; Rapidkoi fills in the rest from the page that sent it,
- * so no app fills another's. An app never learns which are shown.
+ * Widgets: each app's newest card for every widget it declares, sent while
+ * it runs, and the ones you put on the new tab, four at most, in the order
+ * you added them. An app gives a name, a card and a place; Rapidkoi takes
+ * the app from the page that sent it, so no app can fill another's widget.
+ * An app never learns which of its widgets are shown.
  *
- * Depends on: guest.nodes, window.tabs, window.recent, bundles.bundle, bundles.widgetlist
- * Used by: window.window, data.widgetsfile, guest.widgetanswers, ui.widgets, window.pins
+ * Pure. Saving the widgets is `data.widgetsfile`, and drawing them is
+ * `ui.widgets`.
  */
 import guest.nodes { Node };
 import window.tabs { AppPage };
@@ -51,44 +51,29 @@ struct Card {
     sent: i64,
 }
 
-/** When an app last sent, for the rate: kept for this run only. */
+/** When an app sent a card, for counting its rate. It isn't saved. */
 struct Sent {
     path: string,
     origin: Option<u8[]>,
     at: i64,
 }
 
-/** Every card kept, the ones on the new tab, and the rate's memory. */
+/** Every card kept, the ones on the new tab, and what was sent lately. */
 struct Widgets {
     cards: Card[],
     shown: Chosen[],
     lately: Sent[],
-    /** Counts every change worth saving, so `saving` compares a number. */
+    /** Counts every change worth saving, so saving can compare a number instead of every card. */
     changes: i64,
 }
 
-/**
- * Returns no widgets.
- *
- * Example:
- *     no_widgets()
- */
+/** Returns no widgets. */
 fun no_widgets(): Widgets = Widgets { cards: [], shown: [], lately: [], changes: 0 };
 
-/**
- * Returns the widgets page `p`'s app declares; none for a bare module.
- *
- * Example:
- *     declared(page)
- */
+/** Returns the widgets page `p`'s app declares; none for a bare module, which has no manifest. */
 fun declared(p: AppPage): Widget[] = p.manifest.map(fun(m: Manifest) = m.widgets).unwrap_or([]);
 
-/**
- * Returns page `p`'s widget by name, as `Chosen`, if its app declares it.
- *
- * Example:
- *     chosen_of(page, "count")
- */
+/** Returns page `p`'s widget by name, if its app declares it. */
 fun chosen_of(p: AppPage, name: string): Option<Chosen> {
     for w of declared(p) {
         if w.name == name {
@@ -105,20 +90,14 @@ fun chosen_of(p: AppPage, name: string): Option<Chosen> {
 
 /**
  * Keeps page `p`'s card for widget `name`, replacing the one before. Past
- * `MAX_PER_MINUTE` from one app in a minute it's dropped; past `MAX_CARDS`
- * the oldest card goes, unless it's on the new tab.
+ * `MAX_PER_MINUTE` cards from one app in a minute, it's dropped; past
+ * `MAX_CARDS`, the oldest card not on the new tab goes.
  *
- * @param w the widgets
- * @param p the page that sent it: its app and its place are taken from it
- * @param name the widget, one its app declares
- * @param view the card's bytes, checked
- * @param tree the card read from them
- * @param fields its place's fields
- * @param now the time it's sent
- * @returns the widgets, with it unless the rate dropped it
- *
- * Example:
- *     keep(m.widgets, page, "count", bytes, tree, [("count", "12")], m.now)
+ * @param p the page that sent it: the card's app and place are taken from it
+ * @param name a widget its app declares; this isn't checked here
+ * @param view the card's bytes, already checked
+ * @param fields the fields of the place clicking the card opens
+ * @param now the time, in milliseconds since 1970
  */
 fun keep(
     w: Widgets,
@@ -151,8 +130,9 @@ fun keep(
             cards.push(c);
         }
     }
-    // Newest first: past the cap, the oldest not on the new tab goes (one
-    // card is added at a time, so one goes).
+    // The cards are newest first, so search from the end for the oldest one
+    // not on the new tab. Cards are added one at a time, so removing one is
+    // enough to get back under the cap.
     if cards.len > MAX_CARDS {
         let mut i = cards.len - 1;
         while i > 0 && is_shown(w, of_card(cards[i])) {
@@ -171,12 +151,7 @@ fun keep(
     Widgets { cards: cards, lately: lately, changes: w.changes + 1, ..w }
 }
 
-/**
- * Returns the newest card for a widget, if its app has sent one.
- *
- * Example:
- *     card_of(m.widgets, c)
- */
+/** Returns the newest card for a widget, if its app has sent one. */
 fun card_of(w: Widgets, c: Chosen): Option<Card> {
     for x of w.cards {
         if same(of_card(x), c) {
@@ -186,28 +161,15 @@ fun card_of(w: Widgets, c: Chosen): Option<Card> {
     None
 }
 
-/**
- * Says whether a widget is on the new tab.
- *
- * Example:
- *     is_shown(m.widgets, c)
- */
+/** Says whether a widget is on the new tab. */
 fun is_shown(w: Widgets, c: Chosen): bool = w.shown.any(fun(s: Chosen) = same(s, c));
 
-/**
- * Says whether the new tab has no room for another card.
- *
- * Example:
- *     full(m.widgets)
- */
+/** Says whether the new tab has no room for another card. */
 fun full(w: Widgets): bool = w.shown.len >= MAX_SHOWN;
 
 /**
  * Puts a widget on the new tab, at the end; `None` when it's full. One
  * already there stays where it is.
- *
- * Example:
- *     add(m.widgets, c)
  */
 fun add(w: Widgets, c: Chosen): Option<Widgets> {
     if is_shown(w, c) {
@@ -220,10 +182,8 @@ fun add(w: Widgets, c: Chosen): Option<Widgets> {
 }
 
 /**
- * Puts a widget on the new tab in the place of the one at `index`.
- *
- * Example:
- *     replace(m.widgets, 2, c)
+ * Puts a widget on the new tab in the place of the one at `index`. Nothing
+ * changes when `index` is out of range or the widget is already there.
  */
 fun replace(w: Widgets, index: i64, c: Chosen): Widgets {
     if index < 0 || index >= w.shown.len || is_shown(w, c) {
@@ -236,24 +196,14 @@ fun replace(w: Widgets, index: i64, c: Chosen): Widgets {
     Widgets { shown: shown, changes: w.changes + 1, ..w }
 }
 
-/**
- * Takes a widget off the new tab; its card is kept.
- *
- * Example:
- *     remove(m.widgets, c)
- */
+/** Takes a widget off the new tab; its card is kept. */
 fun remove(w: Widgets, c: Chosen): Widgets = Widgets {
     shown: w.shown.filter(fun(s: Chosen) = !same(s, c)),
     changes: w.changes + 1,
     ..w,
 };
 
-/**
- * Forgets one app's cards and takes its widgets off the new tab: the app forgotten.
- *
- * Example:
- *     forget_widgets(m.widgets, page.path, origin)
- */
+/** Forgets one app's cards and takes its widgets off the new tab, for when you forget the app. */
 fun forget_widgets(w: Widgets, path: string, origin: Option<u8[]>): Widgets = Widgets {
     cards: w.cards.filter(fun(c: Card) = !(c.path == path && c.origin == origin)),
     shown: w.shown.filter(fun(c: Chosen) = !(c.path == path && c.origin == origin)),
@@ -262,11 +212,8 @@ fun forget_widgets(w: Widgets, path: string, origin: Option<u8[]>): Widgets = Wi
 };
 
 /**
- * Drops an app's cards and new-tab places for widgets it no longer
- * declares: when it starts with a new manifest.
- *
- * Example:
- *     prune(m.widgets, page)
+ * Drops page `p`'s app's cards, and its widgets on the new tab, that its
+ * manifest no longer declares, for when it starts with a new one.
  */
 fun prune(w: Widgets, p: AppPage): Widgets {
     let origin = p.trust.map(fun(t) = t.origin);
@@ -284,12 +231,7 @@ fun prune(w: Widgets, p: AppPage): Widgets {
     Widgets { cards: cards, shown: shown, changes: w.changes + 1, ..w }
 }
 
-/**
- * Returns how many of page `p`'s app's widgets are on the new tab.
- *
- * Example:
- *     shown_count(m.widgets, page)
- */
+/** Returns how many of page `p`'s app's widgets are on the new tab. */
 fun shown_count(w: Widgets, p: AppPage): i64 {
     let origin = p.trust.map(fun(t) = t.origin);
     w.shown.filter(fun(c: Chosen) = c.path == p.path && c.origin == origin).len
@@ -298,5 +240,5 @@ fun shown_count(w: Widgets, p: AppPage): i64 {
 /** A card's widget, without its label. */
 fun of_card(c: Card): Chosen = Chosen { path: c.path, origin: c.origin, name: c.name, label: "" };
 
-/** Whether two name the same widget of the same app. */
+/** Whether two name the same widget of the same app, whatever their labels. */
 fun same(a: Chosen, b: Chosen): bool = a.path == b.path && a.origin == b.origin && a.name == b.name;

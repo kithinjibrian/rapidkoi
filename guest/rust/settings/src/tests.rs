@@ -1,3 +1,6 @@
+//! Tests Settings' handling of Rapidkoi's answers and the person's choices,
+//! and what each category's page shows.
+
 use super::*;
 use minicbor::Encoder;
 
@@ -31,7 +34,7 @@ fn trusted(host: &str) -> Key {
     }
 }
 
-/// The texts on screen.
+/// The screen's view written out, to search for what it shows.
 fn texts(s: &Settings) -> String {
     format!("{:?}", s.view())
 }
@@ -74,7 +77,7 @@ fn each_control_asks_for_its_change() {
     assert_eq!(set(Msg::Size, Some("4")), vec![Ask::set_preference("set", Preference::TextSize(125))]);
     assert_eq!(set(Msg::Size, Some("7")), vec![Ask::set_preference("set", Preference::TextSize(200))]);
     assert_eq!(set(Msg::Start(true), None), vec![Ask::set_preference("set", Preference::Start(Start::Restore))]);
-    // Past the last stop, or not a number: nothing.
+    // A stop past the last one, or a value that isn't a number, asks for nothing.
     assert_eq!(set(Msg::Size, Some("8")), vec![]);
     assert_eq!(set(Msg::Size, Some("x")), vec![]);
 }
@@ -119,7 +122,7 @@ fn you_lists_the_apps_and_shows_the_picked_one_s_details() {
     };
     let shown = texts(&s);
     assert!(shown.contains("Signed in to") && shown.contains("Notes") && shown.contains("Counter"));
-    // The fingerprint as Rapidkoi gives it, as the shield shows it.
+    // The fingerprint is shown as Rapidkoi gives it, in the form its shield shows.
     assert!(shown.contains("4b2e-9d71-c0a8-63f5"));
     let other = send(s, Msg::PickApp(1), None).into_state();
     assert!(texts(&other).contains("Not available"));
@@ -153,7 +156,6 @@ fn the_name_is_typed_on_you_and_both_parts_are_sent() {
 
 #[test]
 fn backup_words_open_rapidkoi_s_cards_and_never_come_here() {
-    // PRP-076: the rows ask; the words stay Rapidkoi's.
     let s = Settings { page: Page::You.index(), ..read() };
     assert!(texts(&s).contains("Not backed up") && texts(&s).contains("Use backup words"));
     assert_eq!(send(s.clone(), Msg::BackupWords, None).asks(), &[Ask::backup_words("backup")]);

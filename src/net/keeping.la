@@ -1,13 +1,15 @@
 /**
- * Keeping signed apps (PRP-043), the tasks' side: opening an app from its
- * kept copy when there is one, else from its site (keeping what it
- * fetched), falling back to the copy when the site can't be reached; and
- * the check that follows an open from the copy. Every copy is checked as
- * a site is (`verify.check_site_at` over `kept.files`). Touches the disk
- * and the network: run it in a task.
+ * Opening signed apps from the copies Rapidkoi keeps of them: from the
+ * kept copy when there is one, else from the site (keeping what it
+ * fetched), and from the copy after all when the site can't be loaded;
+ * and the check of the site that follows an open from the copy. A copy is
+ * checked exactly as a site is, every time it opens (`verify.check_site_at`
+ * over its files). Everything here touches the disk and the network, so
+ * it runs in a task.
  *
- * Depends on: std.time, std.crypto, net.fetching, net.dialing, net.address, data.kept, data.store, trust.verify, trust.index, bundles.loader, guest.limits
- * Used by: net.loads, window.actions
+ * Doesn't decide what the window shows of what was found: that's
+ * `net.checks`. Where copies live on disk, and evicting them, is
+ * `data.kept`.
  */
 import std.time;
 import std.crypto { equal };
@@ -40,13 +42,13 @@ import guest.limits { KEPT_BYTES };
 struct Keeping {
     /** The data folder. */
     store: Store,
-    /** The copies of pinned apps: never evicted. */
+    /** The copies never evicted: those of pinned apps. */
     held: Kept[],
-    /** Whether to open from the kept copy before asking the site: not for ⟳, which goes to the site first. */
+    /** Whether to open from the kept copy before asking the site; ⟳ asks the site first. */
     cache_first: bool,
     /**
-     * Which app at the address this load opens, by its first key
-     * (PRP-049); `None` when none is known there yet.
+     * Which app at the address this load opens, by its first key; `None`
+     * when none is known there yet.
      */
     origin: Option<u8[]>,
 }
@@ -54,38 +56,45 @@ struct Keeping {
 /** What the check after an open from the kept copy found. */
 enum Refreshed {
     /**
-     * The site was reached and its current build checked: the trust to
-     * record, the snapshot it was checked against, the version of a newer
-     * build now kept (PRP-044), and why the running version was withdrawn, if it was.
+     * The site was reached and its current build passed: the trust to
+     * record, the identities it was checked against, the current build's
+     * version when it isn't the running build (it's kept for the next
+     * open), and why the running version was withdrawn, if it was.
      */
     Checked(Record, Identity[], Option<string>, Option<string>),
-    /** The site lists no version that may run, so the copy is gone; why the running version was withdrawn, if it was. */
+    /**
+     * The site's current version is withdrawn or not listed, so the copy
+     * was removed; and why the running version was withdrawn, if it was.
+     */
     Gone(Option<string>),
-    /** The site couldn't be reached: offline, most likely. */
+    /** The site couldn't be reached, most likely because the computer is offline. */
     Unreachable,
-    /** The site failed a check (an older index, a bad file): the copy is gone, and the next open asks the site. */
+    /**
+     * The site failed a check (an older index, a bad file) or answered with
+     * an error status: the copy was removed, and the next open asks the site.
+     */
     Refused,
     /**
      * The site is signed by this key now, with no signed trail from the
-     * app's (PRP-049): the copy stays as the person's version.
+     * app's own: the copy stays as the person's version.
      */
     Moved(u8[]),
 }
 
 /**
- * Opens a signed app for a load: from its kept copy first (unless
- * `cache_first` is off), else from its site, keeping what it fetched when
- * it's the site's current version; when the site can't be reached, from
- * the kept copy after all, whatever version was asked for. Each app opens
- * from its own copy and is checked only against its own keys (PRP-049): a
- * site now signed by another key with no trail opens the app's copy as the
- * person's version, marked moved on. Without `keeping`, exactly `fetch_app`.
+ * Opens a signed app for a load. It opens from its kept copy first, unless
+ * `cache_first` is off and the copy's site hasn't moved on; else from its
+ * site, keeping what it fetched when that's the site's current version. When
+ * the site can't be loaded, the kept copy opens after all, whatever version
+ * was asked for. Each app opens from its own copy and is checked only
+ * against its own keys: a site now signed by another key with no trail
+ * opens the app's copy as the person's version, marked as moved on. A copy
+ * built for a contract this Rapidkoi doesn't run is removed, and the site
+ * is asked instead. Without `keeping`, this is exactly `fetch_app`.
  *
  * @param known the identities trusted for the address's host (`verify.known_for`)
+ * @param timeout_ms how long each request may take, in milliseconds
  * @returns what `fetch_app` returns; a signed result's `Source` says where it came from
- *
- * Example:
- *     open_app(a, known, net, FETCH_TIMEOUT_MS, Some(Keeping { store: s, held: [], cache_first: true, origin: None }))
  */
 fun open_app(
     a: Address,
@@ -107,7 +116,8 @@ fun open_app(
     };
     let origin = match first {
         Some(o) => o,
-        // No app known here yet: whatever the site serves, kept as its own app.
+        // No app is known here yet, so whatever the site serves is kept as
+        // an app of its own, under the key that signed it.
         None => {
             let f = fetch_app(a, known, net, timeout_ms);
             if let Signed(v, _, _, src) = f {
@@ -119,16 +129,19 @@ fun open_app(
         }
     };
     let mine = known_of(known, host, origin);
-    // Its first key is always one of its own, trusted yet or not.
+    // Its first key signs for it even when it isn't trusted yet, so a copy
+    // in the older one-per-host layout signed by it is still adopted.
     let mut signers = mine.map(fun(i: Identity) = i.key);
     signers.push(origin);
     adopt(kp.store, host, origin, signers);
     let k = kept_for(kp.store, host, origin);
-    // A copy whose site moved on is the only version there is: it opens even on ⟳.
+    // A copy whose site moved on is the only version of this app there is,
+    // so it opens even on ⟳.
     let moved = meta_of(k).moved;
     if (kp.cache_first || moved.is_some()) && has(k) {
         match from_kept(k, mine, host, a.version, false) {
-            // A copy built for another contract can't run: the site may have a rebuilt one.
+            // A copy built for another contract can't run here, and the site
+            // may have a rebuilt one.
             Some(Signed(v, _, _, _)) if !runs_here(v.opened.bundle.manifest) => {
                 remove(k).unwrap_or(());
             }
@@ -147,9 +160,11 @@ fun open_app(
             }
             f
         }
-        // The site couldn't be reached: the kept copy, whatever was asked.
+        // The site couldn't be loaded, most likely because it couldn't be
+        // reached: the kept copy opens, whatever version was asked for.
         Refused(Failed(_, _)) if has(k) => from_kept(k, mine, host, None, true).unwrap_or(f),
-        // Another publisher's site now: the person's version, kept (DECISION-064).
+        // Another publisher signs the site now. A changed key never takes
+        // the person's version away: it keeps opening from its copy.
         Refused(Unapproved(_, c)) if has(k) => {
             write_meta(k, Meta { moved: Some(c.new), ..meta_of(k) }).unwrap_or(());
             from_kept(k, mine, host, None, false).unwrap_or(f)
@@ -159,19 +174,18 @@ fun open_app(
 }
 
 /**
- * Checks the site of an app opened from its kept copy: keeps a newer
- * current build for the next open (silently: a routine update changes
- * nothing for the person), notes when the site was reached, and finds
- * whether the running version was withdrawn.
+ * Checks the site of an app opened from its kept copy: keeps a different
+ * current build for the next open (silently, since a routine update
+ * changes nothing for the person), notes when the site was reached, and
+ * finds whether the running version was withdrawn.
  *
- * @param known the identities trusted for this app (`apps.known_of`)
+ * @param known the identities trusted for this app (`publishers.known_of`)
+ * @param timeout_ms how long each request may take, in milliseconds
+ * @param held the copies never evicted
  * @param running the running build's SHA-256
  * @param version the running build's version
  * @param origin the app's first key: whose copy it is
  * @returns what it found; the copy is updated or removed to match
- *
- * Example:
- *     refresh(a, known, net, FETCH_TIMEOUT_MS, s, pinned, t.build, "1.0.0")
  */
 fun refresh(
     a: Address,
@@ -197,18 +211,21 @@ fun refresh(
                 evict(s, held, KEPT_BYTES).unwrap_or(0);
             }
             // A failed write only means the next open checks again. The
-            // site is the app's again, if it had moved on (DECISION-064).
+            // app's own key signs the site again, so a copy that had moved
+            // on updates again.
             write_meta(k, Meta { checked: src.checked, moved: None, ..meta }).unwrap_or(());
             let fresher = if newer { Some(v.opened.bundle.manifest.version) } else { None };
             Refreshed.Checked(r, known, fresher, withdrawn)
         }
-        // Not reached (offline, a lookup, a timeout): nothing changes.
+        // The site wasn't reached (offline, a failed lookup, a timeout),
+        // so nothing changes. An error status means it was reached.
         Err(Fetch(_, why)) if !why.starts_with("the server answered") => Refreshed.Unreachable,
         Err(Withdrawn(_, _)) | Err(NoCurrent(_)) => {
             remove(k).unwrap_or(());
             Refreshed.Gone(withdrawn)
         }
-        // Another publisher's key, no trail: the copy stays, as the person's version.
+        // Another publisher's key with no trail: the copy stays as the
+        // person's version.
         Err(Unapproved(c)) => {
             write_meta(k, Meta { moved: Some(c.new), ..meta_of(k) }).unwrap_or(());
             Refreshed.Moved(c.new)
@@ -220,7 +237,10 @@ fun refresh(
     }
 }
 
-/** The kept copy, checked as a site is, as a load's result: when it passes. Marks it opened. */
+/**
+ * The kept copy as a load's result, checked as a site is; `None` when it
+ * fails the check. Marks it as opened now.
+ */
 fun from_kept(
     k: Kept,
     known: Identity[],
@@ -230,7 +250,7 @@ fun from_kept(
 ): Option<Fetched> {
     let (v, r) = check_site_at(known, host, files(k), wanted).ok()?;
     let meta = meta_of(k);
-    // Opened now, for eviction.
+    // Eviction removes the least recently opened copies first.
     write_meta(k, Meta { opened: time.now_ms(), ..meta }).unwrap_or(());
     Some(
         Fetched.Signed(v, r, known, Source {
@@ -248,7 +268,7 @@ fun from_kept(
 
 /** Keeps a fetched site's files, opened and checked now, then evicts past the limit. */
 fun kept_fetched(kp: Keeping, k: Kept, src: Source) {
-    // Keeping is a bonus: a failure leaves the app opening from its site, as before.
+    // Keeping is a bonus: if it fails, the app still opens from its site.
     if keep(k, src.key, src.index, src.build).is_ok() {
         write_meta(k, Meta { checked: src.checked, opened: time.now_ms(), moved: None }).unwrap_or(
             (),
@@ -258,8 +278,9 @@ fun kept_fetched(kp: Keeping, k: Kept, src: Source) {
 }
 
 /**
- * The key that signed a host's copy kept before PRP-049, when nothing is
- * trusted there yet: that copy is its own app, first met now.
+ * The key that signed a host's copy in the older one-per-host layout, if
+ * there is one: when nothing is trusted there yet, that copy is its own
+ * app, met now for the first time.
  */
 fun signer_of_old(s: Store, host: string): Option<u8[]> {
     let old = old_for(s, host);
@@ -270,7 +291,7 @@ fun signer_of_old(s: Store, host: string): Option<u8[]> {
     Some(kf.key)
 }
 
-/** A kept copy's meta, or a blank one. */
+/** A kept copy's meta, or a blank one when it can't be read. */
 fun meta_of(k: Kept): Meta = read_meta(k).unwrap_or(Meta { checked: 0, opened: 0, moved: None });
 
 /** The current version a fetched index names, read with its own key file. */

@@ -1,13 +1,14 @@
 /**
- * The sidebar, pure (PRP-023): Rapidkoi's apps down the window's right.
- * Pinned apps first (open or not), a line, the other open apps, then +
- * right after them; once they don't fit they scroll and + stays at the
- * bottom (PRP-028).
- * The current app's icon is ringed in the accent and has a × (Ctrl+W); any
- * other open tab shows its × while hovered; each has a right-click menu.
+ * The sidebar, pure: the dock of Rapidkoi's apps down the window's right.
+ * Pinned apps come first, open or not, then a line, then the other open
+ * apps and empty tabs, then +. All apps is the dock's last button. Once the
+ * apps don't fit they scroll, and + stays at the bottom.
  *
- * Depends on: kivuli, kivuli.ui, window.actions, window.tabs, window.window, ui.frame, ui.tokens, ui.themes
- * Used by: ui.layout
+ * The current app's icon is ringed in the accent and has a ×, which Ctrl+W
+ * presses; any other open app shows its × while hovered. Each has a
+ * right-click menu.
+ *
+ * Doesn't decide the order tabs were made in: that's `window.window`.
  */
 import window.apps { tab_of as app_tab, same };
 import window.pins { pins_app, origin_of };
@@ -42,27 +43,19 @@ import ui.schemes { Theme };
 import ui.frame_looks { app_button, app_current, tab_close, tab_close_on_hover, count_badge };
 import ui.icons { Icon, icon as iconsax };
 
-/**
- * Builds the sidebar's apps and +, top to bottom.
- *
- * @param m the model: its tabs, the current one, its pins
- * @returns the sidebar's column
- *
- * Example:
- *     sidebar.view(m)
- */
+/** Builds the sidebar's column: the apps, +, and All apps, top to bottom. */
 fun view(m: Model): View<Msg> {
     let t = m.theme;
     let mut pinned: View<Msg>[] = [];
     for p of m.pinned {
-        // A pin is one app: at an address with several, by its key (PRP-050).
+        // A pin is one app, so at an address with several it's found by its key.
         match tab_by_id_opt(m, app_tab(m, p.path, p.origin)) {
-            // Pinned and open: one button, its tab.
+            // Pinned and open, it's one button, standing for its tab.
             Some(tab) => pinned.push(open_app(m, tab, true)),
             None => pinned.push(closed_pin(t, p)),
         }
     }
-    // The rest, app and empty tabs, in the order they were made (PRP-024).
+    // The rest, app and empty tabs, in the order they were made.
     let mut rest: View<Msg>[] = [];
     for id of dock_order(m) {
         match tab_by_id(m, id) {
@@ -80,10 +73,10 @@ fun view(m: Model): View<Msg> {
     let plus = ui_button_with([icon("list-add-symbolic").size(HEADER_ICON)], Msg.NewTab).style(
         app_button(t),
     ).tooltip("Add a tab").shortcut("Ctrl+T").align(Align.Center);
-    // Chrome's way: + right after the last app, at the bottom once they
-    // scroll; a fitting scroll takes no spare room. All apps at the dock's
-    // end, past the spare room (PRP-067).
-    // Room between apps, so each sits apart in the dock (the owner, session 178).
+    // + sits right under the last app, as in Chrome's tab strip, and stays
+    // at the bottom once the apps scroll. `scroll_fit` grows only as tall as
+    // its apps, so the spare room goes to the spacer and All apps stays
+    // pinned to the end of the dock.
     column([scroll_fit(column(all).style([gap(SPACE_SM)])), plus, spacer(), all_apps(m)]).style([
         gap(SPACE_SM),
     ])
@@ -92,20 +85,14 @@ fun view(m: Model): View<Msg> {
 /**
  * Returns every tab's id, app and empty, in the order they were made: the
  * sidebar's order for the tabs that aren't pinned.
- *
- * Example:
- *     sidebar.order(m)
  */
 fun order(m: Model): i64[] = tab_order(m);
 
 /**
  * The dock's entries below the pins, in order: one per app that isn't
- * pinned, at its first window's place, showing its last-used window
- * (PRP-033); and each empty tab. A new window never moves its app's entry
- * (the owner, 2026-10-30).
- *
- * Example:
- *     dock_order(m)
+ * pinned, at its first window's place and standing for its last-used
+ * window, and one per empty tab. Opening another window of an app never
+ * moves its entry, so the dock doesn't shuffle under the person.
  */
 fun dock_order(m: Model): i64[] {
     let all = order(m);
@@ -116,7 +103,7 @@ fun dock_order(m: Model): i64[] {
                 let pinned = m.pinned.any(
                     fun(p: Pin) = pins_app(p, tab.page.path, origin_of(tab.page)),
                 );
-                // Its app's first window: no earlier one of the same app.
+                // Only the app's first window places its entry.
                 let mut first = true;
                 for j of range(0, i) {
                     if let Some(earlier) = tab_by_id(m, all[j]) {
@@ -170,10 +157,10 @@ fun tab_by_id_opt(m: Model, id: Option<i64>): Option<Tab> = match id {
 };
 
 /**
- * An open app, as one entry however many instances it has (PRP-033): its
- * icon, the ring when one of them is current, its ×, a count past one, and
- * its menu. The current entry's × (Ctrl+W) closes the instance in front;
- * another's, and the menu's Close, close every instance.
+ * An open app, as one entry however many instances it has: its icon, the
+ * ring when one of them is current, its ×, a count past one, and its menu.
+ * The current entry's ×, or Ctrl+W, closes the instance in front; another
+ * entry's × closes every instance.
  */
 fun open_app(m: Model, tab: Tab, pinned: bool): View<Msg> {
     let t = m.theme;
@@ -185,7 +172,8 @@ fun open_app(m: Model, tab: Tab, pinned: bool): View<Msg> {
             look.push(x);
         }
     }
-    // Its colour, on its icon's corner, when its address has several apps (PRP-050).
+    // When its address has several apps, its colour sits on its icon's
+    // corner to tell them apart.
     let shown = face(t, tab.page.name, tab.page.path, tab.page.icon);
     let marked = match tab.page.trust {
         Some(tr) => {
@@ -225,9 +213,6 @@ fun open_app(m: Model, tab: Tab, pinned: bool): View<Msg> {
 /**
  * Returns the dock's count of an app's instances, as its badge shows it:
  * up to 9, then "9+", so the badge stays small.
- *
- * Example:
- *     count_text(12)
  */
 fun count_text(n: i64): string = if n > 9 { "9+" } else { "{n}" };
 
@@ -256,7 +241,7 @@ fun close_button(t: Theme, closing: Msg, name: string, current: bool): View<Msg>
         ],
         closing,
     ).tooltip("Close {name}").place(Align.End, Align.Start);
-    // One Ctrl+W in the window: the current tab's.
+    // Only the current tab's × takes Ctrl+W, so the window has just one.
     if current { x.style(tab_close(t)).shortcut("Ctrl+W") } else { x.style(tab_close_on_hover(t)) }
 }
 
@@ -277,16 +262,17 @@ fun face(t: Theme, name: string, path: string, bytes: Option<u8[]>): View<Msg> =
     bytes,
 ) {
     Some(img) => image(img).style([square(HEADER_ICON)]).align(Align.Center),
-    // The dock keeps its size whatever the text size (PRP-038).
+    // The initial stays at the base text size, whatever the person's
+    // text size, so the dock keeps its width.
     None => text(initial(name)).style(heading(Theme { scale: 1.0, ..t })).align(Align.Center),
 };
 
-/** All apps' settings key and path (PRP-067): its tab is the dock's last button, never listed. */
+/** All apps' path. Its tab is the dock's last button, so it's never listed with the other apps. */
 const ALL_APPS: string = "builtin:allapps";
 
 /**
- * The dock's last button (PRP-067): opens All apps, ringed while it's in
- * front as the current app is.
+ * The dock's last button, opening All apps. It's ringed while All apps is
+ * in front, as the current app is.
  */
 fun all_apps(m: Model): View<Msg> {
     let t = m.theme;

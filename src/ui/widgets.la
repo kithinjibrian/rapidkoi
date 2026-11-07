@@ -1,12 +1,12 @@
 /**
- * Widgets' screens (PRP-073, boards 4 to 7; places, PRP-074), pure: a card, its frame and
- * top line Rapidkoi's (the app's icon, name and when it was sent), the
- * app's own view under them; the new tab's row of up to four, drawn into
- * its `widgets` slot; the Widgets page App info and the ⚙ share; and
- * "Replace a widget?".
+ * Widgets' screens. A card's frame and top line (the app's icon, name and
+ * when it was sent) are Rapidkoi's, and the app's own view sits under
+ * them. Draws the new tab's row of up to four cards into its `widgets`
+ * slot, the Widgets page that App info and the ⚙ card share, and "Replace
+ * a widget?".
  *
- * Depends on: kivuli, kivuli.ui, guest.nodes, guest.times, guest.placeholders, ui.render, ui.paint, window.window, window.actions, window.tabs, window.widgets, window.yourapps, bundles.widgetlist, ui.frame, ui.themes, ui.tokens
- * Used by: ui.content, ui.appinfo, ui.settings
+ * Doesn't decide which widgets are shown or what they hold: that's
+ * `window.widgets`.
  */
 import kivuli {
     View,
@@ -80,9 +80,6 @@ import ui.tokens {
  * Draws the new tab's widgets into its slot: the heading and up to four
  * cards in equal columns, or nothing when none are added. A card opens its
  * place; its right-click menu takes it off.
- *
- * Example:
- *     widgets.row_view(m)
  */
 fun row_view(m: Model): View<render.Msg> {
     let t = m.theme;
@@ -93,23 +90,25 @@ fun row_view(m: Model): View<render.Msg> {
     let mut cells: View<render.Msg>[] = [];
     for i in 0..MAX_SHOWN {
         if i >= shown.len {
-            // An empty place keeps the others a quarter wide each: four
-            // equal places on one line.
+            // An empty cell keeps the others a quarter wide each, so cards
+            // are the same width however many there are.
             cells.push(column([]).expand());
             continue;
         }
         let name = app_of(m, shown[i]).map(fun(a: App) = a.face.name).unwrap_or(shown[i].label);
-        // Its places are pressable here, and nowhere else (PRP-074).
+        // Places are pressable only here: in previews, nothing in a card is.
         let pressing = fun(k: i64, v: View<render.Msg>): View<render.Msg> = button_with(
             v,
             render.Msg.OpenWidgetPlace(i, k),
         ).style(bare(t) + place_look(t)).tooltip("Open");
-        // A card with places isn't a button: kivuli holds no button in a
-        // button, so its top line opens the card's place (DECISION-098).
+        // kivuli won't put a button inside a button, since the two would
+        // fight for clicks and focus. So a card with places isn't a button,
+        // and its top line is what opens the card's own place.
         let placed = card_of(m.widgets, shown[i]).map(fun(x) = has_place(x.tree)).unwrap_or(false);
         let card = if placed {
-            // Framed around the card's inside, as the button frames it: on
-            // the same box, its height would leave out its own padding.
+            // The frame goes on a box around the card's inside, as the button
+            // puts it. On the same box, the fixed height would leave out the
+            // inside's own padding.
             column([face_and_view(m, shown[i], pressing, Some(render.Msg.OpenWidget(i)))]).style(
                 card_frame(t, false, false),
             ).style([tall(WIDGET_HEIGHT)]).name("card:{name}")
@@ -124,7 +123,8 @@ fun row_view(m: Model): View<render.Msg> {
             ]).expand(),
         );
     }
-    // Its heading as the new tab's own (RECENT): small, bold, dim.
+    // The heading looks like the new tab's own headings, such as RECENT:
+    // small, bold and dim.
     let small: Styling = Font { size: Size.Scale(TEXT_SMALL), weight: Weight.Bold, ..Font.theme() };
     column([
         text("WIDGETS").style(dim(t) + [small]),
@@ -133,11 +133,8 @@ fun row_view(m: Model): View<render.Msg> {
 }
 
 /**
- * Returns the summary on the Widgets › row: how many of the app's are on
- * the new tab; `None` when it declares none, and the row isn't shown.
- *
- * Example:
- *     summary(m, page) == Some("2 of 3 on new tab")
+ * Returns the summary on the Widgets › row, such as "2 of 3 on new tab";
+ * `None` when the app declares no widgets, and the row isn't shown.
  */
 fun summary(m: Model, p: AppPage): Option<string> {
     let all = declared(p);
@@ -151,10 +148,8 @@ fun summary(m: Model, p: AppPage): Option<string> {
  * Builds the Widgets page's rows: a preview, the label and a switch for
  * each widget the app declares.
  *
- * @param small the ⚙'s smaller previews, so its card keeps its width
- *
- * Example:
- *     page_rows(m, page, false)
+ * @param small true for the ⚙ card's smaller previews, so the card keeps
+ *     its width
  */
 fun page_rows(m: Model, p: AppPage, small: bool): View<Msg>[] {
     let t = m.theme;
@@ -177,12 +172,9 @@ fun page_rows(m: Model, p: AppPage, small: bool): View<Msg>[] {
 }
 
 /**
- * Builds "Replace a widget?": the four cards on the new tab to choose
- * from, the picked one ringed, then Cancel and Replace. Empty when nothing
- * is being replaced.
- *
- * Example:
- *     replace_view(m)
+ * Builds "Replace a widget?": the cards on the new tab to choose from, two
+ * to a row, the picked one ringed, then Cancel and Replace. Empty when
+ * nothing is being replaced.
  */
 fun replace_view(m: Model): View<Msg> {
     let t = m.theme;
@@ -265,14 +257,16 @@ fun face_and_view(
         None => text(c.label).style(dim(t)),
     };
     let line = match opens {
-        // A card with places: its top line is its own place's button.
+        // In a card with places, the top line is the button for the card's
+        // own place.
         Some(msg) => button_with(row(top).style([gap(SPACE_XS)]), msg).style(
             bare(t) + place_look(t),
         ).tooltip("Open {name}"),
         None => row(top).style([gap(SPACE_XS)]),
     };
-    // A card with places: its edges give up what the places' own room
-    // takes, so their text lines up with other cards' and four fit.
+    // In a card with places, the edges give up the room the places' own
+    // padding takes, so their text lines up with other cards' and four
+    // cards still fit.
     let edge = match opens {
         Some(_) => padding_xy(SPACE_MD - SPACE_SM, SPACE_MD - SPACE_XS),
         None => padding_xy(SPACE_MD, SPACE_MD),

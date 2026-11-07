@@ -1,11 +1,9 @@
 /**
- * Storage asks (PRP-041), pure: a `sql` or `sql_batch` effect
- * read and held to its bounds before anything runs. What the SQL may do is
- * the database's guardrails' question (`data.databases`). A batch's blob
- * steps (PRP-054) are `blobasks`'s.
+ * Reads a `sql` or `sql_batch` effect and holds it to its bounds before
+ * anything runs.
  *
- * Depends on: cbor, guest.nodes, guest.limits, guest.blobasks
- * Used by: guest.contract
+ * Pure. What the SQL may do is decided by the database's guardrails in
+ * `data.databases`, and a batch's blob steps are read by `guest.blobasks`.
  */
 import cbor { Value };
 import guest.nodes { ContractError };
@@ -14,10 +12,11 @@ import guest.limits { MAX_SQL, MAX_SQL_PARAMS, MAX_SQL_VALUE, MAX_ROWS, MAX_STEP
 import guest.blobasks { blob_step_of };
 
 /**
- * Reads a `sql` effect: `sql`, `params`, and `max_rows` (at most `MAX_ROWS`).
+ * Reads a `sql` effect: `sql`, `params`, and `max_rows`, which is
+ * `MAX_ROWS` when absent or outside 1 to `MAX_ROWS`.
  *
- * Example:
- *     sql_of(effect)?
+ * @returns the query; `Err(Invalid)` for missing or overlong SQL, or for
+ *     too many values or a value of the wrong kind
  */
 fun sql_of(e: Value): Result<Query, ContractError> {
     let q = query_of(e, "an sql")?;
@@ -26,11 +25,11 @@ fun sql_of(e: Value): Result<Query, ContractError> {
 }
 
 /**
- * Reads a `sql_batch` effect's `steps`, at most `MAX_STEPS`: statements,
- * and blobs stored or removed (PRP-054).
+ * Reads a `sql_batch` effect's `steps`, at most `MAX_STEPS` of them: each a
+ * statement or a blob step.
  *
- * Example:
- *     batch_of(effect)?
+ * @returns the steps; `Err(Invalid)` for missing or too many steps, or for
+ *     a bad step
  */
 fun batch_of(e: Value): Result<BatchStep[], ContractError> {
     let steps = match e.get("steps") {
@@ -52,7 +51,7 @@ fun batch_of(e: Value): Result<BatchStep[], ContractError> {
     Ok(out)
 }
 
-/** One statement's `sql` and `params`. */
+/** Reads one statement's `sql` and `params`. */
 fun query_of(e: Value, what: string): Result<Query, ContractError> {
     let sql = match e.get("sql") {
         Some(Text(s)) => s,

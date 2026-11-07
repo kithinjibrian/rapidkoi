@@ -1,7 +1,7 @@
-// Answering notification asks (PRP-065): an app that declares
-// `notifications` is asked about first, kept as its own once allowed, runs
-// on when blocked, and is stopped when it didn't declare it; the new tab
-// reads, opens and dismisses them. An echo stand-in app; no display.
+// Answering notification asks: an app that declares `notifications` is asked
+// about first, kept as its own once allowed, runs on when blocked, and is
+// stopped when it didn't declare it; the new tab reads, opens and dismisses
+// them. Uses an echo stand-in app; no display.
 import rapidkoi.shell { update };
 import rapidkoi.window.window { Model, with_pages };
 import rapidkoi.guest.effects { answer_all };
@@ -79,13 +79,13 @@ fun the_first_notification_asks_you_first() {
         Some(Approval { tab: Some(0), permission: Permission.Notify, app: "Counter" }),
     );
     assert_eq(m.notifications.items.len, 0);
-    // Always allow: kept, as the app's own, at its place.
+    // Always allow keeps it as the app's own, with the app's place to open.
     let (always, _) = update(m, Msg.Approve(Answer.Always));
     assert_eq(texts_of(always), ["Your count reached 10"]);
     let kept = always.notifications.items[0];
     assert_eq((kept.path, kept.origin, kept.kind), ("counter.rkb", None, Kind.App));
     assert_eq(always.notifications.apps.map(fun(f: Face) = f.name), ["Counter"]);
-    // Don't allow: nothing kept, and the app runs on.
+    // Don't allow keeps nothing, and the app runs on.
     let (deny, _) = update(m, Msg.Approve(Answer.Deny));
     assert_eq((deny.notifications.items.len, stopped_why(deny)), (0, "running"));
 }
@@ -94,7 +94,7 @@ fun the_first_notification_asks_you_first() {
 fun allowed_is_kept_and_blocked_is_dropped() {
     let p = page([notify("one", Some("count")), notify("two", Some("count"))], ["notifications"]);
     let (m, _) = with(p, Setting.Allowed);
-    // The same key: the second replaced the first.
+    // Both carry the same key, so the second replaced the first.
     assert_eq(texts_of(m), ["two"]);
     let (blocked, _) = with(p, Setting.Blocked);
     assert_eq((blocked.notifications.items.len, stopped_why(blocked)), (0, "running"));
@@ -168,7 +168,8 @@ fun the_new_tab_reads_opens_and_dismisses_them() {
     assert_eq(unread(opened.notifications), 0);
     let (gone, _) = reading(page([ask("dismiss_notification", Some(0))], ["read_notifications"]));
     assert_eq(gone.notifications.items.len, 0);
-    // Only Rapidkoi's own apps may read them: an app without it is stopped.
+    // An app that doesn't declare `read_notifications` is stopped; only
+    // Rapidkoi's own apps may declare it.
     let (stopped, _) = reading(page([ask("notifications", None)], []));
     assert_eq(
         stopped_why(stopped),

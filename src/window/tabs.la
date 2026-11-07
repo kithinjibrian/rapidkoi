@@ -1,11 +1,9 @@
 /**
- * Pages and tabs: what one tab holds, and the life of an app page. Starting
- * a guest from a file or a module, sending it events, and Restart; starting
- * one again from saved state is `restarts.la`. Calls guests (bounded by
- * fuel); never draws.
+ * Pages and tabs: what one tab holds, and the life of an app page: starting
+ * a guest from a file or a module, sending it events, and Restart. It calls
+ * guests, bounded by fuel, and never draws.
  *
- * Depends on: cbor, wasmtime, guest.guest, bundles.bundle, bundles.loader, trust.verify, net.address, guest.contract, ui.render, guest.running, guest.cards, bundles.permissions
- * Used by: window.actions, ui.frame, home, panel, shell
+ * Starting one again from saved state is `window.restarts`.
  */
 import guest.cards { has_slot, has_place };
 import bundles.permissions { Permission, name_of };
@@ -34,10 +32,10 @@ enum Screen {
     Refused(string),
     /**
      * A signed site's key changed without approval: the change, and the
-     * page that was open before (when reloading), kept until the person decides.
+     * page that was open before (when reloading), kept until you decide.
      */
     Unapproved(Change, AppPage[]),
-    /** Loading in the background (PRP-008): when it started, and what to do when it arrives. */
+    /** Loading in the background: when it started, and what to do when it arrives. */
     Loading(Pending),
 }
 
@@ -52,18 +50,19 @@ struct Pending {
     /** The page this replaces (⟳), kept running until the new one is ready or refused. */
     kept: AppPage[],
     /**
-     * Whether this load restores a window from the last session (PRP-035):
-     * only then is the app's saved state picked up; anything opened anew
-     * starts fresh (session 189).
+     * Whether this load restores a window from the last session. Only then
+     * is the app's saved state picked up: state lives with its window, so
+     * an app opened anew starts fresh, and what should last belongs in its
+     * storage.
      */
     resume: bool,
-    /** The version a link named (PRP-036), opened while its site lists it. */
+    /** The version a link named, opened while its site lists it. */
     version: Option<string>,
     /** A link's fields, set in the app's first state. */
     link: (string, string)[],
-    /** Which app at the address it opens, by its first key; `None` when none is known there (PRP-049). */
+    /** Which app at the address it opens, by its first key; `None` when none is known there. */
     origin: Option<u8[]>,
-    /** Whether a site that moved on asks first, as for an address typed or a link (PRP-049). */
+    /** Whether a site that moved on to a new key asks first, as for an address typed or a link. */
     ask: bool,
 }
 
@@ -71,7 +70,7 @@ struct Pending {
 struct Program {
     engine: Engine,
     module: Module,
-    /** Its bundle's pictures by name (PRP-047). */
+    /** Its bundle's pictures by name. */
     assets: (string, u8[])[],
 }
 
@@ -83,53 +82,54 @@ struct AppPage {
     manifest: Option<Manifest>,
     /** The app's icon as PNG bytes, from its bundle. */
     icon: Option<u8[]>,
-    /** The file it came from, as the person gave it. */
+    /** The file or address it came from, as you gave it. */
     path: string,
     /** The current screen's title, if the app gives one. */
     title: Option<string>,
     /** Who signed it and how far that's trusted; `None` when unsigned. */
     trust: Option<Trust>,
     program: Option<Program>,
-    /** What the app asked for and Rapidkoi hasn't answered yet (PRP-011). */
+    /** What the app asked for and Rapidkoi hasn't answered yet. */
     asks: Effect[],
     /** Which load this page is waiting for (0 when none): a result for another is stale. */
     load: i64,
-    /** Its requests sent and not yet answered (PRP-012), at most `MAX_IN_FLIGHT`. */
+    /** Its requests sent and not yet answered, at most `MAX_IN_FLIGHT`. */
     in_flight: i64,
     /** What's on screen. */
     screen: Screen,
     /**
-     * Which instance of its app this is (PRP-033): "" for the first, then
-     * "2", "3"… Stable: its saved state is kept under it, whatever it's called.
+     * Which instance of its app this is: "" for the first, then "2", "3"…
+     * It never changes, because its saved state is kept under it, whatever
+     * the instance is called.
      */
     instance: string,
-    /** The name the person gave this instance, if they renamed it. */
+    /** The name you gave this instance, if you renamed it. */
     label: Option<string>,
     /** When it was last the current tab, as a count: the app's last-used instance has the highest. */
     seen: i64,
-    /** The fields the app put in its address (PRP-036), in order. */
+    /** The fields the app put in its address, in order. */
     link: string[],
     /** Those fields' current values, as the address shows them. */
     fields: (string, string)[],
-    /** How big its app's database is, in bytes, once asked for its ⚙ card (PRP-041). */
+    /** How big its app's database is, in bytes, once its ⚙ card has asked. */
     data_size: Option<i64>,
-    /** Its kept copy, when it's a signed app Rapidkoi keeps (PRP-043). */
+    /** Its kept copy, when it's a signed app Rapidkoi keeps. */
     cached: Option<Cached>,
-    /** The pictures its screens named from servers, by source (PRP-047). */
+    /** The pictures its screens named from servers, by source. */
     pictures: (string, Kept)[],
 }
 
-/** What Rapidkoi knows of a signed app's kept copy (PRP-043): for its Signed app page and ⚙ → Data. */
+/** What Rapidkoi knows of a signed app's kept copy, shown on its Signed app page and in ⚙ → Data. */
 struct Cached {
-    /** When its site was last reached and checked, in milliseconds since 1970 (0: never). */
+    /** When its site was last reached and checked, in milliseconds since 1970, or 0 for never. */
     checked: i64,
     /** Whether the last try reached the site: false when offline. */
     reached: bool,
     /** How many bytes the kept copy takes. */
     size: i64,
-    /** A newer version kept and not yet running here, offered by the address box (PRP-044). */
+    /** A newer version kept and not yet running here, which the address box offers. */
     newer: Option<string>,
-    /** The key its site moved on to (PRP-049): this is the person's version, and doesn't update. */
+    /** The key its site moved on to. The copy you have stays the version you chose, and doesn't update. */
     moved: Option<u8[]>,
 }
 
@@ -153,32 +153,21 @@ struct Tab {
 struct Pin {
     /** The app's name. */
     name: string,
-    /** Its file. */
+    /** Its file or address. */
     path: string,
     /** Its icon, if it has one. */
     icon: Option<u8[]>,
-    /** Which app at its address, by first key; `None` unsigned or pinned before PRP-049. */
+    /** Which app at its address, by first key; `None` when it's unsigned or its key wasn't recorded when it was pinned. */
     origin: Option<u8[]>,
 }
 
-/**
- * Says whether a page is loading in the background.
- *
- * Example:
- *     is_loading(page)
- */
+/** Says whether a page is loading in the background. */
 fun is_loading(p: AppPage): bool = match p.screen {
     Loading(_) => true,
     _ => false,
 };
 
-/**
- * A stopped page with a reason and no Restart, named after its file or
- * address (⟳ tries again).
- *
- * Example:
- *     failed_page("rapidkoi://localhost:8000", "Trust for localhost:8000 changed while it loaded; try again")
- */
+/** A stopped page with a reason and no Restart, named after its file or address; ⟳ tries again. */
 fun failed_page(path: string, why: string): AppPage = failed(
     address.parse(path).map(fun(a) = address.shown(a)).unwrap_or(path),
     path,
@@ -186,15 +175,10 @@ fun failed_page(path: string, why: string): AppPage = failed(
 );
 
 /**
- * A page loading in the background: its address as its name until the
+ * A page loading in the background, with its address as its name until the
  * app arrives.
  *
- * @param path the address
- * @param number this load's number (`AppPage.load`)
- * @param pending when it started, and what to do on arrival
- *
- * Example:
- *     loading("rapidkoi://localhost:8000", 3, Pending { started: now, again: false, saved: None, kept: [], resume: false, version: None, link: [], origin: None, ask: false })
+ * @param number this load's number, kept as `AppPage.load`
  */
 fun loading(path: string, number: i64, pending: Pending): AppPage = AppPage {
     name: address.parse(path).map(fun(a) = address.shown(a)).unwrap_or(path),
@@ -204,15 +188,13 @@ fun loading(path: string, number: i64, pending: Pending): AppPage = AppPage {
 };
 
 /**
- * The page for an app that arrived: started fresh, as `boot.appboot.opened` starts
- * one, with a link's fields set in its first state (PRP-036).
- *
- * Example:
- *     from_loaded(engine, loaded, "rapidkoi://localhost:8000", [])
+ * The page for an app that arrived: started fresh, as `boot.appboot.opened`
+ * starts one, with a link's fields set in its first state.
  */
 fun from_loaded(engine: Engine, l: Loaded, path: string, link: (string, string)[]): AppPage {
     let program = Program { engine: engine, module: l.module, assets: l.assets };
-    // Its manifest before its first screen: what it may place depends on it (PRP-073).
+    // The manifest goes on the page before the first screen, because what
+    // the screen may place depends on the permissions it declares.
     let base = AppPage {
         manifest: l.manifest,
         icon: l.icon,
@@ -223,16 +205,9 @@ fun from_loaded(engine: Engine, l: Loaded, path: string, link: (string, string)[
 }
 
 /**
- * Starts a compiled app as a page.
+ * Starts a compiled app as a page, running, or stopped with Restart.
  *
- * @param name what to call it
- * @param path where it came from
  * @param engine the engine `module` was compiled with
- * @param module the app
- * @returns the page, running or stopped (with Restart)
- *
- * Example:
- *     open_module("counter", "counter.wasm", engine, module)
  */
 fun open_module(name: string, path: string, engine: Engine, module: Module): AppPage = open_program(
     name,
@@ -242,11 +217,8 @@ fun open_module(name: string, path: string, engine: Engine, module: Module): App
 );
 
 /**
- * Starts a compiled app as a page opened from a link (PRP-036): its fields
- * are set in the fresh state where it has them with the same kind of value.
- *
- * Example:
- *     open_module_at("counter", "counter.wasm", engine, module, [("count", "3")])
+ * Starts a compiled app as a page opened from a link: the link's fields are
+ * set in the fresh state where it has them with the same kind of value.
  */
 fun open_module_at(
     name: string,
@@ -287,29 +259,22 @@ fun blank(name: string, path: string, program: Program): AppPage = AppPage {
     pictures: [],
 };
 
-/**
- * Handles a message from the page's own screen.
- *
- * @param p the page
- * @param msg an event for the guest, or Restart
- * @returns the next page; any guest or contract failure stops it
- *
- * Example:
- *     handle(page, Msg.Restart)
- */
+/** Handles a message from the page's own screen; any guest or contract failure stops the app. */
 fun handle(p: AppPage, msg: Msg): AppPage = match (p.screen, msg) {
     (Running(g, state, _), Event(value, text)) => sent(p, g, state, Happened.Message(value, text)),
-    // Rapidkoi's answer to an effect: sent to `update` like an event.
+    // Rapidkoi's answer to something the app asked for reaches its `update`
+    // like an event.
     (Running(g, state, _), Answer(msg, value)) => sent(p, g, state, Happened.Answer(msg, value)),
-    // Events and answers only reach a running screen; otherwise, ignore them.
+    // Events and answers only mean something to a running app.
     (_, Event(_, _)) => p,
     (_, Answer(_, _)) => p,
-    // Rapidkoi's own, on the new tab's widgets (PRP-073): never the app's.
+    // These come from the widgets Rapidkoi draws on the new tab, so they are
+    // Rapidkoi's to handle, never the app's.
     (_, OpenWidget(_)) | (_, OpenWidgetPlace(_, _)) | (_, RemoveWidget(_)) => p,
     (_, Restart) => {
         close_page(p);
         match p.program {
-            // A fresh start: the address names nothing until the app says.
+            // A fresh start: the address names no fields until the app says.
             Some(prog) => ran(AppPage { link: [], ..p }, start(prog, None, [])),
             None => p,
         }
@@ -317,28 +282,16 @@ fun handle(p: AppPage, msg: Msg): AppPage = match (p.screen, msg) {
 };
 
 /**
- * Tells a running page it's back at the front (`on_resume`, PRP-030): its
- * tab became current again, or, for the new tab, the empty tab is shown.
- * A page not running is left as it is.
- *
- * @param p the page
- * @returns the page after the event, with whatever it asked for
- *
- * Example:
- *     to_front(page)
+ * Tells a running page it's back at the front (`on_resume`): its tab
+ * became current again or, for the new tab, the empty tab is shown. A page
+ * not running is left as it is.
  */
 fun to_front(p: AppPage): AppPage = match p.screen {
     Running(g, state, _) => sent(p, g, state, Happened.Resume),
     _ => p,
 };
 
-/**
- * Tells a running page something it may read changed (`on_change`,
- * PRP-031). A page not running is left as it is.
- *
- * Example:
- *     changed(page)
- */
+/** Tells a running page something it may read changed (`on_change`). A page not running is left as it is. */
 fun changed(p: AppPage): AppPage = match p.screen {
     Running(g, state, _) => sent(p, g, state, Happened.Change),
     _ => p,
@@ -346,23 +299,21 @@ fun changed(p: AppPage): AppPage = match p.screen {
 
 /**
  * Tells a running page its data changed in another of its windows
- * (`on_change` with the tables, PRP-041).
- *
- * Example:
- *     data_changed(page, ["tasks"])
+ * (`on_change` with the tables). A page not running is left as it is.
  */
 fun data_changed(p: AppPage, tables: string[]): AppPage = match p.screen {
     Running(g, state, _) => sent(p, g, state, Happened.DataChanged(tables)),
     _ => p,
 };
 
-/** `p` after `h`; any failure stops it. */
+/** Returns `p` after `h` happened to it; any failure stops it. */
 fun sent(p: AppPage, g: Guest, state: u8[], h: Happened): AppPage = ran(p, happen(g, state, h));
 
 /**
- * `p` after its guest ran: the new screen and asks, the address's fields
- * as the app last named them, with their values read from the new state.
- * A field that can't go in an address stops the app (PRP-036).
+ * Returns `p` after its guest ran: the new screen and asks, and the
+ * address's fields as the app last named them, with their values read from
+ * the new state. A field that can't go in an address stops the app, and so
+ * does a screen that places what this app may not.
  */
 fun ran(p: AppPage, r: Ran): AppPage {
     let link = match r.link {
@@ -372,14 +323,15 @@ fun ran(p: AppPage, r: Ran): AppPage {
     };
     let after = AppPage { screen: r.screen, asks: r.asks, link: link, ..p };
     match r.screen {
-        // Rapidkoi's slots are for its own apps (PRP-073): the built-in
-        // `show_widgets`, which only an app built into `./main` can hold.
+        // Only Rapidkoi's own apps may place its widget slots: that needs
+        // `show_widgets`, which only an app built into the program can hold.
         Running(g, _, d) if has_slot(d.root) && !declares(p, Permission.ShowWidgets) => {
             g.close();
             let why = "This app placed Rapidkoi's widgets, which only Rapidkoi's own apps may";
             AppPage { screen: Screen.Stopped(why, true), asks: [], ..after }
         }
-        // A place only goes in a widget's card (PRP-074).
+        // A place to open belongs only in a widget's card, never on an
+        // app's own screen.
         Running(g, _, d) if has_place(d.root) => {
             g.close();
             let why = "This app's screen has a place to open, which only goes in a widget's card";
@@ -396,12 +348,7 @@ fun ran(p: AppPage, r: Ran): AppPage {
     }
 }
 
-/**
- * Frees a page's guest. Closing twice does nothing.
- *
- * Example:
- *     close_page(page)
- */
+/** Frees a page's guest, and those of any pages it keeps. Closing twice does nothing. */
 fun close_page(p: AppPage) {
     match p.screen {
         Running(g, _, _) => g.close(),
@@ -419,25 +366,12 @@ fun close_page(p: AppPage) {
     }
 }
 
-/**
- * Returns the version of a page's state shape: its manifest's, or 1 for a
- * bare module.
- *
- * Example:
- *     state_version_of(page)
- */
+/** Returns the version of a page's state shape: its manifest's, or 1 for a bare module. */
 fun state_version_of(p: AppPage): i64 = p.manifest.map(
     fun(m: Manifest) = m.state_version,
 ).unwrap_or(1);
 
-/**
- * Returns a page's current state.
- *
- * @returns the state bytes; `None` when the page has stopped
- *
- * Example:
- *     state_of(page)
- */
+/** Returns a page's current state, or `None` when it isn't running. */
 fun state_of(p: AppPage): Option<u8[]> = match p.screen {
     Running(_, state, _) => Some(state),
     _ => None,
@@ -465,12 +399,7 @@ fun failed(name: string, path: string, why: string): AppPage = AppPage {
     pictures: [],
 };
 
-/**
- * A page for an app that wasn't loaded: stopped, refused, or asking about its key.
- *
- * Example:
- *     refused(r, "rapidkoi://localhost:8000")
- */
+/** A page for an app that wasn't loaded: stopped, refused, or asking about its key. */
 fun refused(r: Refusal, path: string): AppPage = match r {
     Failed(name, w) => failed(name, path, w),
     Unverified(host, _) => AppPage { screen: Screen.Refused(why(r)), ..failed(host, path, "") },
@@ -483,7 +412,11 @@ fun titled(p: AppPage): AppPage = match p.screen {
     _ => p,
 };
 
-/** Whether a page's manifest declares a permission: a built-in one only an app built into `./main` gets past loading. */
+/**
+ * Whether a page's manifest declares a permission. A permission reserved
+ * for Rapidkoi's own apps only gets past loading in an app built into the
+ * program.
+ */
 fun declares(p: AppPage, x: Permission): bool = p.manifest.map(
     fun(m: Manifest) = m.permissions.any(fun(n: string) = n == name_of(x)),
 ).unwrap_or(false);

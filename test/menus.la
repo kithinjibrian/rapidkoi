@@ -1,7 +1,6 @@
-// What a tab's and a pin's menu items do (PRP-010): select the tab first,
-// then act as the bar or panel would. The menus themselves come back with
-// the redesign's tabs and new tab (DECISION-030). Fixture guests; no
-// display, no network.
+// What a tab's and a pin's menu items do: select the tab first, then act as
+// the bar or panel would. Also Open App…, from ☰'s card and Ctrl+O. Fixture
+// guests; no display, no network.
 import rapidkoi.shell { update };
 import rapidkoi.window.window { Model, with_pages, page_of };
 import rapidkoi.window.actions { Msg, ShieldPage, PanelPage, Confirm, TabAction, PinAction };
@@ -35,7 +34,7 @@ fun step(m: Model, msg: Msg): Model {
 fun picking_an_item_selects_that_tab_then_acts() {
     let m = two();
     let about = step(m, Msg.OnTab(1, TabAction.About));
-    // About this app opens the shield's card (PRP-022: the old About page is gone).
+    // About this app opens the shield's card: there is no separate About page.
     assert_eq((about.current, about.shield), (Some(1), Some(ShieldPage.Main)));
     let pinned = step(m, Msg.OnTab(1, TabAction.TogglePin));
     assert_eq(
@@ -44,18 +43,18 @@ fun picking_an_item_selects_that_tab_then_acts() {
     );
     let closed = step(m, Msg.OnTab(1, TabAction.Close));
     assert_eq(closed.tabs.len, 1);
-    // Forget still asks first.
+    // Forget asks first.
     let asked = step(m, Msg.OnTab(1, TabAction.Forget));
     assert_eq(
         (asked.current, asked.panel, asked.confirm),
         // Asked over site settings, which the menu opened, so they stay open
-        // on the newly shown tab (session 165).
+        // on the newly shown tab.
         (Some(1), Some(PanelPage.Main), Some(Confirm.Forget(1))),
     );
     assert_eq(asked.tabs.len, 2);
     let reloaded = step(m, Msg.OnTab(1, TabAction.Reload));
     assert_eq(reloaded.current, Some(1));
-    // A tab that's gone: nothing happens.
+    // An item for a tab that's gone does nothing.
     let gone = step(m, Msg.OnTab(9, TabAction.Close));
     assert_eq((gone.tabs.len, gone.current), (2, Some(0)));
 }
@@ -64,9 +63,9 @@ fun picking_an_item_selects_that_tab_then_acts() {
 fun a_pin_s_actions() {
     let pinned = step(step(two(), Msg.TogglePin), Msg.Home);
     let unpinned = step(pinned, Msg.OnPin("notes.wasm", None, PinAction.Unpin));
-    // Still on the empty tab Home showed (PRP-024).
+    // Unpinning leaves you on the empty tab Home showed.
     assert_eq((unpinned.pinned.len, unpinned.blanks.len), (0, 1));
-    // Forget shows it (its open tab, PRP-026), with the question.
+    // Forget shows the app in its open tab, with the question.
     let asked = step(pinned, Msg.OnPin("notes.wasm", None, PinAction.Forget));
     assert_eq((asked.panel, asked.confirm), (Some(PanelPage.Main), Some(Confirm.Forget(0))));
     assert_eq(asked.current, Some(0));
@@ -76,7 +75,7 @@ fun a_pin_s_actions() {
 
 @test
 fun open_app_opens_the_chooser_from_the_menu_and_ctrl_o() {
-    // PRP-058: first in ☰'s card, and Ctrl+O from anywhere.
+    // Open App… comes first in ☰'s card, and Ctrl+O works from anywhere.
     let m = two();
     let card = menu_card(m.theme, false);
     assert_eq(texts(card)[0], "Open App…");
@@ -100,7 +99,7 @@ fun a_chosen_app_opens_as_a_typed_path_does() {
         Home => "",
     };
     assert_eq((path(chosen), chosen.tabs.len), (path(typed), typed.tabs.len));
-    // Cancelled: nothing changes.
+    // Cancelling the chooser changes nothing.
     let kept = step(m, answer_chooser(cmd, None).unwrap());
     assert_eq((kept.current, kept.tabs.len), (m.current, m.tabs.len));
 }

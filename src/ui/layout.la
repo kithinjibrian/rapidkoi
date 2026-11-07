@@ -1,12 +1,9 @@
 /**
- * The window's frame, pure (PRP-014, PRP-019): the header bar across the
- * top (`ui/header.la`), the sidebar down the right, and the content area
- * filling the rest with the current app. The address box's suggestions card
- * is gone until its redesign (session 108). What else goes in the frame
- * comes with later redesign PRPs (DECISION-027). Never calls a guest.
+ * The window's frame, pure: the header bar across the top (`ui.header`),
+ * the sidebar down the right, and the content area filling the rest with
+ * the current app. Never calls a guest.
  *
- * Depends on: kivuli, window.actions, window.tabs, window.window, ui.content, ui.header, ui.tokens, ui.themes
- * Used by: shell
+ * Doesn't draw an app's own screen: that's `ui.content`.
  */
 import ui.wordscard;
 import ui.questions;
@@ -36,28 +33,25 @@ import ui.themes { page, palette };
 import ui.frame_looks { tooltips, frame as frame_look, sidebar as side_look };
 
 /**
- * Builds the content area's view: a running app (the new tab too) gets
- * exactly the area and lays itself out, never scrolled by Rapidkoi
- * (PRP-046); Rapidkoi's own screens (loading, stopped, refused) scroll
- * when long.
- *
- * Example:
- *     content_area(m)
+ * Builds the content area's view. A running app, the new tab included,
+ * gets exactly the area and lays itself out, never scrolled by Rapidkoi;
+ * Rapidkoi's own screens (loading, stopped, refused) scroll when long.
  */
 fun content_area(m: Model): View<Msg> = match page_of(m) {
     // On an app page m.current is Some: page_of found its tab.
-    // App info, Rapidkoi's own screen in All apps' place (PRP-072).
+    // App info is Rapidkoi's own screen, shown in All apps' place.
     App(a) if a.path == ALL_APPS_KEY && m.info.is_some() => match m.info {
         Some(i) => appinfo.view(m, i),
         None => app_view(m.current.unwrap_or(-1), a, m),
     },
     App(a) => {
         let shown = app_view(m.current.unwrap_or(-1), a, m);
-        // An app pads itself, so what it scrolls is cut at the window's edge
-        // (PRP-046); Rapidkoi's own screens keep Rapidkoi's margin.
+        // An app pads itself, so what it scrolls is cut at the window's
+        // edge; Rapidkoi's own screens keep Rapidkoi's margin.
         match a.screen {
-            // Cut at the window's edge, never pushing it bigger (kivuli 0.58);
-            // in development, shown where and by how much.
+            // Cut at the window's edge, so a big app never pushes the window
+            // bigger. In development, the overflow is shown, with where and
+            // by how much.
             Running(_, _, _) => {
                 let id = m.current.unwrap_or(-1);
                 if in_development(a.path) {
@@ -74,30 +68,25 @@ fun content_area(m: Model): View<Msg> = match page_of(m) {
             _ => scroll(shown.style([margin(SPACE_LG)])),
         }
     }
-    // The new-tab app, a bundled app like any other (DECISION-027, PRP-027).
+    // The new tab is a built-in app like any other.
     Home => newtab_view(m),
 };
 
 /**
- * Draws the frame: the header bar (and GTK's window controls), the sidebar
+ * Draws the window: the header bar with GTK's window controls, the sidebar
  * on the right, and the current app in the content area.
- *
- * @param m the model
- * @returns the window's view
- *
- * Example:
- *     layout.view(m)
  */
 fun view(m: Model): View<Msg> {
     let t = m.theme;
     // The content area meets the window's left and bottom edges; the page's
     // look rounds only its top-right corner, where the frame wraps it.
-    // The notice bar above the page, only while there's one (PRP-051).
+    // The notice bar sits above the page, only while there's one.
     let mut parts: View<Msg>[] = [];
     if let Some(b) = notices.bar(m) {
         parts.push(b);
     }
-    // A question about the app in front sits over its area only (PRP-057).
+    // A question about the app in front covers only its area, so the frame
+    // and the other tabs keep working.
     let card = if wordscard.shown_here(m) {
         wordscard.card_view(m)
     } else {
@@ -109,15 +98,17 @@ fun view(m: Model): View<Msg> {
     // The root's frame look paints it, as one surface with the header bar.
     let mut side = side_look(t);
     side.push(at_least(FRAME_THICKNESS, 0));
-    // The apps, pinned first, then +; centred across the strip (PRP-023).
+    // The apps, pinned first, then +, centred across the strip.
     let sidebar_view = column([sidebar.view(m).expand().align(Align.Center)]).style(side);
     let body = row([area, sidebar_view]).expand();
-    // Rapidkoi's colours as a palette, fixed dark: kivuli.ui's components
-    // draw in them, and the desktop's scheme never applies (DECISION-031).
+    // Rapidkoi's theme becomes the palette kivuli.ui's components draw in.
+    // The scheme is fixed to dark so the desktop's light or dark setting
+    // never changes Rapidkoi's colours: the person's own choice is already
+    // in the theme.
     // `.dialog` wraps the page in an overlay, so it comes first: the root
     // modifiers (`.palette`, `.window`, `.header`) must sit on what it
-    // returns, or kivuli stops ("belongs on the root"; session 141).
-    // Forget asks first (PRP-022, PRP-052).
+    // returns, or kivuli stops the app with "belongs on the root".
+    // The dialog holds Rapidkoi's window-wide questions, such as About.
     // Tooltips are styled there too: GTK hangs them beside the root.
     column([body]).style(frame_look(t)).dialog(settings.dialog(m)).style(tooltips(t)).window(
         title_of(m),

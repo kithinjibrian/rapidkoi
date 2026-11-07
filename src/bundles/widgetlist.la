@@ -1,9 +1,9 @@
 /**
- * A manifest's widgets (PRP-073), pure: each a name and a label, read,
- * written and checked. A manifest without them declares none.
+ * The widgets a manifest declares, each a name and a label: read from and
+ * written to the manifest's CBOR, and checked. Pure. A manifest without
+ * them declares none.
  *
- * Depends on: cbor, guest.limits, bundles.rules
- * Used by: bundles.bundle, bundles.project, commands.pack, window.widgets
+ * Doesn't fill or show a widget: that's `window.widgets`.
  */
 import cbor { Value, Entry };
 import guest.limits { MAX_WIDGETS, MAX_WIDGET_NAME, MAX_WIDGET_LABEL };
@@ -16,10 +16,12 @@ struct Widget {
 }
 
 /**
- * Reads a manifest's `widgets`: a list of `{ name, label }` maps; none when missing.
+ * Reads a manifest's `widgets`: a list of `{ name, label }` maps, or none
+ * when the field is missing. The names and labels aren't checked here:
+ * that's `check_widgets`.
  *
- * Example:
- *     widgets_of(manifest)?
+ * @returns `Err(Wrong)` naming `widgets` when it isn't a list, lists more
+ *     than `MAX_WIDGETS`, or holds an entry without a text name and label
  */
 fun widgets_of(m: Value): Result<Widget[], BundleError> {
     let xs = match m.get("widgets") {
@@ -31,7 +33,8 @@ fun widgets_of(m: Value): Result<Widget[], BundleError> {
             return Err(BundleError.Wrong("widgets", "must be a list"));
         }
     };
-    // Counted before anything is copied out.
+    // Counted before anything is copied out, so a huge list is refused
+    // before any work is spent on it.
     if xs.len > MAX_WIDGETS {
         return Err(too_many(xs.len));
     }
@@ -47,12 +50,7 @@ fun widgets_of(m: Value): Result<Widget[], BundleError> {
     Ok(out)
 }
 
-/**
- * Writes widgets as the manifest keeps them.
- *
- * Example:
- *     widgets_value(m.widgets)
- */
+/** Writes widgets as the manifest keeps them. */
 fun widgets_value(ws: Widget[]): Value = Value.Array(
     ws.map(
         fun(w: Widget) = Value.Map([
@@ -63,11 +61,11 @@ fun widgets_value(ws: Widget[]): Value = Value.Array(
 );
 
 /**
- * Checks widgets: at most `MAX_WIDGETS`, each name 1–32 bytes of `a–z 0–9
- * _ -` used once, each label 1–40 bytes.
+ * Checks widgets: at most `MAX_WIDGETS`, each name shaped as `name_ok`
+ * wants and used once, each label not blank and at most `MAX_WIDGET_LABEL`
+ * bytes.
  *
- * Example:
- *     check_widgets(m.widgets)?
+ * @returns `Err(Wrong)` naming `widgets` and saying which rule was broken
  */
 fun check_widgets(ws: Widget[]): Result<(), BundleError> {
     if ws.len > MAX_WIDGETS {
@@ -99,13 +97,7 @@ fun check_widgets(ws: Widget[]): Result<(), BundleError> {
     Ok(())
 }
 
-/**
- * Whether a widget's name has its shape: 1 to `MAX_WIDGET_NAME` bytes of
- * `a–z 0–9 _ -`.
- *
- * Example:
- *     name_ok("last_edited") == true
- */
+/** Whether a widget's name has its shape: 1 to `MAX_WIDGET_NAME` bytes of `a–z 0–9 _ -`. */
 fun name_ok(name: string): bool {
     let shaped = fun(
         c: char,

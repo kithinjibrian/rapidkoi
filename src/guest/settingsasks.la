@@ -1,29 +1,22 @@
 /**
- * Settings' asks (PRP-075): `you`, `publishers` and `set_name`, read and
- * held to their shapes before anything is done. A bad one stops the app
- * with its sentence, as other bad asks do. Whether the app may is
- * `guest.needs`' question.
+ * Reading Settings' asks: `you`, `publishers`, `set_name`, `backup_words`
+ * and `use_backup_words`, each held to its shape before anything is done. A
+ * bad one stops the app with its sentence, as other bad asks do.
  *
- * Depends on: cbor, guest.nodes
- * Used by: guest.contract
+ * Doesn't decide whether the app may make them: that's `guest.needs`.
  */
 import cbor { Value };
 import guest.nodes { ContractError };
 import guest.effectkinds { Effect };
 
-/** The most characters in each part of a name, as ⚙'s Name page keeps (`people.account`). */
+/** The most characters in each part of a name, the same as ⚙'s Name page allows (`people.account`). */
 const MAX_NAME_PART: i64 = 64;
 
 /**
  * Reads a Settings ask, or `None` when `kind` names none.
  *
- * @param kind the effect's kind
- * @param msg its `msg`
- * @param e the effect
- * @returns the ask; `Err(Invalid)` for a name that isn't two texts of at most 64 characters
- *
- * Example:
- *     settings_ask_of("set_name", msg, e)?
+ * @returns the ask; `Err(Invalid)` for a `set_name` whose first and last
+ *     names aren't both text of at most `MAX_NAME_PART` characters
  */
 fun settings_ask_of(kind: string, msg: Value, e: Value): Result<Option<Effect>, ContractError> {
     if kind == "you" {
@@ -32,7 +25,8 @@ fun settings_ask_of(kind: string, msg: Value, e: Value): Result<Option<Effect>, 
     if kind == "publishers" {
         return Ok(Some(Effect.Publishers(msg)));
     }
-    // PRP-076: only which card; the words stay Rapidkoi's.
+    // The app only says which card to open. The backup words themselves are
+    // drawn and typed in Rapidkoi's own card and never reach the app.
     if kind == "backup_words" || kind == "use_backup_words" {
         return Ok(Some(Effect.BackupCard(msg, kind == "use_backup_words")));
     }

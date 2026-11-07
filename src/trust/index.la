@@ -1,12 +1,13 @@
 /**
- * What a publisher's site says about its app: the signed index (versions,
- * which is current, which are withdrawn, and a sequence that only goes up)
- * and the public key file (the key, and the trail of rotations each signed
- * by the key before). Signed as exact bytes and checked before decoding.
- * Pure apart from std.crypto.
+ * The two files a publisher's site keeps about its app, made and read: the
+ * signed index (its versions, which one is current, which are withdrawn,
+ * and a sequence number) and the public key file (the current key and the
+ * trail of key changes, each signed by the key before it). An index's
+ * signature covers the exact bytes of its body, and is checked before the
+ * body is decoded. The key file itself isn't signed.
  *
- * Depends on: std.crypto, cbor, trust.keys, bundles.rules
- * Used by: commands.publish, trust.verify
+ * Doesn't decide whether to trust a site, refuse an index whose sequence
+ * went down, or fetch anything: that's `trust.verify`.
  */
 import std.crypto { ed25519_sign, ed25519_verify, equal };
 import cbor { Value, Entry, Limits, decode, encode };
@@ -15,11 +16,11 @@ import bundles.rules { check_version };
 
 /** One published version. */
 struct Version {
-    /** MAJOR.MINOR.PATCH. */
+    /** Its version, like 1.4.0. */
     version: string,
     /** The SHA-256 of its `.rkb`: its file name on the site, and its id. */
     sha256: u8[],
-    /** The `.rkb`'s size in bytes. */
+    /** The `.rkb`'s size in bytes; -1 when a read index doesn't give it. */
     size: i64,
     /** Why the publisher withdrew it, if they did. */
     withdrawn: Option<string>,
@@ -29,21 +30,25 @@ struct Version {
 struct Index {
     /** The app's host. */
     host: string,
-    /** Goes up by one with every change; Rapidkoi refuses a lower one than it has seen. */
+    /**
+     * Goes up by one with each version added or withdrawn; -1 when a read
+     * index doesn't give it. `trust.verify` refuses an index whose sequence
+     * is lower than one already seen.
+     */
     sequence: i64,
-    /** The version people get by default. */
+    /** The version people get when their link names none. */
     current: string,
     /** Every listed version, oldest first. */
     versions: Version[],
 }
 
-/** One planned key change, signed by the old key. */
+/** One key change, signed by the old key. */
 struct Rotation {
     /** The key before. */
     old: u8[],
     /** The key after. */
     new: u8[],
-    /** `old`'s signature over the change. */
+    /** `old`'s signature over the host and both keys. */
     signature: u8[],
 }
 
@@ -53,33 +58,36 @@ struct KeyFile {
     host: string,
     /** The current public key. */
     key: u8[],
-    /** Planned changes, oldest first. */
+    /** The key changes, oldest first. */
     rotations: Rotation[],
 }
 
 /** Why an index or key file was refused. */
 enum IndexError {
-    /** Not readable: which file, why. */
+    /**
+     * The file can't be decoded or lacks a field, or std.crypto couldn't
+     * sign: which file, and why.
+     */
     Unreadable(string, string),
-    /** The signature doesn't check with the trusted key. */
+    /** The index's signature doesn't check with the key it was read with. */
     BadSignature,
-    /** For another host: found, wanted. */
+    /** The index is for another host: the one found, the one wanted. */
     WrongHost(string, string),
-    /** A version name reused for other bytes. */
+    /** A version name already listed with other bytes. */
     Reused(string),
     /** A version that isn't MAJOR.MINOR.PATCH. */
     BadVersion(string),
-    /** A version that isn't listed. */
+    /** A version to withdraw that isn't listed. */
     NoSuchVersion(string),
-    /** A key change no signed trail explains. */
+    /** No trail of signed key changes leads from the trusted key to the file's key. */
     Unapproved,
 }
 
 /**
- * Signs an index with the publisher's key.
+ * Signs an index with the publisher's key, giving the bytes of the signed
+ * file. It doesn't check that the key is for the index's host.
  *
- * Example:
- *     write_bytes(path, sign_index(ix, key)?)
+ * @returns `Err(Unreadable)` when std.crypto can't sign with the key
  */
 fun sign_index(ix: Index, key: SecretKey): Result<u8[], IndexError> {
     let body = encode(
@@ -105,13 +113,13 @@ fun sign_index(ix: Index, key: SecretKey): Result<u8[], IndexError> {
 }
 
 /**
- * Reads an index, checking its signature with `key` before reading it,
- * and that it's for `host`.
+ * Reads a signed index, checking its signature with `key` before decoding
+ * its body, and that it's for `host`. A missing sequence reads as -1 and a
+ * missing current version as "". Version names aren't checked.
  *
- * @returns the index; or why not (unreadable, a bad signature, another host)
- *
- * Example:
- *     read_index(bytes, trusted_key, "notes.acme.com")?
+ * @returns `Err(Unreadable)` when the file or its body can't be decoded or
+ *     lacks a field; `Err(BadSignature)` when the signature doesn't check;
+ *     `Err(WrongHost)` when it's for another host
  */
 fun read_index(bytes: u8[], key: u8[], host: string): Result<Index, IndexError> {
     let bad = fun(why: string) = IndexError.Unreadable("index", why);
@@ -123,7 +131,8 @@ fun read_index(bytes: u8[], key: u8[], host: string): Result<Index, IndexError> 
     }).map_err(fun(e) = bad("{e}"))?;
     let body = blob(root, "body").ok_or(bad("no body"))?;
     let signature = blob(root, "signature").ok_or(bad("no signature"))?;
-    // Checked before anything in the body is read.
+    // Until its signature checks, the body could be anyone's, so nothing
+    // in it is decoded before then.
     if !ed25519_verify(key, body, signature) {
         return Err(IndexError.BadSignature);
     }
@@ -156,12 +165,12 @@ fun read_index(bytes: u8[], key: u8[], host: string): Result<Index, IndexError> 
 
 /**
  * Adds a published version and makes it current, bumping the sequence.
- * The same version with the same bytes again changes nothing.
+ * Adding a version already listed with the same bytes returns the index
+ * unchanged: it doesn't become current again.
  *
- * @returns the new index; `Err(Reused)` for a version name already used for other bytes
- *
- * Example:
- *     add(ix, "2.4.1", sha256(file), file.len)?
+ * @param size the build's size in bytes
+ * @returns `Err(BadVersion)` when `version` isn't MAJOR.MINOR.PATCH;
+ *     `Err(Reused)` when it's already listed with other bytes
  */
 fun add(ix: Index, version: string, sha: u8[], size: i64): Result<Index, IndexError> {
     if check_version(version).is_err() {
@@ -178,14 +187,11 @@ fun add(ix: Index, version: string, sha: u8[], size: i64): Result<Index, IndexEr
 }
 
 /**
- * Keeps the newest `keep` versions, and always the current one and any
- * withdrawn one (people who have those must still be told).
+ * Keeps the last `keep` listed versions, plus the current one and every
+ * withdrawn one, so that people running a withdrawn version are still told.
  *
- * @returns the index (its sequence unchanged: pruning isn't news) and the
- *     hashes of the builds no longer listed, to delete
- *
- * Example:
- *     let (ix, gone) = prune(ix, 3);
+ * @returns the index, its sequence unchanged since nothing people use has
+ *     changed, and the hashes of the builds no longer listed, to delete
  */
 fun prune(ix: Index, keep: i64): (Index, u8[][]) {
     let mut kept: Version[] = [];
@@ -204,10 +210,10 @@ fun prune(ix: Index, keep: i64): (Index, u8[][]) {
 }
 
 /**
- * Marks a version withdrawn, with the reason people will see, bumping the sequence.
+ * Marks a version withdrawn, with the reason people will see, bumping the
+ * sequence.
  *
- * Example:
- *     withdraw(ix, "2.3.0", "Security fix in 2.3.1")?
+ * @returns `Err(NoSuchVersion)` when the version isn't listed
  */
 fun withdraw(ix: Index, version: string, why: string): Result<Index, IndexError> {
     if !ix.versions.any(fun(v: Version) = v.version == version) {
@@ -223,12 +229,7 @@ fun withdraw(ix: Index, version: string, why: string): Result<Index, IndexError>
     Ok(Index { sequence: ix.sequence + 1, versions: versions, ..ix })
 }
 
-/**
- * Encodes the public key file.
- *
- * Example:
- *     write_bytes(path, key_file(kf))
- */
+/** Encodes a public key file, which isn't signed. */
 fun key_file(kf: KeyFile): u8[] = encode(
     Value.Map([
         entry("format", Value.int(1)),
@@ -250,12 +251,13 @@ fun key_file(kf: KeyFile): u8[] = encode(
 );
 
 /**
- * Reads a public key file. It isn't signed itself: HTTPS (or, in
- * development, this machine) vouches for a first fetch, and each rotation
- * carries its own signature.
+ * Reads a public key file. The file isn't signed: on first use only the
+ * connection vouches for it (HTTPS for a remote site, this machine for a
+ * local one), and after that each key change carries its own signature,
+ * which `follow` checks. The file's host isn't checked here.
  *
- * Example:
- *     read_key_file(bytes)?
+ * @returns `Err(Unreadable)` when it can't be decoded or lacks its host,
+ *     its key or a field of a key change
  */
 fun read_key_file(bytes: u8[]): Result<KeyFile, IndexError> {
     let bad = fun(why: string) = IndexError.Unreadable("key file", why);
@@ -281,10 +283,9 @@ fun read_key_file(bytes: u8[]): Result<KeyFile, IndexError> {
 }
 
 /**
- * Signs a planned change from `old` to the public key `new`.
+ * Signs a key change from `old` to the public key `new`, for `old`'s host.
  *
- * Example:
- *     rotate(old_key, new_key.public_key)?
+ * @returns `Err(Unreadable)` when std.crypto can't sign with `old`
  */
 fun rotate(old: SecretKey, new: u8[]): Result<Rotation, IndexError> {
     let signature = ed25519_sign(old.secret, change(old.host, old.public_key, new)).map_err(
@@ -294,19 +295,17 @@ fun rotate(old: SecretKey, new: u8[]): Result<Rotation, IndexError> {
 }
 
 /**
- * Follows a key file's rotations from a trusted key: each step must be
- * signed by the key before it.
+ * Follows a key file's key changes from a trusted key, each step signed by
+ * the key before it for the file's host.
  *
  * @param trusted the key Rapidkoi trusts for this host
- * @returns the file's current key when a signed trail leads to it;
- *     `Err(Unapproved)` otherwise
- *
- * Example:
- *     follow(trusted, read_key_file(bytes)?)?
+ * @returns the file's key when it is `trusted` or a signed trail leads to
+ *     it; `Err(Unapproved)` otherwise
  */
 fun follow(trusted: u8[], kf: KeyFile): Result<u8[], IndexError> {
     let mut at = trusted;
-    // Each step moves forward along the trail; at most one pass per rotation.
+    // At most one step per key change, so a trail that loops back on itself
+    // can't keep this going forever.
     for _ of kf.rotations {
         if equal(at, kf.key) {
             break;
@@ -329,12 +328,7 @@ fun follow(trusted: u8[], kf: KeyFile): Result<u8[], IndexError> {
     if equal(at, kf.key) { Ok(kf.key) } else { Err(IndexError.Unapproved) }
 }
 
-/**
- * Returns a plain sentence for an index or key file error.
- *
- * Example:
- *     reason(e)
- */
+/** A plain sentence for an index or key file error. */
 fun reason(e: IndexError): string = match e {
     Unreadable(what, why) => "The app's {what} can't be read ({why})",
     BadSignature => "The app's index isn't signed by its publisher's key",

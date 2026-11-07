@@ -1,13 +1,13 @@
 /**
- * The shield, pure (PRP-021): what Rapidkoi can say about an app's trust
- * (how it reached it, who signed it and since when, its version), the
- * shield's look, and its card: the app at the top, a row each for the
- * connection and the signature, each opening a page of its own. It answers
- * "can I trust this?"; what the app may do is ⚙ site settings'. Only
- * Rapidkoi draws it, from its own checks.
+ * The shield: what Rapidkoi can say about an app's trust (how it reached
+ * it, who signed it and since when, its version), the shield's look, and
+ * its card. The card shows the app at the top, then a row each for the
+ * connection and the signature, each opening a page of its own. Only
+ * Rapidkoi draws it, from its own checks, so an app can't fake it.
  *
- * Depends on: kivuli, kivuli.ui, window.actions, window.tabs, net.address, trust.keys, ui.frame, ui.tokens, ui.themes, ui.cards
- * Used by: ui.addressbox
+ * It answers "can I trust this?" and nothing else: what the app may do is
+ * in its site settings. Placing the shield in the address bar is
+ * `ui.addressbox`.
  */
 import kivuli { View, Align, column };
 import kivuli.ui { separator, button as ui_button };
@@ -22,7 +22,7 @@ import ui.themes { button as button_look };
 import guest.nodes { ButtonLook };
 import ui.cards { sized, identity, choice, detail, line, sentence };
 
-/** The shield's three looks: everything checks out, something to know, or nothing vouches. */
+/** The shield's four looks: everything checks out, development, a warning, or not signed. */
 enum ShieldLook {
     /** Signed, and the signature checks out: a verified site, or a signed file whose key Rapidkoi trusts. */
     Verified,
@@ -30,11 +30,11 @@ enum ShieldLook {
     Caution,
     /**
      * Nothing trusted vouches for it: unsigned, a key not met yet, a new
-     * publisher, or a site that moved on to another key (the owner,
-     * 2026-10-30). shield-cross in a pill with the reason, no colour.
+     * publisher, or a site that moved on to another key. It's drawn as a
+     * crossed shield in a pill with the reason, in the text colour.
      */
     Warned,
-    /** Nothing signed it. */
+    /** Nothing signed it, and it's in development, so there's nothing to warn about. */
     Unsigned,
 }
 
@@ -83,12 +83,6 @@ struct ShieldFacts {
 /**
  * Works out what the shield says about an app page, from what Rapidkoi
  * already checked when it opened it.
- *
- * @param p the app page
- * @returns its facts
- *
- * Example:
- *     facts(page)
  */
 fun facts(p: AppPage): ShieldFacts {
     let (connection, place) = match parse(p.path) {
@@ -106,11 +100,11 @@ fun facts(p: AppPage): ShieldFacts {
             }
         },
     };
-    // Its site moved on to another publisher: your version (PRP-049).
+    // Its site is now signed by another key, and this is your kept copy of
+    // the app as it was.
     let moved = p.cached.and_then(fun(c: Cached) = c.moved).is_some();
-    // Why nothing trusted vouches for it, in the pill (the owner,
-    // 2026-10-30). Development (this computer, a local file) says nothing:
-    // you're its publisher.
+    // In development (this computer or a local file) you're the publisher,
+    // so an unsigned app there isn't worth a warning.
     let development = match connection {
         Secure => false,
         _ => true,
@@ -168,10 +162,8 @@ fun facts(p: AppPage): ShieldFacts {
  * Returns since when Rapidkoi has known a publisher: "Same publisher since
  * 18 Oct 2026".
  *
- * @param since when its key was first trusted, in milliseconds since 1970; 0 when not recorded
- *
- * Example:
- *     known_since(trust.since)
+ * @param since when its key was first trusted, in milliseconds since 1970;
+ *     0 when not recorded
  */
 fun known_since(since: i64): string {
     if since <= 0 {
@@ -181,14 +173,11 @@ fun known_since(since: i64): string {
 }
 
 /**
- * Returns when a kept app was last checked against its site (PRP-043):
- * "Checked 5 min ago", or, offline, "Not checked since 18 Oct 2026".
+ * Returns when a kept app was last checked against its site: "Checked 5
+ * min ago", or, when the site couldn't be reached, "Not checked since 18
+ * Oct 2026".
  *
- * @param c its kept copy
  * @param now the time now, in milliseconds since 1970
- *
- * Example:
- *     checked_words(cached, m.now)
  */
 fun checked_words(c: Cached, now: i64): string {
     if !c.reached {
@@ -233,32 +222,24 @@ fun date(ms: i64): string {
 }
 
 /**
- * Returns the colour the shield is drawn in for a look: the frame's white,
- * the accent's orange, or faint.
- *
- * Example:
- *     icon(Icon.Shield, look_colour(m.theme, f.look))
+ * Returns the colour the shield is drawn in for a look: the frame's
+ * foreground when verified, the caution colour in development, the text
+ * colour when warned, and faint when unsigned.
  */
 fun look_colour(t: Theme, look: ShieldLook): string = match look {
     Verified => t.on_frame,
     Caution => t.caution,
-    // No colour: the pill's words warn.
+    // No colour of its own: the words in the pill carry the warning.
     Warned => t.text,
     Unsigned => t.faint,
 };
 
 /**
- * Builds the shield's card on a page: the app and its two rows, or one row's
- * page with ‹ back.
+ * Builds one page of the shield's card, for its popover: the app and its
+ * two rows, or one row's page with ‹ back.
  *
- * @param t the theme
- * @param p the app page
- * @param page which page of the card
- * @param now the time now, for when its kept copy was last checked
- * @returns the card's content, for the popover
- *
- * Example:
- *     card(m.theme, page, ShieldPage.Main, m.now)
+ * @param now the time now in milliseconds since 1970, for when its kept
+ *     copy was last checked
  */
 fun card(t: Theme, p: AppPage, page: ShieldPage, now: i64): View<Msg> {
     let f = facts(p);
@@ -266,8 +247,8 @@ fun card(t: Theme, p: AppPage, page: ShieldPage, now: i64): View<Msg> {
     let shown = match page {
         Main => {
             let mut parts = [identity(t, p, None), separator()];
-            // Its site moved on (PRP-049): said first, then its one action,
-            // a row like the others.
+            // A site that moved on to another key is the most important
+            // thing to know, so it's said first, with its one action.
             for x of moved_on(t, p) {
                 parts.push(x);
             }
@@ -298,7 +279,8 @@ fun card(t: Theme, p: AppPage, page: ShieldPage, now: i64): View<Msg> {
             if let Some(v) = f.version {
                 lines.push(line(t, "Version", v));
             }
-            // Kept apps say when their site was last checked (PRP-043).
+            // A kept app may be running from an old copy, so say when its
+            // site was last checked.
             if let Some(c) = p.cached {
                 lines.push(line(t, "Updates", checked_words(c, now)));
             }
@@ -325,8 +307,7 @@ fun signature_label(s: Signature): string = match s {
 
 /**
  * Days since 1970-01-01 as (year, month, day) in the proleptic Gregorian
- * calendar: Howard Hinnant's civil_from_days (from the old panel's date
- * words).
+ * calendar, by Howard Hinnant's `civil_from_days`.
  */
 fun civil(days: i64): (i64, i64, i64) {
     let z = days + 719_468;
@@ -342,7 +323,7 @@ fun civil(days: i64): (i64, i64, i64) {
 }
 
 /**
- * When the app's site moved on to another publisher (PRP-049): saying so,
+ * When the app's site is now signed by another key: a sentence saying so,
  * at the rows' inset, then a primary button offering the new one as a
  * separate app, and a separator. Nothing otherwise.
  */
@@ -354,7 +335,8 @@ fun moved_on(t: Theme, p: AppPage): View<Msg>[] = match (
         column([sentence(t, "{tr.host} is now signed by another key")]).style([
             padding_xy(SPACE_SM, SPACE_XS),
         ]),
-        // An action, not a page: the brand's primary button, at the rows' inset (the owner).
+        // It's an action rather than a page, so it's a primary button, not a
+        // row, kept at the rows' inset so it lines up with them.
         column([
             ui_button("Open as a separate app", Msg.SeparateMoved).style(
                 button_look(t, ButtonLook.Primary),

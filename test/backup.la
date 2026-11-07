@@ -1,6 +1,6 @@
-// Backup words (PRP-076): Rapidkoi's card over Settings showing the words
-// once and three asked back; restoring, and replacing who you are only once
-// asked; the reminder. Writes only under test/tmp/; no display.
+// Backup words: the card over Settings that shows the words once and asks
+// three back, restoring from words, replacing who you are only after
+// asking, and the reminder. Writes only under test/tmp/; no display.
 import rapidkoi.window.backup { backed_up, card, step, reminded, reminder_closed, back_up };
 import rapidkoi.window.backupcard { Card, Step };
 import rapidkoi.window.window { Model, with_pages };
@@ -80,7 +80,7 @@ fun the_words_show_once_and_three_come_back() {
         _ => panic("no words"),
     };
     assert_eq(shown.len, 12);
-    // They are this computer's secret.
+    // The words shown are this computer's secret.
     assert_eq(shown, words_for(master(m.store.unwrap()).unwrap()));
     assert(texts(card_view(m)).any(fun(x: string) = x == shown[0]));
     let checking = step(m, Step.Next);
@@ -91,7 +91,7 @@ fun the_words_show_once_and_three_come_back() {
     let done = answer(checking, typed);
     assert(done.backup.is_none());
     assert(backed_up(done));
-    // Never shown again.
+    // Once checked, the card never shows the words again.
     assert(card(done, TAB, false).backup.is_none());
     done_with(done);
 }
@@ -107,7 +107,7 @@ fun a_wrong_word_is_marked_and_the_card_stays() {
         _ => panic("closed"),
     }
     assert(!backed_up(after));
-    // Back shows the words again; Close ends it, nothing kept.
+    // Back shows the words again; Close ends the card and keeps nothing.
     assert(match step(after, Step.Back).backup.map(fun(b) = b.card) {
         Some(Showing(_)) => true,
         _ => false,
@@ -123,7 +123,7 @@ fun words_on_a_computer_that_was_nobody_become_you() {
     assert(after.backup.is_none());
     assert_eq(master(after.store.unwrap()).unwrap().secret, [255; 16]);
     assert(backed_up(after));
-    // No dot on ☰ (PRP-077): the words were typed, so they're written down.
+    // No dot on ☰: you typed the words, so you have them written down.
     assert(!after.unbacked);
     done_with(after);
 }
@@ -155,7 +155,7 @@ fun replacing_who_you_are_asks_then_forgets_every_app() {
     assert(
         texts(card_view(asking)).any(fun(x: string) = x == "Replace who you are on this computer?"),
     );
-    // Cancel: nothing changed.
+    // Cancelling changes nothing.
     let kept = step(asking, Step.Close);
     assert_eq(master(kept.store.unwrap()).unwrap().secret, before.secret);
     let replaced = step(asking, Step.Replace);
@@ -186,26 +186,26 @@ fun no_reminder_once_backed_up() {
     let (list12, asked) = asked_of(checking);
     let done = answer(checking, asked.map(fun(p: i64) = list12[p]));
     assert_eq(reminded(done).notice, None);
-    // The words are 12 of the list, and the same as the secret's.
+    // The words shown are the secret's words.
     assert_eq(list12, words_of(master(done.store.unwrap()).unwrap().secret));
     done_with(done);
 }
 
 @test
 fun the_dot_waits_for_someone_and_stays_until_backed_up() {
-    // PRP-077: nobody yet, nothing to lose.
+    // Before you exist on this computer there is nothing to lose, so no dot.
     let m = window_at("dot");
     assert(!m.unbacked);
-    // An app given your key: someone, not backed up.
+    // Once an app is given your key there is someone, not yet backed up.
     master(m.store.unwrap()).unwrap();
     let given = reminded(m);
     assert(given.unbacked);
     // Closing the reminder leaves the dot.
     let closed = Model { notice: None, ..reminder_closed(given) };
     assert(closed.unbacked);
-    // A restart reads it back.
+    // The dot survives a restart.
     assert(restore(with_pages(Engine.new(), []), closed.store.unwrap()).unbacked);
-    // Backed up: gone.
+    // Backing up takes the dot away, after a restart too.
     let checking = step(card(closed, TAB, false), Step.Next);
     let (list12, asked) = asked_of(checking);
     let done = answer(checking, asked.map(fun(p: i64) = list12[p]));

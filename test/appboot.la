@@ -1,8 +1,8 @@
-// An app's start as one pipeline (PRP-069, DECISION-096): Source, Checked,
-// Compiled, Started. Each kind of app reaches a running page; each failure
-// ends as it did before the pipeline; every app compiles through the
-// modules kept for the run, so a file opened twice compiles once and a
-// changed one compiles again. No display.
+// An app's start as one pipeline: Source, Checked, Compiled, Started. Each
+// kind of app reaches a running page, and each failure ends in a stopped or
+// refused page with its sentence. Every app compiles through the modules
+// kept for the run, so a file opened twice compiles once and a changed one
+// compiles again. No display.
 import rapidkoi.boot.appboot { Source, opened, opened_at, loaded, started };
 import rapidkoi.guest.modules { Modules, no_modules };
 import rapidkoi.window.tabs { AppPage, Screen, state_of };
@@ -59,7 +59,7 @@ fun open_here(held: Ref<Modules>, engine: Engine, path: string): AppPage = opene
 fun each_kind_of_app_starts() {
     let engine = Engine.new();
     let held = Ref.new(no_modules());
-    // Built in.
+    // A built-in app.
     let l = loaded(held, engine, 1, keyring(), Source.BuiltIn("newtab.rkb", BUNDLE)).unwrap();
     assert(running(started(engine, l, "builtin:newtab", [])));
     // A local module, and a local bundle.
@@ -73,16 +73,16 @@ fun each_kind_of_app_starts() {
 fun each_failure_ends_as_before() {
     let engine = Engine.new();
     let held = Ref.new(no_modules());
-    // Unreadable: stopped, its sentence.
+    // An unreadable file stops with a sentence saying so.
     assert(
         why_not(open_here(held, engine, "no/such/app.wasm")).starts_with(
             "Couldn't read no/such/app.wasm",
         ),
     );
-    // Another contract: refused before anything compiles.
+    // Another contract is refused before anything compiles.
     let older = open_here(held, engine, bundle_at("test/tmp/appboot-older.rkb", 10, []));
     assert_eq(running(older), false);
-    // Built-in permissions from outside ./main.
+    // A bundle from outside ./main asking for a built-in permission.
     let grabby = open_here(
         held,
         engine,
@@ -95,14 +95,14 @@ fun each_failure_ends_as_before() {
     );
     // Nothing refused was compiled.
     assert_eq(held.get().items.len, 0);
-    // A module that won't compile: stopped.
+    // A module that won't compile stops the app.
     write_bytes("test/tmp/appboot-bad.wasm", [0, 1, 2, 3]).unwrap();
     assert_eq(running(open_here(held, engine, "test/tmp/appboot-bad.wasm")), false);
 }
 
 @test
 fun a_local_file_opens_at_its_place() {
-    // The local place fix: `counter.rkb?count=3` starts it with count 3, as a site's link does.
+    // `counter.rkb?count=3` starts it with count 3, as a site's link does.
     let engine = Engine.new();
     let wasm = "test/tmp/appboot-place.wasm";
     write_counting(wasm);
@@ -121,7 +121,7 @@ fun a_file_opened_twice_compiles_once() {
     let _ = open_here(held, engine, wasm);
     let _ = open_here(held, engine, wasm);
     assert_eq(held.get().items.len, 1);
-    // Changed: new bytes, compiled again.
+    // Once the file has new bytes, it compiles again.
     write_bytes(wasm, wat_to_wasm(echo()).unwrap()).unwrap();
     let _ = open_here(held, engine, wasm);
     assert_eq(held.get().items.len, 2);
@@ -129,7 +129,8 @@ fun a_file_opened_twice_compiles_once() {
 
 @test
 fun a_built_in_bundle_holds_built_in_permissions() {
-    // Origin is the source's, never the manifest's: the same bytes from a file are refused.
+    // Where a bundle came from is decided by its source, never its manifest,
+    // so the same bytes opened from a file are refused.
     let engine = Engine.new();
     let held = Ref.new(no_modules());
     let bytes = newtab_stand_in(echo());

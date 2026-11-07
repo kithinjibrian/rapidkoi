@@ -1,13 +1,13 @@
 /**
- * Each signed app's state, kept across restarts by its identity: host and
- * key (PRP-007 amendment 2). One file per app under `states/`, named by
- * the SHA-256 of its identity, holding the state, its version and when it
- * was last used. A file must hold the identity it's named for. At most
- * `MAX_APPS`: past that, the one used longest ago is removed. Unsigned
- * apps have no identity, so nothing here.
+ * Each signed app's state, kept across restarts by its identity: its host
+ * and its publisher's key. One file per app window under `states/`, named
+ * by the SHA-256 of that identity (and the window's instance), holding the
+ * state, its version and when it was last used. A file must hold the
+ * identity it's named for. At most `MAX_APPS` files are kept: past that,
+ * the one used longest ago is removed.
  *
- * Depends on: std.fs, std.crypto, cbor, data.store, data.remembered, trust.keys, bundles.rules, guest.limits
- * Used by: window.navigate, data.saving
+ * Unsigned apps have no identity, so their state isn't kept here. When to
+ * save a running app's state is `data.saving`.
  */
 import std.fs;
 import std.crypto { sha256, equal };
@@ -40,22 +40,17 @@ const MAX_FILE: i64 = MAX_STATE + 64 * 1024;
 
 /**
  * Returns the file name for an identity: the SHA-256 of `[host, key]` as
- * CBOR, in hex. Exact bytes, so no two identities share a name.
- *
- * Example:
- *     state_name("notes.acme.com", key)
+ * CBOR, in hex. Hashing the exact bytes means no two identities share a
+ * name.
  */
 fun state_name(host: string, key: u8[]): string = hex(
     sha256(encode(Value.Array([Value.Text(host), Value.Bytes(key)]))),
 );
 
 /**
- * Returns the file name for one instance of an app (PRP-033): the first
- * instance's ("") is `state_name`'s, so the state apps always had is
- * theirs; the others hash the instance's key in too.
- *
- * Example:
- *     instance_name("notes.acme.com", key, "2")
+ * Returns the file name for one instance of an app. The first instance
+ * (`""`) uses `state_name`'s, so it keeps the state saved before an app
+ * could have more than one window; the others hash the instance in too.
  */
 fun instance_name(host: string, key: u8[], instance: string): string = if instance == "" {
     state_name(host, key)
@@ -63,15 +58,10 @@ fun instance_name(host: string, key: u8[], instance: string): string = if instan
     hex(sha256(encode(Value.Array([Value.Text(host), Value.Bytes(key), Value.Text(instance)]))))
 };
 
-/**
- * Encodes a state file.
- *
- * Example:
- *     state_file(saved)
- */
+/** Encodes the first instance's state file. */
 fun state_file(sv: Saved): u8[] = state_file_in(sv, "");
 
-/** A state file for one instance: the first instance's names none. */
+/** Encodes one instance's state file; the first instance's names no instance. */
 fun state_file_in(sv: Saved, instance: string): u8[] {
     let mut fields = [
         entry("format", Value.int(FORMAT)),
@@ -89,10 +79,11 @@ fun state_file_in(sv: Saved, instance: string): u8[] {
 }
 
 /**
- * Reads a state file, which must be for `host` and `key`.
+ * Reads the first instance's state file, which must be for `host` and
+ * `key`.
  *
- * Example:
- *     read_state(bytes, "notes.acme.com", key)?
+ * @returns the state; `Err(Newer)` when a newer Rapidkoi wrote it,
+ *     `Err(Broken)` when it's damaged, too large, or another app's
  */
 fun read_state(bytes: u8[], host: string, key: u8[]): Result<Saved, Unreadable> = read_state_in(
     bytes,
@@ -101,7 +92,7 @@ fun read_state(bytes: u8[], host: string, key: u8[]): Result<Saved, Unreadable> 
     "",
 );
 
-/** A state file, which must be for `host`, `key` and `instance`. */
+/** Reads a state file, which must be for `host`, `key` and `instance`. */
 fun read_state_in(
     bytes: u8[],
     host: string,
@@ -119,7 +110,8 @@ fun read_state_in(
     }
     let found_host = text(v, "host").unwrap_or("");
     let found_key = blob(v, "key").unwrap_or([]);
-    // Named for one identity, holding another's: never hand it over.
+    // A file named for one app but holding another's state must never be
+    // handed to the app it's named for.
     let found_instance = text(v, "instance").unwrap_or("");
     if found_host != host || !equal(found_key, key) || check_host(
         found_host,
@@ -138,22 +130,18 @@ fun read_state_in(
 }
 
 /**
- * Saves an app's state (safely, as every file), then keeps the folder to
- * `MAX_APPS`, removing the app used longest ago.
+ * Saves the first instance's state, then keeps the folder to `MAX_APPS`
+ * files by removing the one used longest ago.
  *
- * Example:
- *     keep(s, Saved { …, used: time.now_ms() })?
+ * @returns the store's error when the file couldn't be written or the
+ *     oldest removed
  */
 fun keep(s: Store, sv: Saved): Result<(), StoreError> = keep_in(s, sv, "");
 
-/**
- * Saves one instance's state (PRP-033), as `keep` saves the first's.
- *
- * Example:
- *     keep_in(s, saved, "2")?
- */
+/** Saves one instance's state, as `keep` saves the first's. */
 fun keep_in(s: Store, sv: Saved, instance: string): Result<(), StoreError> {
-    // The data folder first, so it's made owner-only before states/ inside it.
+    // Making the folder for states/ would create the data folder too, but
+    // without locking it to you, so the data folder is made first.
     ensure(s)?;
     let sub = folder(s);
     save(sub, instance_name(sv.host, sv.key, instance), state_file_in(sv, instance))?;
@@ -185,11 +173,9 @@ fun keep_in(s: Store, sv: Saved, instance: string): Result<(), StoreError> {
 }
 
 /**
- * Reads an app's saved state: Fresh when there's none, Broken (set aside)
- * when it can't be used.
- *
- * Example:
- *     saved_state(s, trust.host, trust.key)
+ * Reads the first instance's saved state: `Fresh` when there's none,
+ * `Broken` (and set aside) when it can't be used, `Newer` when a newer
+ * Rapidkoi wrote it, `Failed` when it couldn't be read at all.
  */
 fun saved_state(s: Store, host: string, key: u8[]): Recalled<Saved> = saved_state_in(
     s,
@@ -198,12 +184,7 @@ fun saved_state(s: Store, host: string, key: u8[]): Recalled<Saved> = saved_stat
     "",
 );
 
-/**
- * Reads one instance's saved state (PRP-033), as `saved_state` reads the first's.
- *
- * Example:
- *     saved_state_in(s, trust.host, trust.key, page.instance)
- */
+/** Reads one instance's saved state, as `saved_state` reads the first's. */
 fun saved_state_in(s: Store, host: string, key: u8[], instance: string): Recalled<Saved> = recall(
     folder(s),
     instance_name(host, key, instance),
@@ -211,23 +192,13 @@ fun saved_state_in(s: Store, host: string, key: u8[], instance: string): Recalle
     fun(b: u8[]) = read_state_in(b, host, key, instance),
 );
 
-/**
- * Removes an app's saved state (Forget).
- *
- * Example:
- *     drop_state(s, trust.host, trust.key)?
- */
+/** Removes the first instance's saved state. */
 fun drop_state(s: Store, host: string, key: u8[]): Result<(), StoreError> = remove(
     folder(s),
     state_name(host, key),
 );
 
-/**
- * Removes every instance's saved state for an app (Forget, PRP-033).
- *
- * Example:
- *     drop_app(s, trust.host, trust.key)?
- */
+/** Removes every instance's saved state for an app, as Forget does. */
 fun drop_app(s: Store, host: string, key: u8[]): Result<(), StoreError> {
     for instance of saved_instances(s, host, key) {
         remove(folder(s), instance_name(host, key, instance))?;
@@ -235,12 +206,7 @@ fun drop_app(s: Store, host: string, key: u8[]): Result<(), StoreError> {
     Ok(())
 }
 
-/**
- * Removes one instance's saved state (PRP-035): a closed extra window's.
- *
- * Example:
- *     drop_state_in(s, trust.host, trust.key, "2")?
- */
+/** Removes one instance's saved state, such as a closed extra window's. */
 fun drop_state_in(
     s: Store,
     host: string,
@@ -249,11 +215,9 @@ fun drop_state_in(
 ): Result<(), StoreError> = remove(folder(s), instance_name(host, key, instance));
 
 /**
- * Removes an instance's saved state for a host, whatever its key (PRP-035):
- * a dropped session knows its windows by address, not by key.
- *
- * Example:
- *     drop_host_instance(s, "notes.acme.com", "2")?
+ * Removes an instance's saved state for a host, whatever its key. A
+ * dropped session knows its windows by address, not by key. The first
+ * instance (`""`) is never removed.
  */
 fun drop_host_instance(s: Store, host: string, instance: string): Result<(), StoreError> {
     let sub = folder(s);
@@ -277,11 +241,8 @@ fun drop_host_instance(s: Store, host: string, instance: string): Result<(), Sto
 }
 
 /**
- * Moves an app's state, every instance's, to its new key after a
- * rotation its old key signed. Nothing saved: nothing to do.
- *
- * Example:
- *     move_state(s, host, old, new)?
+ * Moves every instance's state of an app to its new key, after a key
+ * change its old key signed. An app with nothing saved is left alone.
  */
 fun move_state(s: Store, host: string, old: u8[], new: u8[]): Result<(), StoreError> {
     for instance of saved_instances(s, host, old) {
@@ -309,7 +270,8 @@ fun saved_instances(s: Store, host: string, key: u8[]): string[] {
                 let mine = text(v, "host") == Some(host) && blob(v, "key").map(
                     fun(k: u8[]) = equal(k, key),
                 ).unwrap_or(false);
-                // Only a file named for what it holds counts.
+                // As when reading one, a file counts only if it's named
+                // for what it holds.
                 let instance = text(v, "instance").unwrap_or("");
                 if mine && n == instance_name(host, key, instance) {
                     out.push(instance);
@@ -322,7 +284,7 @@ fun saved_instances(s: Store, host: string, key: u8[]): string[] {
 
 fun folder(s: Store): Store = store_at("{s.dir}/states");
 
-/** The state files: names of 64 hex digits (no `.tmp`, no `.broken`). */
+/** The state files: names of 64 characters and no dot, so no `.tmp` or `.broken` file. */
 fun files(sub: Store): string[] = match fs.list_dir(sub.dir) {
     Ok(all) => all.filter(fun(n: string) = n.len == 64 && !n.contains(".")),
     Err(_) => [],

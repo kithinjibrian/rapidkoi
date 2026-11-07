@@ -1,13 +1,10 @@
 /**
- * Answering notification asks (PRP-065): an app's `notify` is kept as its
- * own (its path, first key, name and icon, never anything it names), a
- * `withdraw` takes its own back, and the new tab's `notifications`,
+ * Answers notification asks. An app's `notify` is kept as its own (by its
+ * path, first key, name and icon, never anything it names), a `withdraw`
+ * takes its own back, and the new tab's `notifications`,
  * `open_notification` and `dismiss_notification` read, open and remove
  * yours. Whether the app may ask is `guest.effects`' question; a blocked
- * one is answered with nothing kept, an empty list, nothing opened.
- *
- * Depends on: cbor, kivuli, guest.nodes, guest.home, window.window, window.tabs, window.notifications, window.actions
- * Used by: guest.effects
+ * ask keeps nothing, lists nothing and opens nothing.
  */
 import cbor { Value };
 import kivuli { Cmd };
@@ -21,15 +18,10 @@ import window.actions { Msg };
 /**
  * Answers one notification ask from page `p`.
  *
- * @param m the window
- * @param p the page that asked
  * @param ask a `Notify`, `Withdraw`, `Notifications`, `OpenNotification` or `DismissNotification`
  * @param grant false when its permission is blocked or wasn't allowed
  * @returns the window, the answer (only `notifications` has one), and
  *     what opening sends: the window's own message, after this update
- *
- * Example:
- *     answer_notice(m, page, ask, true)
  */
 fun answer_notice(
     m: Model,
@@ -44,7 +36,7 @@ fun answer_notice(
             None,
             Cmd.none(),
         ),
-        // Its own only: another app's with the same key stays.
+        // An app withdraws only its own: another app's notification with the same key stays.
         Withdraw(_, key) => (
             Model { notifications: withdraw(m.notifications, p.path, origin, key), ..m },
             None,
@@ -62,7 +54,7 @@ fun answer_notice(
         OpenNotification(_, index) if grant => {
             let (marked, opened) = open_at(m.notifications, index);
             let send = match opened {
-                // Opening is the window's own message, as a recent card's is.
+                // Opening goes through the window's own message, as a recent card's does.
                 Some(x) => Cmd.after(0, Msg.OpenPlace(x.address, x.origin)),
                 None => Cmd.none(),
             };

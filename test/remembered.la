@@ -1,6 +1,6 @@
-// The trust and open files, and `recall`: each round trips, and every way one can be
-// wrong is Broken (naming the field) or Newer, never a panic. Writes only
-// under test/tmp/.
+// The trust and open files, and `recall`: each round-trips, and every way
+// one can be wrong is Broken (naming the field) or Newer, never a panic.
+// Writes only under test/tmp/.
 import rapidkoi.data.remembered {
     Face,
     Unreadable,
@@ -64,14 +64,14 @@ fun trust_round_trips() {
 
 @test
 fun the_default_app_round_trips() {
-    // PRP-050: the app an address opens.
+    // The default app is the one its address opens when the host has several.
     let chosen = Identity { default: true, ..id("localhost:8000", 2) };
     assert_eq(read_trust(trust_file([chosen])), Ok([chosen]));
 }
 
 @test
 fun a_separate_apps_name_round_trips_and_a_bad_one_is_broken() {
-    // PRP-049: the name the person gave a separate app.
+    // A separate app keeps the name the person gave it.
     let named = Identity { separate: true, name: Some("Bob's Notes"), ..id("localhost:8000", 2) };
     assert_eq(read_trust(trust_file([named])), Ok([named]));
     let empty = Identity { name: Some(""), ..named };
@@ -96,7 +96,7 @@ fun bad_trust_is_broken_naming_the_field() {
         "an entry's key isn't 32 bytes",
     );
     assert_eq(broken(read_trust(trust_with([Value.int(1)]))), "an entry isn't a map");
-    // Another kind of file in its place.
+    // A pins file where the trust file should be.
     assert_eq(broken(read_trust(pins_file([]))), "it isn't Rapidkoi's trust file");
     let mut many: Value[] = [];
     for _ in 0..10_001 {
@@ -135,7 +135,7 @@ fun recalling_each_outcome() {
         Read(ids) => assert_eq(ids.len, 1),
         _ => panic("expected read"),
     }
-    // Over its cap: set aside like any broken file.
+    // A file over its size cap is set aside like any broken file.
     match recall(s, "trust", 10, read_trust) {
         Broken(aside, why) => {
             assert_eq(aside, "{s.dir}/trust.broken");
@@ -148,7 +148,7 @@ fun recalling_each_outcome() {
         Broken(aside, _) => assert_eq(read_bytes(aside).unwrap(), [7, 7]),
         _ => panic("expected broken"),
     }
-    // Newer: left exactly where it is.
+    // A file from a newer Rapidkoi is left exactly where it is.
     let newer = encode(
         Value.Map([entry("format", Value.int(9)), entry("kind", Value.Text("rapidkoi pins"))]),
     );
@@ -172,7 +172,7 @@ fun trust_format_1_still_reads_with_no_date() {
     );
     let ids = read_trust(old).unwrap();
     assert_eq((ids.len, ids[0].since), (1, 0));
-    // Written back as format 2, the date travels.
+    // Written back in the current format, the date is kept.
     assert_eq(read_trust(trust_file([id("a.example", 1)])).unwrap()[0].since, 1_760_000_000_000);
     let three = encode(
         Value.Map([entry("format", Value.int(6)), entry("kind", Value.Text("rapidkoi trust"))]),
@@ -191,7 +191,7 @@ fun tab(path: string, instance: string, label: Option<string>, seen: i64): OpenT
 
 @test
 fun the_open_tabs_round_trip() {
-    // PRP-034: what's open when Rapidkoi closes, to reopen at launch.
+    // What's open when Rapidkoi closes, to reopen at launch.
     let o = Open {
         apps: [],
         tabs: [
@@ -202,7 +202,7 @@ fun the_open_tabs_round_trip() {
         current: Some(1),
     };
     assert_eq(read_open(open_file(o)).unwrap() == o, true);
-    // A window keeps the fields its address names (PRP-036).
+    // A window keeps the names of the fields its address carries.
     let linked = Open {
         apps: [],
         tabs: [
@@ -253,8 +253,8 @@ fun a_bad_open_file_is_broken_naming_why() {
 
 @test
 fun the_session_keeps_each_app_s_name_and_icon() {
-    // PRP-060: the new tab's Restore shows the last session's apps by their
-    // icons, though none is open, so the session keeps them as pins do.
+    // The new tab's Restore shows the last session's apps by their icons,
+    // though none is open, so the session keeps them as pins do.
     let o = Open {
         tabs: [
             tab("rapidkoi://notes.dafifi.net", "", None, 1),

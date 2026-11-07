@@ -1,12 +1,12 @@
 #!/bin/sh
-# Builds Rapidkoi's new-tab app (guest/rust/newtab) and packs it, unsigned,
-# into assets/apps/newtab.rkb (PRP-027), declaring the built-in permissions
-# it needs (PRP-030) and the frame it shows (PRP-031): only a bundle built
-# into ./main may hold them. Run from the repository's root, after
-# `lughac build -O 2 src/main.la -o main`. The .rkb is committed, so building
-# ./main never needs cargo. Rebuild ./main after: it embeds the bundle.
-# Its pictures are guest/rust/newtab/assets/, each packed under its name;
-# its icon (every app has one, PRP-060) is guest/rust/newtab/icon.svg.
+# Builds Rapidkoi's new tab (guest/rust/newtab) and packs it, unsigned, into
+# assets/apps/newtab.rkb. It declares built-in permissions and controls of
+# Rapidkoi's own frame, which only a bundle compiled into ./main may hold.
+# Run from the repository's root, after `lughac build -O 2 src/main.la -o main`,
+# then rebuild ./main, which embeds the bundle. The .rkb is committed, so
+# building ./main never needs cargo. Pictures in guest/rust/newtab/assets/ are
+# packed under their names; the icon is guest/rust/newtab/icon.svg, since
+# Rapidkoi refuses an app without one.
 set -eu
 cargo build --manifest-path guest/rust/Cargo.toml --release --target wasm32-unknown-unknown -p newtab
 a=guest/rust/newtab/assets

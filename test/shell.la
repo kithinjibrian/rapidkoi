@@ -64,7 +64,7 @@ fun shows(m: Model, s: string): bool = texts(view(m)).any(fun(x: string) = x == 
 @test
 fun booting_without_an_app_shows_one_empty_tab() {
     let (m, _) = start(["./main"], None);
-    // PRP-024: the window always has a tab; an empty one to start.
+    // The window always has a tab: an empty one to start.
     assert_eq((m.tabs.len, m.blanks.len), (0, 1));
     assert(on_home(m));
     assert_eq(title_of(m), "Rapidkoi");
@@ -114,7 +114,7 @@ fun names(m: Model): string[] = m.recent.places.map(fun(p: Place) = p.name);
 
 @test
 fun leaving_and_closing_apps_record_their_places() {
-    // PRP-062: where you were, newest first; nothing revives a closed window.
+    // Places are where you were, newest first; nothing revives a closed window.
     let m = step(two(), Msg.Select(1));
     assert_eq(names(m), ["a"]);
     let closed = step(m, Msg.CloseTab(1));
@@ -124,7 +124,7 @@ fun leaving_and_closing_apps_record_their_places() {
 
 @test
 fun a_recent_place_opens_fresh_at_its_address() {
-    // DECISION-044: a place opens a new window at its link; the closed window's state is gone.
+    // A place opens a new window at its link; the closed window's state is gone.
     let closed = step(step(two(), add(0)), Msg.CloseTab(0));
     let back = step(closed, Msg.OpenPlace(closed.recent.places[0].address, None));
     assert_eq(back.tabs.len, 2);
@@ -136,9 +136,9 @@ fun a_recent_place_opens_fresh_at_its_address() {
 fun closing_tabs_picks_a_neighbour_then_home() {
     let m = step(two(), Msg.CloseTab(0));
     assert_eq(m.current, Some(1));
-    // Brought to the front, the other tab heard on_resume (PRP-030).
+    // Brought to the front, the other tab hears on_resume.
     assert_eq(ev(page(step(m, add(0)), 1)), Some(event_for(Happened.Resume)));
-    // The last tab closed: one empty tab remains (PRP-024).
+    // Closing the last tab leaves one empty tab.
     let none = step(m, Msg.CloseTab(1));
     assert_eq((none.tabs.len, none.blanks.len), (0, 1));
     assert_eq(none.current, Some(none.blanks[0]));
@@ -167,7 +167,7 @@ fun the_address_box_on_an_app_replaces_its_app() {
     let replaced = step(step(editing, Msg.Draft("lugha.toml")), Msg.Go);
     assert_eq(replaced.tabs.len, 2);
     assert_eq(page(replaced, 0).name, "lugha.toml");
-    // The app it replaced is kept as a recent place (PRP-062).
+    // The app it replaced is kept as a recent place.
     assert_eq(names(replaced).any(fun(n: string) = n == "a"), true);
 }
 
@@ -175,10 +175,10 @@ fun the_address_box_on_an_app_replaces_its_app() {
 fun pinning_and_opening_a_pin() {
     let m = step(two(), Msg.TogglePin);
     assert_eq(m.pinned.len, 1);
-    // Open already: its tab is shown, not a second copy (PRP-026).
+    // Already open, its tab is shown rather than a second copy.
     let shown = step(step(m, Msg.Select(1)), Msg.OpenPinned("a.wasm", None));
     assert_eq((shown.tabs.len, shown.current), (2, Some(0)));
-    // Closed: it opens again; its file doesn't exist here, so its tab shows why.
+    // Closed, it opens again; its file doesn't exist here, so its tab shows why.
     let opened = step(step(m, Msg.CloseTab(0)), Msg.OpenPinned("a.wasm", None));
     assert_eq(opened.tabs.len, 2);
     assert_eq(
@@ -224,9 +224,9 @@ fun forget_asks_then_removes_everything() {
     let gone = step(asking, Msg.Forget);
     assert_eq(gone.tabs.len, 1);
     assert_eq(gone.pinned.len, 0);
-    // Its places go too (PRP-062).
+    // Its places go too.
     assert_eq(gone.recent.places.len, 0);
-    // And it's no longer one of your apps (PRP-067); the other stays.
+    // It's no longer one of your apps, and the other one stays.
     let both = asking.tabs.fold(no_apps(), fun(a: Apps, t: Tab) = opened(a, app_of(t.page, 1)));
     let left = step(Model { apps: both, ..asking }, Msg.Forget).apps.items;
     assert_eq(left.map(fun(x: App) = x.path), gone.tabs.map(fun(t: Tab) = t.page.path));
@@ -235,7 +235,8 @@ fun forget_asks_then_removes_everything() {
 
 @test
 fun switching_tabs_keeps_a_question_on_its_own_tab() {
-    // PRP-057: it waits on its tab, and Forget forgets that tab wherever you are.
+    // The question waits on its own tab, and Forget forgets that tab
+    // wherever you are.
     let m = two();
     let tab = m.current.unwrap();
     let asking = step(step(m, Msg.TogglePanel), Msg.Ask(Confirm.Forget(tab)));
@@ -249,8 +250,8 @@ fun switching_tabs_keeps_a_question_on_its_own_tab() {
 @test
 fun reload_keeps_the_window_running_when_the_file_is_gone() {
     // A fixture module isn't a file, so ⟳ can't load it again: the window
-    // keeps running, and the notice bar says so above it (PRP-048, PRP-051).
-    // The real reload-with-state path is tested end to end in counter.la.
+    // keeps running, and the notice bar says so above it. A real reload
+    // that keeps the app's state is tested end to end in the `counting` tests.
     let added = step(two(), add(0));
     let reloaded = step(added, Msg.Reload);
     let mut expected = ["a couldn't be reloaded"];
@@ -286,13 +287,14 @@ fun scrolled(m: Model, msg: Msg): string[] {
 
 @test
 fun the_current_tab_is_scrolled_into_view() {
-    // PRP-028: whenever the current tab changes, the sidebar shows it.
+    // Whenever the current tab changes, the sidebar scrolls to show it.
     let m = two();
     assert_eq(scrolled(m, Msg.Select(1)), ["tab-1"]);
     assert_eq(scrolled(m, Msg.NewTab), ["tab-2"]);
-    // Closing the current tab: its neighbour is current now.
+    // Closing the current tab makes its neighbour current.
     assert_eq(scrolled(m, Msg.CloseTab(0)), ["tab-1"]);
-    // Opening a file from an empty tab fills it: the same id.
+    // Opening a file from an empty tab fills that tab, keeping its id, so
+    // nothing scrolls.
     let blank = step(m, Msg.NewTab);
     assert_eq(scrolled(step(blank, Msg.Draft("lugha.toml")), Msg.Go), []);
 }
@@ -313,7 +315,7 @@ fun quiet(): Option<u8[]> = Some([]);
 
 @test
 fun a_tab_brought_back_hears_on_resume() {
-    // PRP-030: back to the front while running.
+    // A tab hears on_resume when it comes back to the front while running.
     let m = two();
     assert_eq(last_event(m, 1), quiet());
     let back = step(m, Msg.Select(1));
@@ -360,14 +362,14 @@ fun reading(declared: string[]): Model {
 
 @test
 fun the_page_in_front_hears_on_change() {
-    // PRP-031: pinning it while it's in front changes your pins.
+    // Pinning the app in front changes your pins, which it may read.
     let m = reading(["read_pins"]);
     let pinned = step(m, Msg.TogglePin);
     assert_eq(last_event(pinned, 0), v3(Happened.Change));
-    // Without the permission, nothing to tell.
+    // Without the permission there's nothing to tell it.
     let blind = step(reading([]), Msg.TogglePin);
     assert_eq(last_event(blind, 0), quiet());
-    // Blocked: nothing it can read moved.
+    // Blocked, nothing it can read has changed.
     let blocked = Model {
         people: with_setting(nobody(), "a.wasm", Permission.ReadPins, Setting.Blocked),
         ..m,
@@ -384,7 +386,8 @@ fun its_own_setting_changing_is_a_change() {
 
 @test
 fun the_backup_card_closing_is_a_change_for_who_reads_you() {
-    // PRP-076: Settings re-reads `you` and sees it's backed up.
+    // An app that reads `you`, such as Settings, hears a change, so it
+    // re-reads `you` and sees you're backed up.
     let open = fun(m: Model): Model = Model {
         backup: Some(BackupCard { tab: 0, card: Card.Showing([]) }),
         ..m,
@@ -396,8 +399,8 @@ fun the_backup_card_closing_is_a_change_for_who_reads_you() {
 
 @test
 fun closing_the_card_never_reopens_it() {
-    // Session 171: the popover closing itself (a dialog taking the focus)
-    // can say so twice; a toggle reopened it, holding every click.
+    // The popover can say it closed twice when it closes itself, as when a
+    // dialog takes the focus. A toggle reopened it, and it held every click.
     let m = step(two(), Msg.TogglePanel);
     let closed = step(step(m, Msg.ClosePanel), Msg.ClosePanel);
     assert_eq(closed.panel, None);
@@ -405,7 +408,7 @@ fun closing_the_card_never_reopens_it() {
 
 @test
 fun a_fresh_start_knows_the_time() {
-    // A place recorded before the first tick has a real time, not 1970 (the owner, 2026-11-02).
+    // A place recorded before the first tick must have a real time, not 1970.
     let (m, _) = start(["./main"], None);
     assert_eq(m.now > 1_700_000_000_000, true);
 }

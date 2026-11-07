@@ -1,11 +1,10 @@
 /**
- * The window's state and the changes that open nothing: tabs (apps only;
- * home isn't a tab), the current one or home, the address box's text,
- * pins, your recent places (PRP-062), your notifications (PRP-065), your apps (PRP-067) and the theme. Opening files and addresses is
- * `navigate.la`. Never draws.
+ * The window's state and the changes to it that open nothing: tabs (apps
+ * only; home isn't a tab), the current one or home, the address box's
+ * text, pins, your recent places, your notifications, your apps and the
+ * theme. Never draws.
  *
- * Depends on: wasmtime, cbor, trust.verify, data.store, net.fetching, people.people, people.identity, guest.nodes, window.handles, window.actions, window.tabs, ui.suggestions, ui.frame, ui.themes
- * Used by: window.navigate, shell
+ * Opening files and addresses is `window.navigate`.
  */
 import wasmtime { Engine };
 import trust.verify { Keyring, Change, keyring };
@@ -31,17 +30,17 @@ import ui.frame { icon_of };
 import ui.schemes { Prefs, DEFAULT_PREFS, theme_for, Theme, DARK };
 
 /**
- * Something you should hear about that doesn't stop the window (PRP-051):
- * the notice bar's short sentence, and the full message on hover.
+ * Something you should hear about that doesn't stop the window: the notice
+ * bar's short sentence, and the full message on hover.
  */
 struct Notice {
     /** One short sentence, in the bar. */
     short: string,
-    /** The whole message, with why: the bar's tooltip. */
+    /** The whole message, with the reason, shown as the bar's tooltip. */
     full: string,
 }
 
-/** What the naming dialog names (PRP-049, PRP-050), and the name typed so far. */
+/** What the naming dialog names, and the name typed so far. */
 enum Naming {
     /** A separate app before it opens: the tab it's for and the key change it answers. */
     Separate(i64, Change, string),
@@ -52,15 +51,15 @@ enum Naming {
 /** The window's state. */
 struct Model {
     engine: Engine,
-    /** The keys trusted, remembered across restarts by `saving`. */
+    /** The keys trusted, remembered across restarts by `data.saving`. */
     ring: Keyring,
-    /** Where the window remembers things; `None` (tests, no home) saves nothing. */
+    /** Where the window remembers things; `None`, in tests or with no home folder, saves nothing. */
     store: Option<Store>,
-    /** The open apps (their order of creation is their ids'; `order` merges them with the empty tabs). */
+    /** The open apps. Their ids give their order of creation, and `order` merges them with the empty tabs. */
     tabs: Tab[],
-    /** The empty tabs' ids (PRP-024): tabs showing the new-tab page, one id sequence with the app tabs. */
+    /** The empty tabs' ids: tabs showing the new-tab page, numbered in one sequence with the app tabs. */
     blanks: i64[],
-    /** The new-tab app the empty tab shows (PRP-027); `None` if it couldn't start, or in tests. */
+    /** The new-tab app the empty tab shows; `None` if it couldn't start, or in tests. */
     newtab: Option<AppPage>,
     /** The current tab's id, app or empty; `None` only before the first tab exists. */
     current: Option<i64>,
@@ -71,89 +70,89 @@ struct Model {
     editing: bool,
     /** The info panel's page, or `None` when it's closed. */
     panel: Option<PanelPage>,
-    /** The shield's card, open on a page, or `None` while closed (PRP-021). */
+    /** The shield's card, open on a page, or `None` while closed. */
     shield: Option<ShieldPage>,
     /** A destructive action waiting for "yes". */
     confirm: Option<Confirm>,
-    /** An app's ask waiting for your approval (PRP-031). */
+    /** An app's ask waiting for your approval. */
     approval: Option<Approval>,
-    /** The instance being renamed and the name typed so far (PRP-033). */
+    /** The instance being renamed and the name typed so far. */
     renaming: Option<(i64, string)>,
-    /** The naming dialog: a new separate app's (PRP-049) or a rename (PRP-050). */
+    /** The naming dialog: a new separate app's, or a rename. */
     naming: Option<Naming>,
-    /** Whether the chip's list of the apps at this address is open (PRP-050). */
+    /** Whether the chip's list of the apps at this address is open. */
     chip: bool,
-    /** "Which app?" (PRP-049): the tab asking, and the address that has several apps. */
+    /** "Which app?": the tab asking, and the address that has several apps. */
     choosing: Option<(i64, string)>,
-    /** The last session, until it's restored or something else is opened (PRP-035). */
+    /** The last session, which Restore brings back; `None` once it has. */
     previous: Option<Open>,
-    /** Pinned apps, remembered across restarts by `saving`. */
+    /** Pinned apps, remembered across restarts by `data.saving`. */
     pinned: Pin[],
     /** The last app tab visited before home, if it's still open. */
     last: Option<i64>,
-    /** Your recent places, newest first (PRP-062): what replaced "where you left off". */
+    /** Your recent places, newest first. */
     recent: Recent,
-    /** What apps told you (PRP-065), newest first. */
+    /** What apps told you, newest first. */
     notifications: Notifications,
-    /** Every app you've opened, until you Forget it (PRP-067). */
+    /** Every app you've opened, until you Forget it. */
     apps: Apps,
-    /** Apps' widget cards, and the ones on the new tab (PRP-073). */
+    /** Apps' widget cards, and the ones on the new tab. */
     widgets: Widgets,
-    /** A fifth widget waiting for "Replace a widget?", and the card picked to go (PRP-073). */
+    /** A fifth widget waiting for "Replace a widget?", and the card picked to go. */
     replacing: Option<(Chosen, i64)>,
-    /** The tab you were on when All apps opened: where closing it takes you back (PRP-067). */
+    /** The tab you were on when All apps opened, which closing it takes you back to. */
     before_all_apps: Option<i64>,
-    /** App info over All apps (PRP-072): the app it's about. */
+    /** App info, while it's shown over All apps. */
     info: Option<Info>,
-    /** Rapidkoi's backup-words card over Settings (PRP-076), while open. */
+    /** Rapidkoi's backup-words card over Settings, while it's open. */
     backup: Option<BackupCard>,
-    /** Someone, not backed up: ☰'s dot (PRP-077). The identity file's, cached for `view`. */
+    /**
+     * Whether this computer is someone whose backup words aren't backed up,
+     * which puts a dot on ☰. It's read from the identity file and kept here
+     * because `view` can't read files.
+     */
     unbacked: bool,
-    /** Compiled modules kept for the run (PRP-068): an app opened again compiles nothing. */
+    /** Compiled modules kept for the run, so an app opened again compiles nothing. */
     modules: Modules,
-    /** Rapidkoi's own notice (PRP-051): about its files, your identity, its data folder; it follows you. */
+    /** Rapidkoi's own notice, about its files, your identity or its data folder; it stays whichever tab you're on. */
     notice: Option<Notice>,
-    /** Each tab's notice, about its app (PRP-051): shown while that tab is in front. */
+    /** Each tab's notice about its app, shown while that tab is in front. */
     tab_notices: (i64, Notice)[],
     /** Rapidkoi's own colours and text size: `theme_for(prefs)`. */
     theme: Theme,
-    /** What the person chose in Settings (PRP-038). */
+    /** What you chose in Settings. */
     prefs: Prefs,
     /** Whether ☰'s card is open. */
     menu: bool,
-    /** The bell's card open (PRP-066). */
+    /** Whether the bell's card is open. */
     bell: bool,
     /** Whether the About dialog is shown. */
     about: bool,
-    /** The last loading tick, in milliseconds since 1970: how long a load has taken. */
+    /** The last loading tick, in milliseconds since 1970, from which a load's time so far is worked out. */
     now: i64,
-    /** Each moment on screen and its offset in your zone, in seconds east of UTC (PRP-053, `window.zones`). */
+    /** Each moment on screen and its offset in your time zone, in seconds east of UTC (see `window.zones`). */
     offsets: Map<i64, i64>,
-    /** The last load number given out (PRP-008). */
+    /** The last load number given out. */
     loads: i64,
-    /** How loads reach the network: the system's roots alone, except in tests (PRP-009). */
+    /** How loads reach the network: the system's roots alone, except in tests. */
     network: Network,
-    /** Your sign-in settings and name, per app (PRP-011). */
+    /** Your sign-in settings and name, per app. */
     people: People,
     /** This computer's master secret, once read or made: never shown. */
     master: Option<Master>,
-    /** How far the app in a tab sticks out past the window, across and down (PRP-046): its tab's id, then pixels; reported in development only. */
+    /** How far the app in a tab sticks out past the window: its tab's id, then pixels across and down. Only reported for an app in development. */
     overflow: (i64, i64, i64),
-    /** Each app's database being written, by its file (PRP-054): the writes waiting their turn, each a tab, load, `msg` and steps. */
+    /** Each app's database being written, by its file, with the writes waiting their turn: each a tab, load, `msg` and steps. An app's writes go one at a time. */
     writing: Map<string, (i64, i64, Value, BatchStep[])[]>,
-    /** The file dialog waiting, and the handles apps were given (PRP-056). */
+    /** The file dialog waiting, and the handles apps were given. */
     files: Files,
 }
 
 /**
- * Builds a window with one tab per page, the first current; none shows home.
+ * Builds a window in the dark theme with one tab per page, the first
+ * current; with no pages it shows home.
  *
  * @param engine the engine the pages' apps were compiled with
- * @param pages the apps to open
- * @returns the model, in the dark theme
- *
- * Example:
- *     with_pages(engine, [])
  */
 fun with_pages(engine: Engine, pages: AppPage[]): Model {
     let mut made: Tab[] = [];
@@ -212,21 +211,13 @@ fun with_pages(engine: Engine, pages: AppPage[]): Model {
 }
 
 /**
- * The same window, loading through `net`. **Tests only**: it's how a test
- * trusts its own CA. Rapidkoi never calls it, so the app always uses the
- * system's roots alone (PRP-009).
- *
- * Example:
- *     with_network(m, Network { ca_file: Some("test/fixtures/tls/ca.pem"), hosts: [] })
+ * The same window, loading through `net`. For tests only: it's how a test
+ * trusts its own CA. Rapidkoi never calls it, so it always uses the
+ * system's roots alone.
  */
 fun with_network(m: Model, net: Network): Model = Model { network: net, ..m };
 
-/**
- * Returns what the window shows: home, or the current tab's app.
- *
- * Example:
- *     page_of(m)
- */
+/** Returns what the window shows: home, or the current tab's app. */
 fun page_of(m: Model): Page = match m.current {
     Some(id) => match app(m, id) {
         Some(a) => Page.App(a),
@@ -235,51 +226,31 @@ fun page_of(m: Model): Page = match m.current {
     None => Page.Home,
 };
 
-/**
- * Returns the app the ⚙'s rows act on (PRP-072): App info's, while it's
- * shown, else the app in front; `None` on home.
- *
- * Example:
- *     settings_page(m)
- */
+/** Returns the app the ⚙'s rows act on: App info's while it's shown, else the app in front; `None` on home. */
 fun settings_page(m: Model): Option<AppPage> = match (m.info, page_of(m)) {
     (Some(i), _) => Some(i.page),
     (None, App(a)) => Some(a),
     (None, Home) => None,
 };
 
-/**
- * Returns the window's title: "Rapidkoi" on home, "Rapidkoi — {title or name}" on an app.
- *
- * Example:
- *     title_of(m)
- */
+/** Returns the window's title: "Rapidkoi" on home, "Rapidkoi — {title or name}" on an app. */
 fun title_of(m: Model): string = match page_of(m) {
     Home => "Rapidkoi",
     App(a) => "Rapidkoi — {a.title.unwrap_or(a.name)}",
 };
 
 /**
- * Shows an empty tab (PRP-024): the current one if it's empty, else a new
- * one. The app that was showing stays open in its tab.
- *
- * Example:
- *     go_home(m)
+ * Shows an empty tab: the current one if it's empty, else the empty tab
+ * `new_blank` shows. The app that was showing stays open in its tab.
  */
 fun go_home(m: Model): Model = match m.current {
     Some(id) if is_blank(m, id) => Model { draft: "", editing: false, panel: None, ..m },
     _ => new_blank(m),
 };
 
-/**
- * Shows the empty tab, opening one when there's none (PRP-024, PRP-026:
- * at most one): + and Ctrl+T.
- *
- * Example:
- *     new_blank(m)
- */
+/** Shows the empty tab, opening one when there's none, as + and Ctrl+T do. There is at most one. */
 fun new_blank(m: Model): Model {
-    // At most one empty tab (PRP-026): + goes to it when there is one.
+    // There is at most one empty tab, so + goes to it when there is one.
     if m.blanks.len > 0 {
         let id = m.blanks[0];
         return Model {
@@ -313,11 +284,8 @@ fun new_blank(m: Model): Model {
 }
 
 /**
- * Says whether two paths are the same app (PRP-026): one address (host and
- * port, whatever the scheme, with or without a route), or one file path.
- *
- * Example:
- *     same_app("rapidkoi://localhost:8000", "rapidkoi://localhost:8000/")
+ * Says whether two paths are the same app: one address (host and port,
+ * whatever the scheme, with or without a route), or one file path.
  */
 fun same_app(a: string, b: string): bool = match (parse(a), parse(b)) {
     (Ok(x), Ok(y)) => x.host == y.host && x.port == y.port,
@@ -327,10 +295,7 @@ fun same_app(a: string, b: string): bool = match (parse(a), parse(b)) {
 
 /**
  * Returns the tab already showing the app at `path`, loading or running:
- * its last-used instance when it has several (PRP-033).
- *
- * Example:
- *     open_tab_of(m, "counter.wasm")
+ * its last-used instance when it has several.
  */
 fun open_tab_of(m: Model, path: string): Option<i64> {
     let mut found: Option<Tab> = None;
@@ -344,20 +309,10 @@ fun open_tab_of(m: Model, path: string): Option<i64> {
     found.map(fun(t: Tab) = t.id)
 }
 
-/**
- * Says whether `id` is an empty tab.
- *
- * Example:
- *     is_blank(m, 3)
- */
+/** Says whether `id` is an empty tab. */
 fun is_blank(m: Model, id: i64): bool = m.blanks.any(fun(b: i64) = b == id);
 
-/**
- * Returns every tab's id, app and empty, in the order they were made.
- *
- * Example:
- *     order(m)
- */
+/** Returns every tab's id, app and empty, in the order they were made. */
 fun order(m: Model): i64[] {
     let mut all: i64[] = m.tabs.map(fun(t: Tab) = t.id);
     for b of m.blanks {
@@ -367,36 +322,20 @@ fun order(m: Model): i64[] {
     all
 }
 
-/**
- * Returns the id the next app placed will take: the current empty tab's,
- * which it fills, else a new one.
- *
- * Example:
- *     slot(m)
- */
+/** Returns the id the next app placed will take: the current empty tab's, which it fills, else a new one. */
 fun slot(m: Model): i64 = match m.current {
     Some(id) if is_blank(m, id) => id,
     _ => m.next,
 };
 
-/**
- * Shows a tab, if it's open.
- *
- * Example:
- *     show_tab(m, 2)
- */
+/** Shows a tab, if it's open. */
 fun show_tab(m: Model, id: i64): Model = if app(m, id).is_some() || is_blank(m, id) {
     Model { current: Some(id), editing: false, ..m }
 } else {
     m
 };
 
-/**
- * Changes one tab's app.
- *
- * Example:
- *     with_tab(m, id, fun(a) = handle(a, msg))
- */
+/** Changes one tab's app with `f`. */
 fun with_tab(m: Model, id: i64, f: fun(AppPage): AppPage): Model = Model {
     tabs: m.tabs.map(fun(t: Tab) = if t.id == id { Tab { page: f(t.page), ..t } } else { t }),
     ..m,
@@ -404,11 +343,8 @@ fun with_tab(m: Model, id: i64, f: fun(AppPage): AppPage): Model = Model {
 
 /**
  * Closes a tab, app or empty; an app's window state goes with it. The tab
- * after it in creation order (else the one before) becomes current; closing
- * the last tab leaves one empty tab (PRP-024).
- *
- * Example:
- *     close(m, 2)
+ * after it in creation order, else the one before, becomes current, and
+ * closing the last tab leaves one empty tab.
  */
 fun close(m: Model, id: i64): Model {
     let all = order(m);
@@ -423,7 +359,9 @@ fun close(m: Model, id: i64): Model {
     if at < 0 {
         return m;
     }
-    // Its place is kept (PRP-062); its window's state goes with it (session 189).
+    // Its place is kept in your recent places, but its window's state goes
+    // with it: state lives with its window, and what should last belongs in
+    // the app's storage.
     let mut places = m.recent;
     if let Some(a) = app(m, id) {
         places = remember(m.recent, m.people, a, m.now);
@@ -439,7 +377,7 @@ fun close(m: Model, id: i64): Model {
     };
     let closed = Model {
         tabs: m.tabs.filter(fun(t: Tab) = t.id != id),
-        // Its notice goes with it (PRP-051).
+        // Its notice is about it, so it goes too.
         tab_notices: m.tab_notices.filter(fun(x: (i64, Notice)) = x.0 != id),
         blanks: m.blanks.filter(fun(b: i64) = b != id),
         current: current,
@@ -456,7 +394,7 @@ fun add_tab(m: Model, page: AppPage): Model {
     let id = slot(m);
     let mut more = m.tabs;
     more.push(Tab { id: id, page: page });
-    // An app opened from an empty tab fills it: its id and its place (PRP-024).
+    // An app opened from an empty tab fills it, taking its id and its place.
     if id != m.next {
         return Model {
             tabs: more,
@@ -477,11 +415,5 @@ fun app(m: Model, id: i64): Option<AppPage> {
     None
 }
 
-/**
- * The window with the person's new choices (PRP-038): its theme follows at
- * once, colours and text size.
- *
- * Example:
- *     with_prefs(m, Prefs { light: true, ..m.prefs })
- */
+/** The window with your new choices from Settings; its colours and text size follow at once. */
 fun with_prefs(m: Model, p: Prefs): Model = Model { prefs: p, theme: theme_for(p), ..m };

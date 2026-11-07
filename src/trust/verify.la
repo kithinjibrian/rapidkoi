@@ -1,16 +1,19 @@
 /**
- * Opening a signed site: fetch its key file, its index and the current
- * build, and check each before the next, failing closed: the key (first
- * use, or a rotation trail signed by the key trusted before), the index
- * (signature, host, a sequence never lower than one seen, a current version
- * that isn't withdrawn), then the build (size, hash, signature, key, host).
- * Nothing here runs an app, and there is no way past a failed check.
+ * Checking a signed site: its key file, its index and a build, each
+ * checked before the next is fetched. The key must be one trusted for the
+ * host, or one a trail of signed rotations leads to from a trusted key;
+ * when no key is trusted for the host yet, the first one seen is taken.
+ * The index must be signed by that key, name the host, have a sequence no
+ * lower than the highest seen, and list the version to open without
+ * withdrawing it. The build must have the size and SHA-256 the index
+ * gives, carry a valid signature by that same key, and name the host. A
+ * failed check refuses the site, and nothing here skips one.
  *
- * Trust is host → key and the highest sequence seen, kept in a `Keyring`
- * the window holds; `saving` keeps it on disk across restarts (PRP-007).
+ * What is trusted lives in a `Keyring`: the identities (host, key, highest
+ * index sequence seen) Rapidkoi trusts. `data.saving` keeps it on disk.
  *
- * Depends on: std.crypto, std.time, trust.index, bundles.signing, trust.keys, bundles.rules
- * Used by: bundles.loader, window.tabs, ui.frame, panel
+ * Doesn't fetch anything (the caller passes the function that does) and
+ * doesn't run apps.
  */
 import std.crypto { sha256, equal };
 import std.time;
@@ -28,11 +31,11 @@ import bundles.rules { BundleError, reason as bundle_reason };
 
 /** How far Rapidkoi trusts where an app came from. */
 enum Standing {
-    /** Its site's key, index and build all checked out (development: this machine). */
+    /** Its site's key, index and build all passed every check. */
     Verified,
-    /** A signed file whose key is trusted for its host this session. */
+    /** A signed file whose key the keyring trusts for the host it names. */
     Trusted,
-    /** A signed file whose key Rapidkoi hasn't met: it runs as a stranger. */
+    /** A signed file whose key isn't trusted for the host it names. */
     NotConfirmed,
 }
 
@@ -48,9 +51,9 @@ struct Trust {
     build: u8[],
     /** Whether this is a second publisher for the host, opened as a separate app. */
     separate: bool,
-    /** When its key was first trusted, in ms since 1970; 0 when not recorded or not trusted. */
+    /** When the app was first trusted, in milliseconds since 1970; 0 when that isn't known or it isn't trusted. */
     since: i64,
-    /** The key first trusted for this app, kept through signed rotations: who the app is (PRP-011). */
+    /** The key first trusted for this app, kept through signed rotations, which says who the app is; an untrusted file's own key. */
     origin: u8[],
 }
 
@@ -58,7 +61,7 @@ struct Trust {
 struct Change {
     /** The host. */
     host: string,
-    /** The key trusted before. */
+    /** A key trusted for the host before: the first in the keyring, when there are several. */
     old: u8[],
     /** The key the site has now. */
     new: u8[],
@@ -66,31 +69,31 @@ struct Change {
 
 /** Why a site couldn't be verified. */
 enum VerifyError {
-    /** No key file (a 404): an unsigned development server. */
+    /** The site has no key file (it answered 404), so it isn't signed. */
     Unsigned,
-    /** A file couldn't be fetched: which, why. */
+    /** A file couldn't be fetched, or came back with a status other than 200: which file, and why. */
     Fetch(string, string),
-    /** The key file or index was refused. */
+    /** The key file or the index was refused. */
     Index(IndexError),
     /** The key file is for another host: found, wanted. */
     WrongHost(string, string),
-    /** The key changed without approval. */
+    /** The site's key isn't trusted for its host, and no signed trail leads to it from a key that is. */
     Unapproved(Change),
-    /** An older index than one already seen: got, seen. */
+    /** The index's sequence is lower than the highest already seen: got, seen. */
     Older(i64, i64),
     /** The index's current version isn't listed. */
     NoCurrent(string),
-    /** The current version was withdrawn: version, the publisher's reason. */
+    /** The version to open was withdrawn: the version, and the publisher's reason. */
     Withdrawn(string, string),
     /** The build's size differs from the index's. */
     Size,
     /** The build's hash differs from the index's. */
     Hash,
-    /** The build itself was refused. */
+    /** The build itself was refused: its signature, its hashes or a bundle rule. */
     Build(BundleError),
     /** The build isn't signed, or not by the site's key. */
     BuildKey,
-    /** The build names another host. */
+    /** The build names another host: the one it names. */
     BuildHost(string),
 }
 
@@ -104,22 +107,27 @@ struct Identity {
     sequence: i64,
     /** Whether it's a second publisher for the host, opened as a separate app. */
     separate: bool,
-    /** When it was first trusted, in milliseconds since 1970; 0 when not recorded (format 1). */
+    /** When the app was first trusted, in milliseconds since 1970; 0 when that wasn't recorded. */
     since: i64,
-    /** The key first trusted for this app, kept through signed rotations: who the app is (PRP-011). */
+    /** The key first trusted for this app, kept through signed rotations, which says who the app is. */
     origin: u8[],
-    /** The name the person gave a separate app before opening it (PRP-049); `None` uses its manifest's. */
+    /**
+     * What the app is called: the name the person gave it, or its build's
+     * own name when it was recorded. `None` when neither was kept, and its
+     * manifest's name is used.
+     */
     name: Option<string>,
-    /** Whether its address opens this app when it has several (PRP-050). */
+    /** Whether its address opens this app when the host has several. */
     default: bool,
 }
 
-/** The keys trusted this session, shared by every copy (it's a box). */
+/** The identities Rapidkoi trusts. Its fields are `Ref`s, so every copy shares the same ones. */
 struct Keyring {
+    /** The trusted identities; a newly recorded one is added at the end. */
     known: Ref<Identity[]>,
-    /** How many times trust was recorded: a save is due when it moves. */
+    /** How many times the trusted identities changed: when it moves, they need saving. */
     count: Ref<i64>,
-    /** Rotations followed (host, old key, new key), oldest first: state moves with them. */
+    /** The rotations recorded (host, old key, new key), oldest first, so an app's saved state can follow its key. */
     moved: Ref<(string, u8[], u8[])[]>,
 }
 
@@ -134,71 +142,46 @@ struct Verified {
 /** Where a site keeps Rapidkoi's files. */
 const SITE: string = "/.well-known/rapidkoi";
 
-/**
- * An empty keyring, for a new session.
- *
- * Example:
- *     let ring = keyring();
- */
+/** An empty keyring, for when nothing is trusted yet. */
 fun keyring(): Keyring = keyring_of([]);
 
-/**
- * A keyring trusting `ids`: what was saved.
- *
- * Example:
- *     keyring_of(read_trust(bytes)?)
- */
+/** A keyring trusting `ids`, such as the identities that were saved. */
 fun keyring_of(ids: Identity[]): Keyring = Keyring {
     known: Ref.new(ids),
     count: Ref.new(0),
     moved: Ref.new([]),
 };
 
-/**
- * Returns the identities a keyring trusts, to save.
- *
- * Example:
- *     trust_file(identities(ring))
- */
+/** Returns the identities a keyring trusts, to save. */
 fun identities(ring: Keyring): Identity[] = ring.known.get();
 
 /**
- * Returns the rotations this keyring followed (host, old key, new key),
- * oldest first: compare lengths to find the new ones.
- *
- * Example:
- *     moves(ring)
+ * Returns the rotations this keyring recorded (host, old key, new key),
+ * oldest first. Compare two lengths to find the new ones.
  */
 fun moves(ring: Keyring): (string, u8[], u8[])[] = ring.moved.get();
 
 /**
- * Returns how many times trust was recorded in this keyring: compare two
+ * Returns how many times this keyring's identities changed. Compare two
  * readings to know whether there's anything new to save.
- *
- * Example:
- *     if changes(ring) != before { save(…) }
  */
 fun changes(ring: Keyring): i64 = ring.count.get();
 
-/** What a check found to trust: recorded with `record` when it's used. */
+/** What a check found to trust, for `record` to keep once the build is used. */
 struct Record {
-    /** The identity it was checked as (the one it replaces); none on first use. */
+    /** The identity it was checked as, which this one replaces; `None` on first use. */
     from: Option<Identity>,
     /** The identity to trust now: its key and the sequence reached. */
     now: Identity,
 }
 
 /**
- * Verifies a site and returns its current build, checked, recording trust
- * once everything passed: `check_site` then `record`.
+ * Verifies a site and returns its current build, recording what it trusts
+ * once every check passed: `check_site`, then `record`.
  *
- * @param ring this session's keyring
- * @param host the address's host, `localhost:8000` in development
- * @param get fetches a path on the site, as (status, body)
- * @returns the build and its trust; or the first check that failed
- *
- * Example:
- *     verify_site(ring, "localhost:8000", fetcher)?
+ * @param host the address's host, with its port, such as `localhost:8000`
+ * @param get fetches a path on the site, as (status, body), or says why it couldn't
+ * @returns the build and its trust, or the first check that failed
  */
 fun verify_site(
     ring: Keyring,
@@ -211,35 +194,27 @@ fun verify_site(
 }
 
 /**
- * Returns the identities trusted for a host: a snapshot, plain data, to
- * check a site against away from the keyring (in a background task).
- *
- * Example:
- *     known_for(ring, "localhost:8000")
+ * Returns the identities trusted for a host, as a copy a site can be
+ * checked against away from the keyring, in a background task.
  */
 fun known_for(ring: Keyring, host: string): Identity[] = ring.known.get().filter(
     fun(k: Identity) = k.host == host,
 );
 
 /**
- * Records what a check found: a first use, a higher sequence or a
- * rotation (moving the state with it). Nothing new records nothing.
- *
- * Example:
- *     record(ring, r)
+ * Records what a check found: a first use, a higher sequence, a rotation
+ * or a newly kept name. A rotation is also added to `moves`, so the app's
+ * saved state can follow it. When nothing changed, it records nothing.
  */
 fun record(ring: Keyring, r: Record) = remember(ring, r.from, r.now);
 
 /**
- * Verifies a site against a snapshot of the identities trusted for its
- * host, recording nothing: the same checks, in the same order, as
- * `verify_site`. Safe to run in a background task.
+ * Verifies a site against a copy of the identities trusted for its host,
+ * recording nothing: the same checks, in the same order, as `verify_site`.
+ * Safe to run in a background task.
  *
- * @param known_all the identities trusted for `host` (`known_for`; others are ignored)
- * @returns the build and its trust, and what to record; or the first check that failed
- *
- * Example:
- *     check_site(known_for(ring, host), host, fetcher)?
+ * @param known_all the identities trusted for `host`, from `known_for`; any for other hosts are ignored
+ * @returns the build, its trust and what to record, or the first check that failed
  */
 fun check_site(
     known_all: Identity[],
@@ -248,15 +223,13 @@ fun check_site(
 ): Result<(Verified, Record), VerifyError> = check_site_at(known_all, host, get, None);
 
 /**
- * Verifies a site as `check_site` does, at the version a link names
- * (PRP-036): that build while the index still lists it, refused if it was
- * withdrawn; the current one when it's no longer listed.
+ * Verifies a site as `check_site` does, but opens the version a link
+ * names while the index lists it, and the current version when it
+ * doesn't. A listed version that was withdrawn is refused, not replaced by
+ * the current one.
  *
  * @param wanted the link's version, if it names one
- * @returns the build and its trust, and what to record; or the first check that failed
- *
- * Example:
- *     check_site_at(known_for(ring, host), host, fetcher, Some("1.4.0"))?
+ * @returns the build, its trust and what to record, or the first check that failed
  */
 fun check_site_at(
     known_all: Identity[],
@@ -264,7 +237,7 @@ fun check_site_at(
     get: fun(string): Result<(i64, u8[]), string>,
     wanted: Option<string>,
 ): Result<(Verified, Record), VerifyError> {
-    // 1. The key.
+    // First, the key file.
     let fetched = get("{SITE}/key");
     let kf_bytes = match fetched {
         Ok((404, _)) => {
@@ -277,8 +250,9 @@ fun check_site_at(
         return Err(VerifyError.WrongHost(kf.host, host));
     }
     let known = known_all.filter(fun(k: Identity) = k.host == host);
-    // The identity this site is checked as: the known key it matches or a
-    // signed trail leads from; none on first use.
+    // The site is checked as the trusted identity with its key, or else
+    // one whose key a trail of signed rotations leads from. On first use
+    // there is none.
     let from = match first(known, fun(k: Identity) = equal(k.key, kf.key)) {
         Some(k) => Some(k),
         None => first(known, fun(k: Identity) = follow(k.key, kf).is_ok()),
@@ -289,7 +263,7 @@ fun check_site_at(
     let key = kf.key;
     let seen = from.map(fun(k: Identity) = k.sequence).unwrap_or(0);
     let separate = from.map(fun(k: Identity) = k.separate).unwrap_or(false);
-    // 2. The index, signed by that key.
+    // Then the index, which must be signed by that key.
     let ix = read_index(body("index", get("{SITE}/index"))?, key, host).map_err(VerifyError.Index)?;
     if ix.sequence < seen {
         return Err(VerifyError.Older(ix.sequence, seen));
@@ -306,7 +280,7 @@ fun check_site_at(
     if let Some(why) = v.withdrawn {
         return Err(VerifyError.Withdrawn(v.version, why));
     }
-    // 3. The build that index names.
+    // Last, the build the index names.
     let bytes = body("build", get("{SITE}/builds/{hex(v.sha256)}.rkb"))?;
     if bytes.len != v.size {
         return Err(VerifyError.Size);
@@ -322,7 +296,7 @@ fun check_site_at(
     if s.host != host {
         return Err(VerifyError.BuildHost(s.host));
     }
-    // Everything passed: what to remember is the key and how far the sequence got.
+    // Every check passed, so the key and the sequence it reached can be trusted.
     let r = Record {
         from: from,
         // A rotation or a higher sequence keeps the first use's date.
@@ -332,9 +306,10 @@ fun check_site_at(
             sequence: ix.sequence,
             separate: separate,
             since: from.map(fun(k: Identity) = k.since).unwrap_or(time.now_ms()),
-            // A rotation keeps who the app is, and its name; a first use starts it here.
+            // A rotation keeps who the app is; a first use starts it here.
             origin: from.map(fun(k: Identity) = k.origin).unwrap_or(key),
-            // The person's name for it, else its own, for "Which app?" (PRP-049).
+            // A name already kept, which may be one the person gave, wins
+            // over the build's own.
             name: match from.and_then(fun(k: Identity) = k.name) {
                 Some(n) => Some(n),
                 None => named(opened.bundle.manifest.name),
@@ -362,12 +337,8 @@ fun check_site_at(
 }
 
 /**
- * Trusts a site's new key as a separate app ("Open as a separate app"),
- * under the name the person gave it (PRP-049): the old key stays trusted
- * too, as another app.
- *
- * Example:
- *     separate(ring, change, "Bob's Notes")
+ * Trusts a site's new key as a separate app, under the name the person
+ * gave it. The old key stays trusted too, as another app.
  */
 fun separate(ring: Keyring, c: Change, name: string) {
     ring.known.update(fun(all: Identity[]) {
@@ -388,11 +359,9 @@ fun separate(ring: Keyring, c: Change, name: string) {
 }
 
 /**
- * Says how far a signed file is trusted: `Trusted` when its key is trusted
- * for its host this session, `NotConfirmed` otherwise. It never adds trust.
- *
- * Example:
- *     standing_of(ring, opened.signed?)
+ * Says how far a signed file is trusted: `Trusted` when the keyring trusts
+ * its key for the host it names, `NotConfirmed` otherwise. It never adds
+ * trust.
  */
 fun standing_of(ring: Keyring, s: Signed): Trust {
     let found = first(ring.known.get(), fun(k: Identity) = k.host == s.host && equal(k.key, s.key));
@@ -403,17 +372,13 @@ fun standing_of(ring: Keyring, s: Signed): Trust {
         build: s.hash,
         separate: found.map(fun(k: Identity) = k.separate).unwrap_or(false),
         since: found.map(fun(k: Identity) = k.since).unwrap_or(0),
-        // A key Rapidkoi hasn't met is its own app: never a trusted publisher's.
+        // An untrusted key is its own app, so the file is never taken for a
+        // trusted publisher's.
         origin: found.map(fun(k: Identity) = k.origin).unwrap_or(s.key),
     }
 }
 
-/**
- * Returns a plain sentence for a verify error.
- *
- * Example:
- *     reason(e)
- */
+/** Returns a plain sentence for a verify error. */
 fun reason(e: VerifyError): string = match e {
     Unsigned => "The site has no key: it isn't signed",
     Fetch(what, why) => "The app's {what} couldn't be fetched ({why})",
@@ -430,16 +395,17 @@ fun reason(e: VerifyError): string = match e {
     BuildHost(h) => "The app's build is for {h}, not this site",
 };
 
-/** An app's own name, kept with its identity when it's one a person could have given (PRP-049). */
+/** An app's own name, kept with its identity only when it has 1 to 64 characters, as the trust file requires. */
 fun named(name: string): Option<string> = if name != "" && name.char_count() <= 64 {
     Some(name)
 } else {
     None
 };
 
-/** Records an identity, in place of the one it was checked as (after a rotation, its old key). */
+/** Records an identity in place of the one it was checked as (after a rotation, the one with the old key). */
 fun remember(ring: Keyring, from: Option<Identity>, now: Identity) {
-    // Nothing new (the same key at the same sequence): nothing to save.
+    // The same key, sequence, separateness and name changes nothing, so
+    // no save is due.
     if let Some(f) = from {
         if f.host == now.host && equal(
             f.key,

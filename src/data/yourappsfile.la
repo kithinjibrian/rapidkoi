@@ -1,11 +1,10 @@
 /**
- * The `apps` file (PRP-067): every app you've opened, with its name, icon
- * and colour, its host when signed, and when you first and last opened it.
- * Read as hostile, every field checked, as the other files in the data
- * folder are.
+ * The `apps` file: every app you've opened, with its name, icon and
+ * colour, its first key and host when signed, and when you first and last
+ * opened it. Read as hostile, every field checked, as the other files in
+ * the data folder are.
  *
- * Depends on: cbor, data.remembered, data.recentfile, window.yourapps
- * Used by: data.saving
+ * Doesn't decide which apps are listed: that's `window.yourapps`.
  */
 import cbor { Value };
 import data.remembered { Unreadable, Face, file, root, icon, entry, text, blob, colour_in };
@@ -18,12 +17,7 @@ const MAX_APPS_FILE: i64 = 64 * 1024 * 1024;
 /** The longest host kept: a DNS name's. */
 const MAX_HOST: i64 = 253;
 
-/**
- * Encodes the apps file.
- *
- * Example:
- *     save(s, "apps", apps_file(m.apps))?
- */
+/** Encodes the apps file. */
 fun apps_file(
     a: Apps,
 ): u8[] = file("apps", "apps", Value.Map([entry("items", Value.Array(a.items.map(fun(x: App) {
@@ -52,10 +46,10 @@ fun apps_file(
  * Reads the apps file: at most `MAX_APPS`, each once by path and first
  * key, with a path of at most 4,096 bytes, a name, times within years
  * 1970 to 9999, a 32-byte origin and a host of 1–253 bytes. An icon
- * breaking the icon rules is dropped.
+ * breaking the icon rules, or a colour that isn't `#rrggbb`, is dropped.
  *
- * Example:
- *     read_apps(bytes)?
+ * @returns the apps; `Err(Newer)` for a newer Rapidkoi's file,
+ *     `Err(Broken)` when anything else is wrong with it
  */
 fun read_apps(bytes: u8[]): Result<Apps, Unreadable> {
     let v = root(bytes, "apps", 5, 10 * MAX_APPS + 16, MAX_APPS_FILE)?.get("apps").ok_or(

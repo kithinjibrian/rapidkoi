@@ -1,11 +1,11 @@
 /**
- * The people file (PRP-011, format 5 since PRP-052): encoding everything
- * in `people` and reading it back as hostile input, every host a host
- * name, every origin 32 bytes, every name at most `MAX_NAME` characters.
- * Saved by `saving` as it changes. Not what the settings mean (`people`).
+ * The people file: encoding everything in `people.people`, and reading it
+ * back. Reading checks every field as if it were hostile: every host a
+ * host name, every origin 32 bytes, every name at most `MAX_NAME`
+ * characters. Files in formats 1 to 4 are read and brought up to date.
+ * `data.saving` saves it whenever it changes.
  *
- * Depends on: cbor, data.remembered, bundles.rules, bundles.permissions, net.network, guest.limits, people.people, people.forgotten
- * Used by: data.saving
+ * Doesn't decide what the settings mean: that's `people.people`.
  */
 import cbor { Value, Entry, Limits, decode, encode };
 import data.remembered { Unreadable };
@@ -16,18 +16,16 @@ import guest.limits { MAX_SERVERS };
 import people.people { People, Person, Grant, OwnLooks, MAX_NAME, MAX_PEOPLE };
 import people.forgotten { forgotten_value, read_forgotten };
 
-/** The file's format: 3 permissions (PRP-031), 4 look switches (PRP-038), 5 Sign in, forgotten apps (PRP-052). */
+/**
+ * The file's format. Format 2 added each app's servers, 3 the permission
+ * settings, 4 the look switches, and 5 Sign in and forgotten apps.
+ */
 const FORMAT: i64 = 5;
 
-/** The file's cap in bytes. */
+/** The people file's cap in bytes. */
 const MAX_PEOPLE_FILE: i64 = 4 * 1024 * 1024;
 
-/**
- * Encodes the people file.
- *
- * Example:
- *     save(s, "people", people_file(people))?
- */
+/** Encodes the people file. */
 fun people_file(p: People): u8[] = encode(
     Value.Map([
         entry("format", Value.int(FORMAT)),
@@ -82,11 +80,10 @@ fun people_file(p: People): u8[] = encode(
 );
 
 /**
- * Reads the people file: every host a host name, every origin 32 bytes,
- * every name at most `MAX_NAME` characters.
+ * Reads the people file, checking every field.
  *
- * Example:
- *     read_people(bytes)?
+ * @returns `Err(Newer(format))` when a newer Rapidkoi wrote it,
+ *     `Err(Broken(why))` when it's damaged or isn't Rapidkoi's people file
  */
 fun read_people(bytes: u8[]): Result<People, Unreadable> {
     let bad = fun(why: string) = Unreadable.Broken(why);
@@ -156,7 +153,12 @@ fun read_people(bytes: u8[]): Result<People, Unreadable> {
     })
 }
 
-/** Sign in (format 5); before, automatically and not signed out (else each run started signed out). */
+/**
+ * Whether an app signs you in. Before format 5 there were two switches
+ * instead, and an app signed you in only if it did so automatically and
+ * you hadn't signed out, because one without automatic sign-in started
+ * each run signed out.
+ */
 fun signs_in(x: Value, format: i64): Result<bool, Unreadable> = match (
     format >= 5,
     flag(x, "signs_in"),
@@ -168,7 +170,7 @@ fun signs_in(x: Value, format: i64): Result<bool, Unreadable> = match (
     _ => Err(Unreadable.Broken("an app's Sign in isn't true or false")),
 };
 
-/** Each app's look switches (format 4; none before). */
+/** Each app's look switches; none before format 4. */
 fun looks_in(v: Value, format: i64): Result<OwnLooks[], Unreadable> {
     if format < 4 {
         return Ok([]);
@@ -196,7 +198,7 @@ fun looks_in(v: Value, format: i64): Result<OwnLooks[], Unreadable> {
     Ok(out)
 }
 
-/** The permission settings (format 3; none before): each app key, permission name and setting. */
+/** The permission settings, each an app key, a permission name and a setting; none before format 3. */
 fun grants_of(v: Value, format: i64): Result<Grant[], Unreadable> {
     if format < 3 {
         return Ok([]);
@@ -226,8 +228,9 @@ fun grants_of(v: Value, format: i64): Result<Grant[], Unreadable> {
 }
 
 /**
- * A list of server names (format 2; none in format 1): at most one more
- * than a manifest may declare, since the own host can be switched off too.
+ * A list of server names; none before format 2. It may hold one more than
+ * a manifest may declare, because the app's own host can be switched off
+ * too.
  */
 fun servers(v: Value, field: string, format: i64): Result<string[], Unreadable> {
     if format < 2 {
@@ -283,7 +286,8 @@ fun text(v: Value, field: string): Option<string> = match v.get(field) {
 
 fun entry(key: string, v: Value): Entry = Entry { key: Value.Text(key), value: v };
 
-/** The apps out of Recent (PRP-062): none in a file from before. */
+/** The apps you took out of Recent; none in a file without the list, as older ones are. */
+
 fun unlisted_in(v: Value): Result<string[], Unreadable> {
     let items = match v.get("unlisted") {
         None => {

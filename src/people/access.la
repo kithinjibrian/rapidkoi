@@ -1,12 +1,11 @@
 /**
- * What an app can reach (PRP-012), the model side: its own server, then
- * the servers its manifest declares, a switch for each on a signed app,
- * the servers an update added, and the one-time notice that says so. Its
- * page was the old info panel's; the redesign draws it natively again
- * later (DECISION-030). Requests themselves are `requests.la`'s.
+ * The model side of what an app can reach: its own server, then the
+ * servers its manifest declares, a switch for each on a signed app, the
+ * servers an update added and the one-time notice that says so. Also the
+ * key your permission settings for an app are kept under, and setting one.
  *
- * Depends on: window.actions, window.tabs, window.window, people.people, net.requests
- * Used by: shell
+ * Doesn't draw the Access page (`ui.settings`, `ui.appinfo`) or check and
+ * send requests (`net.requests`).
  */
 import window.notices { for_tab, more_servers };
 import window.actions { Msg };
@@ -32,12 +31,7 @@ struct Access {
     switches: bool,
 }
 
-/**
- * Works out the Access page's facts for an app page.
- *
- * Example:
- *     access_of(m, page)
- */
+/** Works out the Access page's facts for an app page. */
 fun access_of(m: Model, p: AppPage): Access {
     let a = allowed(m, p);
     let fresh = match p.trust {
@@ -55,11 +49,9 @@ fun access_of(m: Model, p: AppPage): Access {
 }
 
 /**
- * Applies a switch to the current app (the panel's app): off if it was on,
- * on if it was off. Nothing for an unsigned app, or with no app open.
- *
- * Example:
- *     on_access(m, "api.acme.com")
+ * Flips one server's switch for the app the settings act on: App info's
+ * app while it's shown, else the app in front. Nothing changes for an
+ * unsigned app, or with no app.
  */
 fun on_access(m: Model, server: string): Model = match settings_page(m) {
     Some(p) => match p.trust {
@@ -80,13 +72,11 @@ fun on_access(m: Model, server: string): Model = match settings_page(m) {
 };
 
 /**
- * Clears "New" for the app whose Access page was just left.
+ * Clears "New" for the app whose Access page was just left: the app in
+ * front before the message.
  *
- * @param before the model before the message, its panel maybe on Access
+ * @param before the model before the message
  * @param after the model after it
- *
- * Example:
- *     looked(m, next)
  */
 fun looked(before: Model, after: Model): Model {
     let was = match before.panel {
@@ -116,12 +106,10 @@ fun looked(before: Model, after: Model): Model {
 }
 
 /**
- * Notes what each signed app declares: on its first open, silently; after
- * an update adds servers, once, with the notice "Notes can now also reach
- * X" and "New" on its Access page.
- *
- * Example:
- *     news(m)
+ * Notes the servers each signed app in a tab declares. On its first open
+ * that happens silently. When an update adds servers, it happens once,
+ * with a notice on the app's tab ("Notes can now also reach …") and
+ * "New" beside them on its Access page.
  */
 fun news(m: Model): Model {
     let mut at = m;
@@ -152,7 +140,7 @@ fun noted(m: Model, id: i64, p: AppPage): Model {
         seen.push(s);
         fresh.push(s);
     }
-    // About this app: on its tab (PRP-051).
+    // The notice is about this app, so it goes on the app's own tab.
     for_tab(
         Model { people: with_person(m.people, Person { seen: seen, fresh: fresh, ..x }), ..m },
         id,
@@ -177,12 +165,9 @@ fun listed(a: Access): string[] {
 fun has(xs: string[], s: string): bool = xs.any(fun(x: string) = x == s);
 
 /**
- * Returns the key your permission settings for an app are kept under
- * (PRP-031): a signed app's host, else where it came from (`builtin:newtab`
- * for the new tab).
- *
- * Example:
- *     key_of(page)
+ * Returns the key your permission settings for an app are kept under: a
+ * signed app's host, else where it came from (`builtin:newtab` for the
+ * new tab).
  */
 fun key_of(p: AppPage): string = match p.trust {
     Some(t) => t.host,
@@ -190,12 +175,9 @@ fun key_of(p: AppPage): string = match p.trust {
 };
 
 /**
- * Sets a permission for the app whose settings card is open (PRP-031): the
- * current tab's app, or the new tab on the empty tab. A name it doesn't
- * know, or no app, changes nothing.
- *
- * Example:
- *     set_permission(m, "read_pins", Setting.Blocked)
+ * Sets a permission, by its name, for the app the settings act on: App
+ * info's app while it's shown, else the app in front, else the new tab.
+ * A name it doesn't know, or no app, changes nothing.
  */
 fun set_permission(m: Model, name: string, s: Setting): Model {
     let p = match settings_page(m) {

@@ -1,13 +1,12 @@
 /**
- * The person's time zone for the moments on screen (PRP-053): each
- * moment's offset, looked up once when it first shows and again on the
- * minute tick, kept in `Model.offsets` for drawing. The only place Rapidkoi
- * asks the system for its zone (`time.local_offset`, which the C library
- * caches): `update` calls this, `view` only reads the offsets (CLAUDE.md's
- * exceptions). Not the words (`guest.times`).
+ * Your time zone for the moments on screen: each moment's offset, looked
+ * up once when it first shows and again on the minute tick, and kept in
+ * `Model.offsets` for drawing. This is the only place Rapidkoi asks the
+ * system for its zone (`time.local_offset`). `view` does no I/O, so it only
+ * reads the offsets; `update` may look them up because the C library
+ * caches the zone, which makes the lookup cheap.
  *
- * Depends on: std.time, guest.nodes, window.window, window.tabs, window.widgets
- * Used by: shell, ui.content
+ * Writing a moment out in words is `guest.times`.
  */
 import std.time { TimeError, local_offset, now_ms };
 import guest.nodes { Node, Part };
@@ -16,10 +15,8 @@ import window.widgets { card_of };
 import window.tabs { AppPage, Page };
 
 /**
- * Returns each moment a screen shows, once, in the order they appear.
- *
- * Example:
- *     moments(d.root)
+ * Returns each moment a screen shows, in milliseconds since 1970, once
+ * each and in the order they appear.
  */
 fun moments(n: Node): i64[] {
     let out: Ref<i64[]> = Ref.new([]);
@@ -32,12 +29,7 @@ fun moments(n: Node): i64[] {
     out.get()
 }
 
-/**
- * Says whether a screen shows the person's name, so its key follows the name.
- *
- * Example:
- *     names_in(d.root)
- */
+/** Says whether a screen shows your name. */
 fun names_in(n: Node): bool {
     let found = Ref.new(false);
     walk(n, fun(p: Part) = match p {
@@ -60,18 +52,16 @@ fun walk(n: Node, each: fun(Part)) {
                 walk(k, each);
             }
         }
-        // A widget card's place (PRP-074): its box's times too.
+        // A widget card's place wraps a box, whose times count too.
         Place(_, _, inner) => walk(inner, each),
         _ => {}
     }
 }
 
 /**
- * Returns `have` with an offset for each moment it lacks; one the lookup
- * can't give stays out, to be drawn in UTC.
- *
- * Example:
- *     add_missing(m.offsets, moments(root), local_offset)
+ * Returns `have` with an offset, in seconds east of UTC, for each moment it
+ * lacks. A moment the lookup can't give an offset for stays out, and is
+ * drawn in UTC.
  */
 fun add_missing(
     have: Map<i64, i64>,
@@ -90,11 +80,9 @@ fun add_missing(
 }
 
 /**
- * Returns an offset for each moment, looked up anew: the minute tick's, so a
- * change of zone or daylight saving shows, and moments no longer shown go.
- *
- * Example:
- *     fresh(moments(root), local_offset)
+ * Returns an offset for each moment, all looked up anew, as the minute tick
+ * needs: a change of zone or daylight saving shows, and moments no longer
+ * shown are dropped.
  */
 fun fresh(at: i64[], lookup: fun(i64): Result<i64, TimeError>): Map<i64, i64> = add_missing(
     #{},
@@ -102,12 +90,7 @@ fun fresh(at: i64[], lookup: fun(i64): Result<i64, TimeError>): Map<i64, i64> = 
     lookup,
 );
 
-/**
- * Returns the screen in front: the current app's, else the new tab's on the empty tab.
- *
- * Example:
- *     front(m)
- */
+/** Returns the screen in front: the current app's, or the new tab's on the empty tab. */
 fun front(m: Model): Option<Node> = match page_of(m) {
     App(a) => running_root(a),
     Home => m.newtab.and_then(running_root),
@@ -118,21 +101,17 @@ fun running_root(a: AppPage): Option<Node> = match a.screen {
     _ => None,
 };
 
-/**
- * Says whether the screen in front shows a moment: then the minute tick runs.
- *
- * Example:
- *     if shows_time(m) { subs.push(Sub.every(MINUTE_MS, Msg.Minute)) }
- */
+/** Says whether anything shown has a moment in it, which is when the minute tick runs. */
 fun shows_time(m: Model): bool = shown_moments(m).len > 0;
 
 /**
- * Every moment shown: the screen in front's, and the notifications' while
- * the bell's card is open (PRP-066).
+ * Every moment shown: the screen in front's, the new tab's widgets', and
+ * the notifications' while the bell's card is open.
  */
 fun shown_moments(m: Model): i64[] {
     let mut on_screen = front(m).map(moments).unwrap_or([]);
-    // The new tab's widgets (PRP-073): when each was sent, and its own times.
+    // Each widget on the new tab shows when it was sent, besides any times
+    // in its own tree.
     match page_of(m) {
         Home => {
             for c of m.widgets.shown {
@@ -150,27 +129,24 @@ fun shown_moments(m: Model): i64[] {
 }
 
 /**
- * Adds offsets for moments newly on the screen in front: at the end of `update`.
- *
- * Example:
- *     settle(next)
+ * Adds offsets for moments newly shown, run after every message. It also
+ * moves `Model.now` to the clock when that is a minute or more behind.
  */
 fun settle(m: Model): Model {
     let at = shown_moments(m);
     if at.len == 0 {
         return m;
     }
-    // "now" may be from a load long done, or never set: a minute off at most.
+    // `m.now` may be from a load long done, or never set. Catching it up
+    // when it's a minute behind keeps it at most a minute off.
     let clock = now_ms();
     let now = if clock - m.now >= 60_000 { clock } else { m.now };
     Model { offsets: add_missing(m.offsets, at, local_offset), now: now, ..m }
 }
 
 /**
- * Looks every moment on the screen in front up again, at `now`: the minute tick.
- *
- * Example:
- *     refresh(m, now)
+ * Looks up every moment shown again and sets `Model.now` to `now`
+ * (milliseconds since 1970), on the minute tick.
  */
 fun refresh(m: Model, now: i64): Model = Model {
     offsets: fresh(shown_moments(m), local_offset),

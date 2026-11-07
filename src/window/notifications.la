@@ -1,14 +1,12 @@
 /**
- * Notifications (PRP-065, DECISION-093), pure: what apps told you, newest
- * first. One record for every kind: an app's own now; invites, shares and
- * updates, which only Rapidkoi makes, join with their own PRPs. An app
- * gives a sentence, a place in itself and a key; Rapidkoi fills in the
- * rest from the page that asked, so no app can speak for another. Each
- * app's name and icon are kept once beside them, as recent places keep
- * theirs.
+ * Notifications: what apps told you, newest first. Every kind shares one
+ * record, and an app's own is the only kind so far. An app gives a
+ * sentence, a place in itself and a key; Rapidkoi takes the app from the
+ * page that asked, so no app can speak for another. Each app's name and
+ * icon are kept once beside them, as recent places keep theirs.
  *
- * Depends on: data.remembered, window.tabs, window.recent, bundles.bundle
- * Used by: window.window, data.notificationsfile, guest.noticeanswers, guest.home, ui.appicons, window.pins
+ * Pure. Saving them is `data.notificationsfile`, and the bell's card is
+ * `ui.bell`.
  */
 import data.remembered { Face };
 import window.tabs { AppPage };
@@ -33,12 +31,7 @@ enum Kind {
     App,
 }
 
-/**
- * Returns a kind's name, as the file keeps it and the new tab reads it.
- *
- * Example:
- *     kind_name(Kind.App) == "app"
- */
+/** Returns a kind's name, such as "app", as the file keeps it and the new tab reads it. */
 fun kind_name(k: Kind): string = match k {
     App => "app",
 };
@@ -64,7 +57,7 @@ struct Notification {
     read: bool,
 }
 
-/** When an app last sent, for the rate: kept for this run only. */
+/** When an app sent a notification, for counting its rate. It isn't saved. */
 struct Sent {
     path: string,
     origin: Option<u8[]>,
@@ -81,12 +74,7 @@ struct Notifications {
     lately: Sent[],
 }
 
-/**
- * Returns no notifications.
- *
- * Example:
- *     no_notifications()
- */
+/** Returns no notifications. */
 fun no_notifications(): Notifications = Notifications { items: [], apps: [], next: 1, lately: [] };
 
 /**
@@ -95,14 +83,9 @@ fun no_notifications(): Notifications = Notifications { items: [], apps: [], nex
  * past `MAX_NOTICES` the oldest of all. Past `MAX_PER_MINUTE` from one app
  * in a minute, it's dropped.
  *
- * @param n your notifications
  * @param note the notification; its `id` is given here
- * @param app its app's name and icon, kept the newest
- * @param now the time it's sent
- * @returns the notifications, with it unless the rate dropped it
- *
- * Example:
- *     add(m.notifications, note, face, m.now)
+ * @param app its app's name and icon, replacing any kept before
+ * @param now the time, in milliseconds since 1970
  */
 fun add(n: Notifications, note: Notification, app: Face, now: i64): Notifications {
     let lately_sent = n.lately.filter(fun(s: Sent) = s.at > now - MINUTE);
@@ -141,11 +124,9 @@ fun add(n: Notifications, note: Notification, app: Face, now: i64): Notification
 }
 
 /**
- * Keeps a page's notification: `text` at its place with `fields`, from its
- * app (its path and first key, name and icon), never anything it names.
- *
- * Example:
- *     notify(m.notifications, page, "Your count reached 10", [("count", "10")], None, m.now)
+ * Keeps page `p`'s notification: `text`, opening its place with `fields`.
+ * Its app's path, first key, name and icon come from the page, never from
+ * anything the app sent.
  */
 fun notify(
     n: Notifications,
@@ -182,9 +163,6 @@ fun notify(
 /**
  * Takes back an app's notification by its key, once it's no longer true;
  * another app's with the same key stays.
- *
- * Example:
- *     withdraw(m.notifications, page.path, origin, "reached-10")
  */
 fun withdraw(
     n: Notifications,
@@ -198,12 +176,7 @@ fun withdraw(
     ),
 );
 
-/**
- * Forgets one app's notifications: the app forgotten.
- *
- * Example:
- *     forget_notifications(m.notifications, page.path, origin)
- */
+/** Forgets one app's notifications, for when you forget the app. */
 fun forget_notifications(
     n: Notifications,
     path: string,
@@ -216,28 +189,17 @@ fun forget_notifications(
 /**
  * Returns your notifications as they're listed: unread first, then read,
  * newest first within each.
- *
- * Example:
- *     listed(m.notifications)
  */
 fun listed(n: Notifications): Notification[] = n.items.filter(
     fun(x: Notification) = !x.read,
 ) + n.items.filter(fun(x: Notification) = x.read);
 
-/**
- * Returns how many are unread.
- *
- * Example:
- *     unread(m.notifications)
- */
+/** Returns how many are unread. */
 fun unread(n: Notifications): i64 = n.items.filter(fun(x: Notification) = !x.read).len;
 
 /**
  * Opens the notification at `index` as they're listed now: it's marked
- * read, and given back so its place opens; nothing when there's none.
- *
- * Example:
- *     open_at(m.notifications, 0)
+ * read, and given back so its place can be opened; `None` when there's none.
  */
 fun open_at(n: Notifications, index: i64): (Notifications, Option<Notification>) {
     let all = listed(n);
@@ -251,12 +213,7 @@ fun open_at(n: Notifications, index: i64): (Notifications, Option<Notification>)
     (Notifications { items: marked, ..n }, Some(all[index]))
 }
 
-/**
- * Removes the notification at `index` as they're listed now.
- *
- * Example:
- *     dismiss(m.notifications, 0)
- */
+/** Removes the notification at `index` as they're listed now. */
 fun dismiss(n: Notifications, index: i64): Notifications {
     let all = listed(n);
     if index < 0 || index >= all.len {
@@ -266,12 +223,7 @@ fun dismiss(n: Notifications, index: i64): Notifications {
     kept(n, n.items.filter(fun(x: Notification) = x.id != id))
 }
 
-/**
- * Returns the name and icon kept for a notification's app.
- *
- * Example:
- *     face_for(m.notifications, note)
- */
+/** Returns the name and icon kept for a notification's app. */
 fun face_for(n: Notifications, note: Notification): Option<Face> {
     for a of n.apps {
         if a.path == note.path {

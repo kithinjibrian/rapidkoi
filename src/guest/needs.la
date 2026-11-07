@@ -1,17 +1,19 @@
 /**
- * Which permission each ask needs (moved from `guest.effects` for its
- * size, PRP-067), and whether a page declared it. The new tab's, Settings',
- * notifications' and All apps' asks each name one; the rest need none.
+ * Which permission each ask needs, and whether a page declared it. The new
+ * tab's, Settings', notifications' and All apps' asks each need one; the
+ * rest need none.
  *
- * Depends on: guest.nodes, bundles.permissions, bundles.bundle, window.tabs
- * Used by: guest.effects
+ * Doesn't decide what happens when a page lacks one: that's `guest.effects`.
  */
 import guest.effectkinds { Effect };
 import bundles.permissions { Permission, name_of };
 import bundles.bundle { Manifest };
 import window.tabs { AppPage };
 
-/** Whether a page's manifest declares `p`: the loader let it through only if it may hold it. */
+/**
+ * Whether a page's manifest declares `p`. The loader refuses an app that
+ * declares a permission it may not hold, so declaring it means holding it.
+ */
 fun holds(page: AppPage, p: Permission): bool = page.manifest.map(
     fun(m: Manifest) = m.permissions.any(fun(n: string) = n == name_of(p)),
 ).unwrap_or(false);
@@ -27,16 +29,17 @@ fun needed(ask: Effect): Option<Permission> = match ask {
     Session(_) => Some(Permission.RestoreSession),
     RestoreSession(_) => Some(Permission.RestoreSession),
     SetPreference(_, _, _) => Some(Permission.ChangeSettings),
-    // A withdraw needs none: an app holds only its own notifications (PRP-065).
+    // Withdrawing needs no permission: an app can only withdraw its own
+    // notifications.
     Notify(_, _, _, _) => Some(Permission.Notify),
     Notifications(_) | OpenNotification(_, _) | DismissNotification(_, _) => Some(
         Permission.ReadNotifications,
     ),
-    // All apps (PRP-067): Forget and permissions only open Rapidkoi's panel.
+    // Forgetting an app and its permissions only open Rapidkoi's own panel,
+    // where the person decides, so they need no more than opening an app.
     Apps(_) => Some(Permission.ReadApps),
     OpenApp(_, _) | AppInfo(_, _) | ForgetApp(_, _) => Some(Permission.OpenApps),
     PinApp(_, _) | UnpinApp(_, _) => Some(Permission.ManagePins),
-    // Settings (PRP-075).
     You(_) => Some(Permission.ReadYou),
     Publishers(_) => Some(Permission.ReadPublishers),
     SetName(_, _, _) => Some(Permission.ChangeSettings),

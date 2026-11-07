@@ -1,13 +1,15 @@
 /**
  * The `keygen` and `publish` commands, and `pack` from `rapidkoi.toml`.
- * Publishing writes a static site: `.well-known/rapidkoi/` holds the public
- * key file, the signed index, and each kept version as
- * `builds/<sha256 hex>.rkb`; `index.html` is the landing page (PRP-036). It builds only on an index that verifies with
- * the project's key, writes nothing outside the site folder, and never
- * writes or prints the secret key.
  *
- * Depends on: std.fs, std.env, std.crypto, bundles.project, trust.keys, bundles.signing, trust.index, bundles.bundle
- * Used by: main, commands.pack
+ * Publishing writes a static site. `.well-known/rapidkoi/` holds the public
+ * key file, the signed index, and each kept version as
+ * `builds/<sha256 hex>.rkb`; `index.html` at the site's root is the landing
+ * page. Publishing builds only on an index that verifies with the project's
+ * key, and writes nothing outside the site folder.
+ *
+ * The secret key is written only by `keygen`, to the path `[publish].key`
+ * names, which must be outside the project's folder. It is never printed,
+ * and never written anywhere else.
  */
 import std.fs;
 import std.env;
@@ -47,11 +49,9 @@ const WELL_KNOWN: string = ".well-known/rapidkoi";
 /**
  * Runs `keygen` or `publish` from the program's arguments, in the current
  * folder's project: prints a summary, or `rapidkoi <command>: <what>` on stderr.
+ * Any `argv[1]` but "keygen" runs `publish`.
  *
  * @returns the exit code: 0 on success, 1 on any error
- *
- * Example:
- *     if argv[1] == "publish" { return publish.run(argv); }
  */
 fun run(argv: string[]): i32 {
     let command = argv[1];
@@ -80,13 +80,13 @@ fun run(argv: string[]): i32 {
 }
 
 /**
- * Makes the project's secret key at `[publish].key`.
+ * Makes the project's secret key at `[publish].key`, readable by its owner
+ * only.
  *
  * @param dir the project's folder, absolute
- * @returns what was written, with the key's fingerprint
- *
- * Example:
- *     make_key("/work/notes")?
+ * @returns what was written, with the public key's fingerprint; or why not:
+ *     the project, no host or key path, a key path inside the project, a key
+ *     already there, or making or writing it
  */
 fun make_key(dir: string): Result<string, string> {
     let p = read_project(dir).map_err(project_reason)?;
@@ -98,11 +98,8 @@ fun make_key(dir: string): Result<string, string> {
 }
 
 /**
- * Publishes the project's current version, or withdraws one with
- * `--withdraw VERSION --reason TEXT`.
- *
- * Example:
- *     publish_args("/work/notes", ["--withdraw", "1.0.0", "--reason", "Security fix in 1.0.1"])?
+ * Publishes the project's current version with no arguments, or withdraws
+ * one with exactly `--withdraw VERSION --reason TEXT`.
  */
 fun publish_args(dir: string, args: string[]): Result<string, string> {
     if args.len == 0 {
@@ -115,16 +112,16 @@ fun publish_args(dir: string, args: string[]): Result<string, string> {
 }
 
 /**
- * Packs, signs and publishes the project's version to its site folder:
- * adds it to the index (verified first), makes it current, prunes to
- * `keep`, and deletes the pruned builds.
+ * Packs, signs and publishes the project's version to its site folder: adds
+ * it to the index (verified first), makes it current, prunes to `keep`,
+ * writes the build, the index, the key file and the landing page, and
+ * deletes the pruned builds. The same version with the same bytes changes
+ * nothing.
  *
  * @param dir the project's folder, absolute
- * @returns a summary; or why not (the project, the key, a tampered or
- *     foreign index, a version reused with other bytes, writing)
- *
- * Example:
- *     publish_site("/work/notes")?
+ * @returns a summary; or why not: the project, the key, a tampered index or
+ *     one signed with another key, a version reused with other bytes, or
+ *     writing
  */
 fun publish_site(dir: string): Result<string, string> {
     let p = read_project(dir).map_err(project_reason)?;
@@ -139,12 +136,13 @@ fun publish_site(dir: string): Result<string, string> {
     let (kept, gone) = prune(after, p.keep);
     let root = "{p.site}/{WELL_KNOWN}";
     fs.make_dirs("{root}/builds").map_err(fun(e: string) = "can't make {root}/builds: {e}")?;
-    // The build first, then the index naming it: a reader never sees an
-    // index listing a build that isn't there yet.
+    // The build is written before the index naming it, so a reader never
+    // sees an index listing a build that isn't there yet.
     put("{root}/builds/{hex(sha)}.rkb", bytes)?;
     put("{root}/index", sign_index(kept, key).map_err(index_reason)?)?;
     put("{root}/key", key_file(KeyFile { host: key.host, key: key.public_key, rotations: [] }))?;
-    // What a browser shows at the app's address and at every link (PRP-036).
+    // A browser shows this page at the app's address and at every link to
+    // it.
     let page = landing_page(
         p.name,
         p.description,
@@ -176,9 +174,6 @@ fun publish_site(dir: string): Result<string, string> {
 /**
  * Marks a published version withdrawn, with the reason people will see,
  * and re-signs the index.
- *
- * Example:
- *     withdraw_version("/work/notes", "1.0.0", "Security fix in 1.0.1")?
  */
 fun withdraw_version(dir: string, version: string, why: string): Result<string, string> {
     let p = read_project(dir).map_err(project_reason)?;
@@ -189,14 +184,12 @@ fun withdraw_version(dir: string, version: string, why: string): Result<string, 
 }
 
 /**
- * Packs the project into one `.rkb` in its folder, `name-version.rkb`:
- * signed (format 2) when it has a host and a key, otherwise format 1.
+ * Packs the project into one `.rkb` in its folder, named `name-version.rkb`
+ * with spaces in the name made dashes: signed (format 2) when the project
+ * names both a host and a key, otherwise unsigned (format 1).
  *
  * @param dir the project's folder, absolute
  * @param force whether to replace an existing file
- *
- * Example:
- *     pack_project("/work/notes", false)?
  */
 fun pack_project(dir: string, force: bool): Result<string, string> {
     let p = read_project(dir).map_err(project_reason)?;
@@ -214,11 +207,9 @@ fun pack_project(dir: string, force: bool): Result<string, string> {
 }
 
 /**
- * The asset name an icon file is packed under: `icon.svg` for an SVG,
- * `icon.png` otherwise (the bundle's rules check what it really is).
- *
- * Example:
- *     icon_name("art/notes.svg")   // "icon.svg"
+ * The asset name an icon file is packed under: `icon.svg` for a file ending
+ * in `.svg` or `.SVG`, `icon.png` otherwise. The bundle's rules check what
+ * the file really is.
  */
 fun icon_name(file: string): string = if file.ends_with(".svg") || file.ends_with(".SVG") {
     "icon.svg"
@@ -227,14 +218,12 @@ fun icon_name(file: string): string = if file.ends_with(".svg") || file.ends_wit
 };
 
 /**
- * Reads a project's files into a bundle: the module, the icon, banners
- * and assets, named as `pack` names them.
- *
- * Example:
- *     bundle_of(read_project(dir)?)?
+ * Reads a project's files into a bundle: the module, the icon, banners and
+ * assets, named as `pack` names them.
  */
 fun bundle_of(p: Project): Result<Bundle, string> {
-    // Every app has an icon (PRP-060): nothing is packed or signed without one.
+    // Rapidkoi refuses an app without an icon, so nothing is packed or signed
+    // without one.
     let icon_file = p.icon.ok_or(
         "Give the app an icon: icon = \"icon.png\" in rapidkoi.toml (a square PNG of at least 128 px, or an SVG)",
     )?;

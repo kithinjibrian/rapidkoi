@@ -1,10 +1,9 @@
 /**
- * What the address box suggests, pure (PRP-015): what's already on this
- * computer and matches what was typed. Nothing typed leaves the computer;
- * an app's screens join once links exist.
+ * What the address box suggests: what's already on this computer and
+ * matches what was typed, from open tabs, pins and your recent places.
+ * Nothing typed leaves the computer.
  *
- * Depends on: window.actions, window.tabs, window.recent
- * Used by: ui.addressbox
+ * Doesn't draw the suggestions: that's `ui.addressbox`.
  */
 import window.actions { Msg };
 import window.tabs { Tab, Pin };
@@ -21,18 +20,11 @@ struct Suggestion {
 }
 
 /**
- * Returns what matches `query` by name or screen title, ignoring case:
- * open tabs, then pins, then your recent places whose apps aren't open
- * (PRP-062).
+ * Returns what matches `query` by name or screen title, ignoring case, in
+ * this order: open tabs, then pins, then your recent places whose apps
+ * aren't open. A blank query suggests nothing.
  *
- * @param query what's typed; blank suggests nothing
- * @param open the open tabs
- * @param pinned the pinned apps
  * @param places your recent places, newest first
- * @returns the suggestions, in that order
- *
- * Example:
- *     suggest("count", m.tabs, m.pinned, m.recent.places)
  */
 fun suggest(query: string, open: Tab[], pinned: Pin[], places: Place[]): Suggestion[] {
     let q = query.trim();
@@ -58,7 +50,8 @@ fun suggest(query: string, open: Tab[], pinned: Pin[], places: Place[]): Suggest
             });
         }
     }
-    // An open app is already among the tabs above; only a closed one's places are added.
+    // An open app is already among the tabs above, so only a closed app's
+    // places are added.
     for p of places {
         let open_now = open.any(fun(t: Tab) = t.page.path == p.path);
         if !open_now && matches(q, p.name, p.title) {
@@ -72,17 +65,7 @@ fun suggest(query: string, open: Tab[], pinned: Pin[], places: Place[]): Suggest
     found
 }
 
-/**
- * Says whether a search matches a name or title, ignoring case.
- *
- * @param query what the person typed
- * @param name an app's name
- * @param title its screen title, if any
- * @returns true when either contains the query
- *
- * Example:
- *     matches("COUNT", "counter", None)
- */
+/** Says whether a name or screen title contains what was typed, ignoring case. */
 fun matches(query: string, name: string, title: Option<string>): bool {
     let q = lower(query);
     lower(name).contains(q) || lower(title.unwrap_or("")).contains(q)

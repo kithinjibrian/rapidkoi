@@ -1,12 +1,11 @@
 /**
- * Contract 9's results, pure: reads what a guest's `handle` returned (its
- * state of named fields, what it asks for, its address's fields and their
- * kinds), checked against every limit (`limits.la`), and encodes a reply
- * to a request. Never calls a guest or GTK. The screen is `tree.la`'s; the
- * types live in `nodes.la` and are re-exported here.
+ * A guest's results, pure: reads what its `handle` returned (its state of
+ * named fields, what it asks for, its address's fields and their kinds),
+ * checked against every limit in `guest.limits`, and encodes the answer to
+ * a fetch.
  *
- * Depends on: cbor, guest.limits, guest.nodes, guest.links, guest.sqlasks, guest.blobasks, guest.fileasks, guest.notifyasks, guest.widgetasks, guest.appasks, guest.settingsasks, net.network
- * Used by: guest.running, guest.effects, window.tabs
+ * Never calls a guest or GTK. Reading a screen is `guest.tree`; the types
+ * are `guest.nodes` and `guest.effectkinds`.
  */
 import cbor { Value, Entry, Limits, decode, encode };
 import guest.limits {
@@ -32,9 +31,10 @@ import guest.settingsasks { settings_ask_of };
 
 /**
  * Decodes a `handle` result and takes out its state, checking its shape: a
- * map with array `effects` and a `state` that's a map with text keys, kept
- * as its CBOR. The state is the app's own data, bounded by its size (every
- * item is at least a byte).
+ * map with an array `effects` and a `state` that's a map with text keys,
+ * kept as its CBOR. The state is the app's own data, so it is bounded only
+ * by its size; every item is at least a byte, so the size bounds the item
+ * count too.
  */
 fun read_state(bytes: u8[]): Result<(Value, u8[]), ContractError> {
     if bytes.len > MAX_UPDATE {
@@ -72,17 +72,14 @@ fun read_state(bytes: u8[]): Result<(Value, u8[]), ContractError> {
 }
 
 /**
- * Reads what the guest's `handle` returned: the state and what it asks
- * for, its address's fields and their kinds, checked (at most `MAX_EFFECTS`; `identity`, `sign`, `fetch`, and
- * PRP-030's `pins`, `left_off`, `open_pin` and `continue`, PRP-062's
- * `recent` and `open_recent`, whose
- * permissions `effects` checks; a challenge of 1 to `MAX_CHALLENGE` bytes;
- * every one with a `msg`).
+ * Reads what the guest's `handle` returned: its state, what it asks for,
+ * and its address's fields and their kinds. Each ask's shape is checked
+ * here (at most `MAX_EFFECTS` of them, each with a `msg`); whether the app
+ * may make it is `guest.needs`' question.
  *
- * @returns the update; `Err(TooLong)`, `Err(Decode)`, or `Err(Invalid)`
- *
- * Example:
- *     read_update(bytes)?
+ * @returns the update; `Err(TooLong)` when the result is over `MAX_UPDATE`
+ *     bytes, `Err(Decode)` when it isn't CBOR within the limits, and
+ *     `Err(Invalid)` for anything wrong with its shape or an unknown ask
  */
 fun read_update(bytes: u8[]): Result<Update, ContractError> {
     let (value, state) = read_state(bytes)?;
@@ -133,7 +130,8 @@ fun read_update(bytes: u8[]): Result<Update, ContractError> {
         } else if kind == "now" {
             effects.push(Effect.Now(msg));
         } else if kind == "set_preference" {
-            // What the value may be is `preferences.apply`'s question, once it's allowed.
+            // Only the name is checked here. Whether the value fits is
+            // `preferences.apply`'s question, once the ask is allowed.
             match (e.get("name"), e.get("value")) {
                 (Some(Text(n)), Some(v)) if n.len <= 32 => effects.push(
                     Effect.SetPreference(msg, n, v),
@@ -178,16 +176,12 @@ fun read_update(bytes: u8[]): Result<Update, ContractError> {
                 }
             }
         } else if let Some(ask) = notice_ask_of(kind, msg, e)? {
-            // Notifications' asks (PRP-065): `notifyasks`'.
             effects.push(ask);
         } else if let Some(ask) = widget_ask_of(kind, msg, e)? {
-            // A widget's card (PRP-073): `widgetasks`'.
             effects.push(ask);
         } else if let Some(ask) = app_ask_of(kind, msg, e)? {
-            // All apps' asks (PRP-067): `appasks`'.
             effects.push(ask);
         } else if let Some(ask) = settings_ask_of(kind, msg, e)? {
-            // Settings' asks (PRP-075): `settingsasks`'.
             effects.push(ask);
         } else {
             return Err(nodes.invalid("update", "unknown effect \"{kind}\""));
@@ -197,10 +191,10 @@ fun read_update(bytes: u8[]): Result<Update, ContractError> {
 }
 
 /**
- * Reads a fetch effect's shape: a method and a URL as text, headers as a
- * text→text map, a body as bytes or a stored blob's key (`body_blob`,
- * PRP-055); bounded so a hostile one can't grow. Whether it may be sent is
- * `network.check_request`'s question.
+ * Reads a fetch ask's shape: a method and a URL as text, headers as a map
+ * of text to text, and a body as bytes or a stored blob's key
+ * (`body_blob`), each bounded so a hostile app can't make it grow. Whether
+ * it may be sent is `network.check_request`'s question.
  */
 fun fetch_of(e: Value): Result<(Request, Option<string>), ContractError> {
     let shape = fun(p: string) = nodes.invalid("update", p);
@@ -251,11 +245,8 @@ fun fetch_of(e: Value): Result<(Request, Option<string>), ContractError> {
 }
 
 /**
- * Returns a fetch's answer value: `{status, headers, body}` from the
+ * The value a fetch is answered with: `{status, headers, body}` from the
  * server, or `{error}` with the sentence when it wasn't sent or failed.
- *
- * Example:
- *     answer(msg, reply(Reply.Failed("You turned off api.acme.com for Notes")))
  */
 fun reply(r: Reply): Value = match r {
     Got(status, headers, body) => {
