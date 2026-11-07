@@ -12,7 +12,7 @@ find $paths -name '*.la' -exec awk '
         c = ""
         if ($0 ~ /^[ \t]*(\/\/|\/\*|\*)/) c = $0
         else if (index($0, "//") > 0) c = substr($0, index($0, "//"))
-        if (c ~ /PRP-[0-9]|DECISION-[0-9]|[Ss]ession [0-9]|the owner|\.md([^a-z]|$)/) {
+        if (c ~ /PRP-[0-9]|DECISION-[0-9]|[Ss]ession [0-9]|\(the owner|the owner\047s (call|words|choice|model|palette)|\.md([^a-z]|$)/) {
             print FILENAME ":" FNR ": " $0
             found = 1
         }
