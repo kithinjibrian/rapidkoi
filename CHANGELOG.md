@@ -9,6 +9,7 @@ Never deleted. Older entries are never modified.
 ## [Unreleased]
 
 ### Fixed
+- An app's requests keep their query: `…/notes?page=2` was sent as `…/notes`, any query name that wasn't a link's (`pageSize`) was refused, and a path starting `/@` was read as a link's version. Only the server is now checked as an address; the path and query go as written, holding only what a URL allows (a space, a line break, `\`, quotes or non-ASCII is "That isn't a web address"), and anything after `#` is left off.
 - On kivuli 0.68.2 (lugha-gtk 0.1.62): GTK no longer warns "Trying to measure … but it needs at least …" at start, when tabs open, or with an app open.
 
 ### Removed

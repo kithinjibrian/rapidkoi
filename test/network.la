@@ -42,6 +42,50 @@ fun the_own_host_and_declared_servers_are_allowed() {
     );
 }
 
+/** The URL a request to `url` is sent to, or why it's refused. */
+fun sent(url: string): string = match check_request(get(url), remote()) {
+    Ok(r) => r.url,
+    Err(e) => reason(e, "Counter"),
+};
+
+@test
+fun the_url_sent_keeps_its_path_and_query() {
+    assert_eq(sent("https://api.acme.com/v1/notes?page=2"), "https://api.acme.com/v1/notes?page=2");
+    // A server's query isn't a link's fields: any names, any number of them.
+    assert_eq(
+        sent("https://api.acme.com/notes?pageSize=20&sort=-date"),
+        "https://api.acme.com/notes?pageSize=20&sort=-date",
+    );
+    // A path starting with @ is the server's, not a link's version.
+    assert_eq(sent("https://api.acme.com/@me/notes"), "https://api.acme.com/@me/notes");
+    assert_eq(sent("https://api.acme.com/@1.2.0/x"), "https://api.acme.com/@1.2.0/x");
+    assert_eq(
+        sent("https://api.acme.com/find?q=work%20items"),
+        "https://api.acme.com/find?q=work%20items",
+    );
+    assert_eq(sent("https://api.acme.com?q=1"), "https://api.acme.com/?q=1");
+    // A server never sees what follows #, so it isn't sent.
+    assert_eq(sent("https://api.acme.com/notes?page=2#top"), "https://api.acme.com/notes?page=2");
+}
+
+@test
+fun a_url_holds_only_url_characters() {
+    let bad = [
+        "https://api.acme.com/a b",
+        "https://api.acme.com/a\\b",
+        "https://api.acme.com/café",
+        "https://api.acme.com/?q=<x>",
+        "https://api.acme.com/?q=a\"b",
+        "https://api.acme.com/x\r\nHost: evil.example",
+        "https://api.acme.com/?q=%zz",
+        "https://api.acme.com/?q=%4",
+        "https://user@api.acme.com/",
+    ];
+    for u of bad {
+        assert_eq(sent(u), "That isn't a web address");
+    }
+}
+
 @test
 fun a_switched_off_server_is_refused() {
     let a = Allowed { off: ["api.acme.com"], ..remote() };
