@@ -8,7 +8,7 @@ import rapidkoi.data.restoring { restore };
 import rapidkoi.window.actions { Msg, PanelPage, Confirm, NameScope, NamePart };
 import rapidkoi.window.tabs { AppPage, open_module, state_of };
 import rapidkoi.trust.verify { Trust, Standing };
-import rapidkoi.people.people { person };
+import rapidkoi.people.people { person, with_looks, looks_of };
 import rapidkoi.people.identity { master, public_key, user_label };
 import rapidkoi.guest.events { Happened, event_for };
 import rapidkoi.data.store { Store, store_at };
@@ -178,6 +178,16 @@ fun an_unsigned_app_can_t_have_an_account() {
     let p = open_module("Plain", "plain.wasm", engine, Module.from_text(engine, echo()).unwrap());
     let m = step(step(with_pages(engine, [p]), Msg.TogglePanel), Msg.PanelGo(PanelPage.Name));
     assert_eq(facts(m).person.is_none(), true);
+}
+
+@test
+fun forgetting_an_unsigned_app_removes_its_settings() {
+    let engine = Engine.new();
+    let p = open_module("Plain", "plain.wasm", engine, Module.from_text(engine, echo()).unwrap());
+    let m = with_pages(engine, [p]);
+    let set = Model { people: with_looks(m.people, "plain.wasm", true, true), ..m };
+    let forgot = step(step(set, Msg.Ask(Confirm.Forget(set.current.unwrap()))), Msg.Forget);
+    assert_eq(looks_of(forgot.people, "plain.wasm"), (false, false));
 }
 
 @test

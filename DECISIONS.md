@@ -760,6 +760,18 @@ Its first use is sync: what earlier entries call "the relay" (DECISION-068 to 07
 
 ## RESOLVED
 
+### DECISION-102 — A signed app's settings are kept by its host and first key
+
+**Status:** resolved (the owner, 2026-11-07: "shouldn't an app be keyed by address+key", then "you need to make breaking changes if it fixes bugs the correct way"); built
+**Raised:** 2026-11-07, from the comment rewrite: Forget left an app's permission settings, look switches and "Show in Recent" in the people file
+
+**Question:** Permission settings, look switches and "Show in Recent" were kept under a signed app's host alone, so every app at one address shared them, and Forget (DECISION-084's "its settings here will be removed") couldn't remove one app's without its neighbours'. How should they be keyed?
+
+**Decision:**
+- **By host and first key**, as the app's sign-in settings already were: `people.app_key` gives `host#origin-in-hex`. Built-in and unsigned apps stay keyed by where they came from.
+- **Forget removes all of an app's settings:** sign-in and names, permissions, looks and "Show in Recent", for signed and unsigned apps alike.
+- **The people file is format 6. A breaking change:** a signed app's settings saved under its host alone in an older file are dropped, since they can't be given to one app; those apps go back to their defaults once. Built-in and unsigned apps' settings, names, sign-in switches and forgotten apps' generations are kept.
+
 ### DECISION-101 — Backup words: 12, shown once, restored in Settings › You
 
 **Status:** resolved (the owner, 2026-11-06: "12 i'm the only one using rapidkoi", "show once, like a hardware wallet", then "yes that fits, record it"); not built, and every part gets the owner's security review when it is

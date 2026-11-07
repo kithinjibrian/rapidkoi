@@ -14,7 +14,16 @@ import window.actions { Msg };
 import window.tabs { AppPage, Page };
 import window.window { Model, page_of, settings_page };
 import window.notices { identity_trouble };
-import people.people { People, Person, MAX_NAME, person, with_person, forget_person };
+import people.people {
+    People,
+    Person,
+    MAX_NAME,
+    person,
+    with_person,
+    forget_person,
+    forget_settings,
+    app_key,
+};
 import people.identity { Master, IdentityError, public_key, user_label };
 import people.forgotten { tag_of, remember, key_generation };
 
@@ -119,8 +128,8 @@ fun generation_for(
 );
 
 /**
- * Removes an app's settings (`people.forget_person`) and keeps where its
- * next key starts: one past the generation it had, so when it's opened
+ * Removes all of an app's settings, its sign-in and names, permissions,
+ * looks and "Show in Recent", and keeps where its next key starts: one past the generation it had, so when it's opened
  * again it gets a new key.
  *
  * @param m the master secret; with `None`, nothing is kept. That's right
@@ -134,7 +143,7 @@ fun forget_app(
     host: string,
     origin: u8[],
 ): Result<People, IdentityError> {
-    let gone = forget_person(p, host, origin);
+    let gone = forget_settings(forget_person(p, host, origin), app_key(host, origin));
     match m {
         None => Ok(gone),
         Some(mm) => {
@@ -165,12 +174,16 @@ fun forget_account_of(a: AppPage, after: Model): Model = match a.trust {
     Some(t) => match forget_app(after.people, after.master, t.host, t.origin) {
         Ok(p) => Model { people: p, ..after },
         Err(e) => Model {
-            people: forget_person(after.people, t.host, t.origin),
+            people: forget_settings(
+                forget_person(after.people, t.host, t.origin),
+                app_key(t.host, t.origin),
+            ),
             notice: Some(identity_trouble(e)),
             ..after,
         },
     },
-    None => after,
+    // An unsigned app has no account, only the settings kept under where it came from.
+    None => Model { people: forget_settings(after.people, a.path), ..after },
 };
 
 /** At most `MAX_NAME` characters. */

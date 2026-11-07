@@ -1,7 +1,7 @@
-// The people file, now format 5: every older format read, every bad field
+// The people file, now format 6: every older format read, every bad field
 // naming itself. Pure.
 import rapidkoi.people.people_codec { read_people };
-import rapidkoi.people.people { People };
+import rapidkoi.people.people { People, Grant };
 import rapidkoi.data.remembered { Unreadable };
 import cbor { Value, Entry, encode };
 
@@ -87,9 +87,9 @@ fun bad_files_are_broken_naming_the_field() {
     );
     assert_eq(broken(read_people(long)), "a name is longer than 64 characters");
     let newer = encode(
-        Value.Map([entry("format", Value.int(6)), entry("kind", Value.Text("rapidkoi people"))]),
+        Value.Map([entry("format", Value.int(7)), entry("kind", Value.Text("rapidkoi people"))]),
     );
-    assert_eq(broken(read_people(newer)), "newer 6");
+    assert_eq(broken(read_people(newer)), "newer 7");
 }
 
 fun many(n: i64): string {
@@ -202,4 +202,40 @@ fun format_4_signs_in_only_where_it_signed_in_automatically() {
     ).unwrap().apps[0].signs_in;
     assert_eq((signs(true, false), signs(true, true), signs(false, false)), (true, false, false));
     assert_eq(read_people(format_4(true, false)).unwrap().apps[0].generation, 2);
+}
+
+@test
+fun before_format_6_a_signed_app_s_settings_by_host_alone_are_dropped() {
+    // They named an address, not an app, so they can't be told apart now.
+    let grant = fun(app: string) = Value.Map([
+        entry("app", Value.Text(app)),
+        entry("permission", Value.Text("read_pins")),
+        entry("setting", Value.Text("blocked")),
+    ]);
+    let bytes = encode(
+        Value.Map([
+            entry("format", Value.int(5)),
+            entry("kind", Value.Text("rapidkoi people")),
+            entry("first", Value.Text("")),
+            entry("last", Value.Text("")),
+            entry("apps", Value.Array([])),
+            entry(
+                "grants",
+                Value.Array([
+                    grant(HOST),
+                    grant("builtin:newtab"),
+                    grant("rapidkoi://localhost:8000"),
+                ]),
+            ),
+            entry("looks", Value.Array([])),
+            entry("forgotten", Value.Array([])),
+            entry("unlisted", Value.Array([Value.Text(HOST), Value.Text("builtin:settings")])),
+        ]),
+    );
+    let back = read_people(bytes).unwrap();
+    assert_eq(back.grants.map(fun(g: Grant) = g.app), [
+        "builtin:newtab",
+        "rapidkoi://localhost:8000",
+    ]);
+    assert_eq(back.unlisted, ["builtin:settings"]);
 }

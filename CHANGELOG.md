@@ -9,6 +9,7 @@ Never deleted. Older entries are never modified.
 ## [Unreleased]
 
 ### Fixed
+- Forget removes all of an app's settings, as its dialog says: its permission settings, Use my colours and text size, and Show in Recent stayed behind. A signed app's settings are now kept by its host and first key (DECISION-102), so apps at one address no longer share them and Forget removes only that app's. The people file is format 6: a signed app's settings saved by host alone go back to their defaults once.
 - The apps, widgets and trust files had the same fault: your apps past about 300, widget cards past about 160, or trust entries past about 9,400 (and the trust file past 1 MB, about 5,000 entries) set the whole file aside as broken at launch. Each now counts every item, and the trust file may be 8 MB.
 - A session at the open file's fullest (64 windows, each with a name, an app key and a link of 16 fields, and 64 apps with icons and colours) was set aside as broken at launch: its item count left out the keys and lists the file holds. It now counts every one.
 - An app's requests keep their query: `…/notes?page=2` was sent as `…/notes`, any query name that wasn't a link's (`pageSize`) was refused, and a path starting `/@` was read as a link's version. Only the server is now checked as an address; the path and query go as written, holding only what a URL allows (a space, a line break, `\`, quotes or non-ASCII is "That isn't a web address"), and anything after `#` is left off.
