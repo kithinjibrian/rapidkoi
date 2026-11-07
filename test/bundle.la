@@ -1,5 +1,5 @@
-// Bundle format 1, pure: reading and writing `.rkb` bytes, and every rule
-// a bundle must keep. No files, no guest, no display.
+// Reading and writing `.rkb` bytes, and every rule a bundle must keep.
+// Pure: no files, no guest, no display.
 import rapidkoi.bundles.bundle { Bundle, Manifest, Controls, read, write, asset };
 import rapidkoi.bundles.rules { BundleError, reason };
 import cbor { Value, encode };
@@ -30,8 +30,9 @@ fun good(): Bundle = Bundle {
 };
 
 /**
- * A bundle's CBOR with the manifest given as raw pairs, to break rules write
- * won't. Its icon (PRP-060) is added unless the assets already hold one.
+ * A bundle's CBOR with the manifest given as raw pairs, so a test can break
+ * rules that `write` won't. An icon is added unless the assets already hold
+ * one, since every bundle must have one.
  */
 fun raw(fields: (string, Value)[], assets: (string, Value)[]): u8[] {
     let mut all = assets;
@@ -84,10 +85,9 @@ fun a_bundle_round_trips() {
 fun a_minimal_bundle_reads() {
     let b = read(raw(base(), [])).unwrap();
     assert_eq(b.manifest.description, None);
-    // Every bundle names its icon (PRP-060).
     assert_eq(b.manifest.icon, Some("icon.png"));
     assert_eq(b.manifest.banners.len, 0);
-    // Bundles from before PRP-012 reach nothing beyond their own host.
+    // A bundle that lists no servers reaches nothing beyond its own host.
     assert_eq(b.manifest.servers.len, 0);
 }
 
@@ -236,7 +236,7 @@ fun assets_must_be_pictures_and_referenced_ones_must_exist() {
 
 @test
 fun permissions_are_names() {
-    // PRP-030: whether a name is known, and who may hold it, is the loader's.
+    // Whether a name is known, and who may hold it, is `bundles.loader`'s call.
     let list = fun(names: string[]) = Value.Array(names.map(fun(n: string) = t(n)));
     assert_eq(error_of(raw(with("permissions", list(["read_pins", "camera"])), [])), "ok");
     assert_eq(error_of(raw(with("permissions", Value.Array([])), [])), "ok");
@@ -280,7 +280,7 @@ fun prerendered_must_be_empty() {
 @test
 fun sizes_and_counts_are_limited() {
     let mut many: (string, Value)[] = [];
-    // 256 and the icon `raw` adds.
+    // 256 here, plus the icon that `raw` adds, is one too many.
     for i in 0..256 {
         many.push(("a{i}.png", Value.Bytes(png())));
     }
@@ -362,7 +362,7 @@ fun image_sizes_are_limited_by_role() {
 @test
 fun a_png_needs_its_header_chunk() {
     let mut no_ihdr = png_of(10, 10);
-    // "IHDR" → "IDAT": the first chunk must be the header.
+    // "IHDR" renamed "IDAT": a PNG's first chunk must be its header.
     no_ihdr[13] = 68;
     no_ihdr[14] = 65;
     no_ihdr[15] = 84;
@@ -379,7 +379,7 @@ fun a_png_needs_its_header_chunk() {
 
 @test
 fun controls_name_known_icons_and_rows() {
-    // PRP-031: a built-in app's frame; who may use it is the loader's call.
+    // A built-in app's frame: who may use controls is `bundles.loader`'s call.
     let list = fun(names: string[]) = Value.Array(names.map(fun(n: string) = t(n)));
     let controls = fun(address: string[], settings: string[]) = kv([
         ("address", list(address)),
@@ -430,7 +430,7 @@ fun controls_name_known_icons_and_rows() {
 
 @test
 fun a_bundle_holds_pngs_jpegs_and_svgs() {
-    // PRP-047: pictures for an app's screen, checked by their headers.
+    // Pictures for an app's screen are checked by their headers.
     let svg = "<svg viewBox=\"0 0 24 24\"><path fill=\"currentColor\" d=\"M0 0h24v24z\"/></svg>".to_bytes();
     let jpeg: u8[] = [
         0xff,

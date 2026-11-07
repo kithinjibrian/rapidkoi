@@ -1,4 +1,4 @@
-// Blobs in an app's database (PRP-054), end to end through `databases.call`:
+// Blobs in an app's database, end to end through `databases.call`:
 // keys committed with the rows, owners, reads checked by hash, lists, the
 // reserved table, limits, the size and Clear. Real SQLite and files, under
 // /tmp rather than test/tmp: every write syncs to disk several times, and on
@@ -185,7 +185,8 @@ fun a_changed_key_drops_its_blobs() {
 
 @test
 fun a_table_whose_key_changed_shape_keeps_its_blobs() {
-    // Losing data is worse than keeping it.
+    // With a two-column key Rapidkoi can't tell which row owns a blob, and
+    // losing data is worse than keeping it.
     let path = db("shape");
     notes(path);
     wrote(path, [
@@ -229,7 +230,8 @@ fun the_apps_sql_cant_touch_rapidkois_table() {
     assert_eq(sneak("DELETE FROM RAPIDKOI_BLOBS"), denied);
     assert_eq(sneak("DROP TABLE rapidkoi_blobs"), denied);
     assert_eq(why(call(path, Call.Write([sql("CREATE VIEW rapidkoi_v AS SELECT 1", [])]))), denied);
-    // Its changes are named only as `rapidkoi_blobs` (PRP-055), for `queries` to act on.
+    // A write that changes blobs names only `rapidkoi_blobs` as changed, so
+    // `data.queries` knows to refresh the app's pictures.
     match call(path, Call.Write([set("k2", [2], None)])) {
         Answer(_, tables) => assert_eq(tables, ["rapidkoi_blobs"]),
         Failed(w) => panic(w),
@@ -348,7 +350,8 @@ fun the_size_counts_blobs_and_clear_removes_them() {
 
 @test
 fun an_opened_file_s_blob_is_given_an_owner_later() {
-    // PRP-056: a file opened into an ownerless blob, attached when its note is saved.
+    // A file the person opens becomes a blob with no owner, and gets one when
+    // its note is saved.
     let path = db("own");
     notes(path);
     wrote(path, [set("photo", [1, 2], None)]);

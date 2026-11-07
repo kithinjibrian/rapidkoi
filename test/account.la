@@ -1,7 +1,6 @@
-// An app's account (PRP-011, PRP-052): who you are to it, Sign in, your
-// name, and Forget: reopened, it sees someone new. The facts the Account page
-// will show, checked on the model: its page comes back natively later
-// (DECISION-030). Writes only under test/tmp/.
+// An app's account: who you are to it, Sign in, your name, and Forget,
+// after which the app sees someone new when reopened. Checked on the model
+// through `account_of`, not on the drawn pages. Writes only under test/tmp/.
 import rapidkoi.shell { update };
 import rapidkoi.window.window { Model, with_pages };
 import rapidkoi.people.account { Account, account_of };
@@ -58,7 +57,7 @@ fun trust(): Trust = Trust {
     origin: [3; 32],
 };
 
-/** Notes, signed and asking for its key at init, in a window on `s`, its Account page open. */
+/** Notes, signed and asking for its key at init, in a window on `s`, its Name page open. */
 fun notes(s: Store): Model {
     let engine = Engine.new();
     let p = AppPage {
@@ -79,7 +78,7 @@ fun step(m: Model, msg: Msg): Model {
     next
 }
 
-/** Who you are to the first tab's app: the facts the Account page will show. */
+/** Who you are to the first tab's app, as the Key and Name pages show it. */
 fun facts(m: Model): Account = account_of(m, m.tabs[0].page);
 
 fun key(s: Store, generation: i64): u8[] = public_key(
@@ -95,7 +94,7 @@ fun answer(msg: Value, value: Value): u8[] = event_for(Happened.Answer(msg, valu
 @test
 fun it_says_who_you_are_to_this_app() {
     let s = folder("who");
-    // A message lets the app's init ask; then the page shows the key's label.
+    // One more message lets the app's init ask; then the page shows its key's label.
     let m = step(notes(s), Msg.PanelGo(PanelPage.Name));
     assert_eq(facts(m).label, Some(user_label(key(s, 0))));
     clean(s.dir);
@@ -114,7 +113,7 @@ fun the_sign_in_switch() {
 @test
 fun a_forgotten_app_sees_someone_new_every_time() {
     let s = folder("forget");
-    // Its init asked, and got the first key.
+    // Its init asked for a key and got the first one.
     let m = notes(s);
     assert_eq(
         state_of(m.tabs[0].page).map(event_in),
@@ -140,14 +139,15 @@ fun a_forgotten_app_sees_someone_new_every_time() {
 fun a_failed_removal_still_forgets_who_you_were() {
     let s = folder("stuck");
     let m = notes(s);
-    // A folder where its database would be: removing it fails.
+    // A folder where its database file would be makes the removal fail.
     let path = path_for(s, m.tabs[0].page).unwrap();
     fs.make_dirs(path).unwrap();
-    // The backup reminder (PRP-076) came with the key: closed, to read Forget's notice alone.
+    // Giving out the key also raised the reminder to write down your backup
+    // words: clear it so the notice read below is Forget's.
     let m = Model { notice: None, ..m };
     let gone = step(step(m, Msg.Ask(Confirm.Forget(m.current.unwrap()))), Msg.Forget);
     assert_eq(gone.notice.map(fun(n) = n.short), Some("Notes's data couldn't be removed"));
-    // Its next key was kept all the same.
+    // Where its next key starts was kept all the same.
     assert_eq(
         state_of(notes(s).tabs[0].page).map(event_in),
         Some(answer(t("me"), Value.Bytes(key(s, 1)))),
@@ -159,7 +159,7 @@ fun a_failed_removal_still_forgets_who_you_were() {
 fun your_name_in_this_app() {
     let s = folder("name");
     let m = notes(s);
-    // This app's name only: a name for every app is a Rapidkoi setting, not this app's.
+    // Only this app's name: a name for every app is a Rapidkoi setting.
     let named = step(
         step(m, Msg.SetName(NameScope.ThisApp, NamePart.First, "Brian")),
         Msg.SetName(NameScope.ThisApp, NamePart.Last, "K"),

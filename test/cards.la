@@ -1,8 +1,7 @@
-// Widget cards (PRP-073), pure: boxes, texts and parts pass; typing,
-// pictures, presses, right-clicks, scrolling, roles and slots don't; nor
-// more than 64 nodes, deeper than 8 or over 16 KB. A built-in's slot box is
-// read, and found. Up to four places (PRP-074), numbered in reading
-// order, never one inside another. No guest, no display.
+/**
+ * Widget cards: which trees a card may hold, the slot box a built-in app
+ * leaves for them, and the places a card opens. Pure: no guest, no display.
+ */
 import rapidkoi.guest.cards { read_card, card_tree, has_slot, has_place, places_of };
 import rapidkoi.guest.tree { read_tree };
 import rapidkoi.guest.nodes { ContractError };
@@ -23,9 +22,10 @@ fun a_card_of_boxes_and_texts_is_read_and_kept_as_its_bytes() {
     let v = boxed([], [words("Shopping list"), words("Eggs, flour")]);
     let (bytes, _) = read_card(v).unwrap();
     assert_eq(bytes, encode(v));
-    // Read again from the file, the same.
+    // The kept bytes read back as a card.
     assert(card_tree(bytes).is_ok());
-    // Parts, so "2 hours ago" stays right without the app running.
+    // Parts are allowed, so a time such as "2 hours ago" stays right while
+    // the app isn't running.
     let parts = leaf("text", [
         ("parts", Value.Array([kv([("time", Value.int(0)), ("show", t("relative"))])])),
     ]);
@@ -73,7 +73,7 @@ fun a_slot_box_is_read_and_found() {
     let screen = encode(boxed([], [words("Rapidkoi"), leaf("box", [("slot", t("widgets"))])]));
     assert(has_slot(read_tree(screen).unwrap().root));
     assert(!has_slot(read_tree(encode(boxed([], [words("a")]))).unwrap().root));
-    // Only "widgets", and with no children.
+    // A slot must be called "widgets" and hold no children.
     assert(read_tree(encode(leaf("box", [("slot", t("other"))]))).is_err());
     assert(read_tree(encode(boxed([("slot", t("widgets"))], [words("a")]))).is_err());
 }
@@ -107,6 +107,6 @@ fun a_card_holds_up_to_four_places_in_reading_order() {
     let nested = parent("box", [("open", kv([]))], [opening([], "inner")]);
     assert(problem(nested).contains("place inside a place"));
     assert(refused(boxed([], [opening([("Bad..name", Value.int(1))], "x")])));
-    // Pressed by nothing else.
+    // A box that opens a place can't also be pressed.
     assert(refused(parent("box", [("open", kv([])), ("on_press", t("go"))], [words("x")])));
 }

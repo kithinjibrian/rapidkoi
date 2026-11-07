@@ -1,7 +1,6 @@
-// Answering an app's effects (PRP-011): its public key and
-// sign-in signatures, for signed apps only, as you've chosen in the Account
-// page. An echo guest's state becomes the answer it got, so each test reads
-// exactly what Rapidkoi sent. Writes only under test/tmp/.
+// Answering an app's asks: keys and sign-in, your name, permissions and
+// approvals, preferences and the time. An echo guest's state is the answer it
+// got, so each test reads exactly what Rapidkoi sent. Writes only to test/tmp/.
 import rapidkoi.shell { update };
 import rapidkoi.window.window { Model, with_pages };
 import rapidkoi.ui.layout { view };
@@ -142,7 +141,7 @@ fun an_unsigned_app_gets_nothing() {
     let s = folder("unsigned");
     let m = answered(s, page([kv([("kind", t("identity")), ("msg", t("me"))])], false));
     assert_eq(got(m), answer(t("me"), Value.Null));
-    // Nothing was made for it: no master secret.
+    // No master secret is made for an unsigned app.
     assert_eq(fs.exists("{s.dir}/identity"), false);
     clean(s.dir);
 }
@@ -167,7 +166,7 @@ fun sign_in_off_gets_nothing_and_a_forgotten_app_gets_a_newer_key() {
         with_pages(engine, [page([kv([("kind", t("identity")), ("msg", t("me"))])], true)]),
         s,
     );
-    // Carried from format 4 at generation 2, then forgotten: reopened, generation 3.
+    // Generation 2 from an older file, then forgotten: reopened, it's at 3.
     let mm = master(s).unwrap();
     let carried = with_person(again.people, Person {
         generation: 2,
@@ -188,7 +187,7 @@ fun sign_in_off_gets_nothing_and_a_forgotten_app_gets_a_newer_key() {
 /** A page whose screen says hello by name. */
 fun greeting(): AppPage {
     let engine = Engine.new();
-    // PRP-053: the name as parts, filled in by Rapidkoi.
+    // The name is in `parts`, which Rapidkoi fills in, so the app never learns it.
     let tree = leaf("text", [
         (
             "parts",
@@ -215,9 +214,9 @@ fun an_app_shows_your_name_without_knowing_it() {
     let m = with_pages(engine, [greeting()]);
     let named = Model { people: People { first: "Brian", last: "Kithinji", ..m.people }, ..m };
     assert_eq(texts(view(named)).any(fun(x: string) = x == "Hello, Brian Kithinji!"), true);
-    // No name set: nothing in its place.
+    // With no name set, the parts are left empty.
     assert_eq(texts(view(m)).any(fun(x: string) = x == "Hello,  !"), true);
-    // Drawn, never sent: the app's state is still the empty map it began as.
+    // The name is only drawn, never sent: the app's state is still the empty map it began as.
     assert_eq(state_of(named.tabs[0].page), Some(encode(kv([]))));
 }
 
@@ -251,7 +250,7 @@ fun a_resumed_app_asks_again_when_opened() {
             Module.from_text(engine, echo_opening(ask)).unwrap(),
         ),
     };
-    // Resumed from a saved state (no init): opened still runs, so it asks.
+    // An app resumed from saved state skips init, but `on_open` still runs, so it asks there.
     let (resumed, _) = with_saved(p, encode(kv([])), 1);
     assert_eq(resumed.asks.len, 1);
     let m = answer_all(restore(with_pages(engine, [resumed]), s)).0;
@@ -260,7 +259,7 @@ fun a_resumed_app_asks_again_when_opened() {
     clean(s.dir);
 }
 
-/** A v2 echo page asking `kind` at init, its manifest declaring `permissions` (PRP-030). */
+/** An echo page asking `kind` (with `extra` fields) at init, its manifest declaring `declared`. */
 fun holding(kind: string, extra: (string, Value)[], declared: string[]): AppPage {
     let mut fields = [("kind", t(kind)), ("msg", t("got"))];
     for e of extra {
@@ -321,7 +320,7 @@ fun a_holder_reads_your_pins_and_where_you_left_off() {
 
 @test
 fun asking_without_declaring_stops_the_app() {
-    // The owner, session 166: reaching for what it didn't declare is a failure on screen.
+    // Unlike a blocked ask, an undeclared one stops the app with a reason.
     let (m, c) = asked(holding("pins", [], ["read_left_off"]));
     assert_eq(stopped_why(m), "This app asked for reading your pins without declaring it");
     let (left, _) = asked(holding("left_off", [], []));
@@ -343,7 +342,7 @@ fun open_pin_and_continue_open_through_the_window() {
     assert_eq(later(c), [Msg.OpenPinned("rapidkoi://quote.dafifi.net", None)]);
     let (_, past) = asked(holding("open_pin", [("index", Value.int(1))], ["open_apps"]));
     assert_eq(later(past), []);
-    // Nothing left off: Continue opens nothing.
+    // With nowhere left off, Continue opens nothing.
     let (_, none) = asked(holding("continue", [], ["open_apps"]));
     assert_eq(later(none), []);
 }
@@ -357,7 +356,7 @@ fun set(p: AppPage, permission: Permission, s: Setting): (Model, Cmd<Msg>) = ans
 
 @test
 fun blocked_answers_with_nothing_and_the_app_runs_on() {
-    // PRP-031: the person decides; blocking isn't the app's failure.
+    // Blocking is your choice, not the app's mistake: it gets an empty answer.
     let (m, _) = set(holding("pins", [], ["read_pins"]), Permission.ReadPins, Setting.Blocked);
     assert_eq(got(m), answer(t("got"), Value.Array([])));
     let (left, _) = set(
@@ -383,27 +382,28 @@ fun needs_approval_waits_for_the_person() {
         Some(Approval { tab: Some(0), permission: Permission.ReadPins, app: "notes" }),
     );
     assert_eq(m.tabs[0].page.asks.len, 1);
-    // Allow once: answered; the setting stays.
+    // Allow once answers, and the setting stays as it was.
     let (once, _) = update(m, Msg.Approve(Answer.Once));
     assert_eq(got(once), answer(t("got"), pins_of(once)));
     assert_eq(
         (once.approval, setting_of(once.people, key_of(p), Permission.ReadPins)),
         (None, Setting.Ask),
     );
-    // Always allow: answered, and allowed from now on; the app is then told
-    // its settings changed, so that's the last event it got.
+    // Always allow answers and allows from now on. The app is then told its
+    // settings changed, so that is the last event it got, and only the
+    // approval and the setting are checked.
     let (always, _) = update(m, Msg.Approve(Answer.Always));
     assert_eq((always.approval, always.tabs[0].page.asks.len), (None, 0));
     assert_eq(setting_of(always.people, key_of(p), Permission.ReadPins), Setting.Allowed);
-    // Don't allow: answered (as blocked: `blocked_answers_with_nothing…`); the app
-    // is then told its settings changed, so that's the last event it got.
+    // Don't allow answers as a blocked ask does, and the app is then told its
+    // settings changed in the same way.
     let (deny, _) = update(m, Msg.Approve(Answer.Deny));
     assert_eq((deny.approval, deny.tabs[0].page.asks.len), (None, 0));
 }
 
 @test
 fun leaving_the_page_keeps_the_approval_waiting() {
-    // PRP-057: it waits on its own tab, no longer a no when you leave (PRP-031 had it so).
+    // The approval belongs to its own tab, so leaving the tab doesn't answer it.
     let p = holding("pins", [], ["read_pins"]);
     let (m, _) = set(p, Permission.ReadPins, Setting.Ask);
     let (left, _) = update(m, Msg.NewTab);
@@ -414,7 +414,7 @@ fun leaving_the_page_keeps_the_approval_waiting() {
 
 @test
 fun an_approval_waits_while_a_card_is_open() {
-    // Session 171: not over the settings you're changing; asked once it closes.
+    // Never asked over the settings card you're using: it waits until it closes.
     let p = holding("pins", [], ["read_pins"]);
     let m = Model {
         pinned: [
@@ -432,7 +432,7 @@ fun an_approval_waits_while_a_card_is_open() {
 
 @test
 fun the_new_tab_reads_and_restores_the_last_session() {
-    // PRP-035: behind restore_session, like the other built-in reads.
+    // The last session needs `restore_session`, like the other built-in reads.
     let o = Open {
         apps: [],
         tabs: [
@@ -456,14 +456,14 @@ fun the_new_tab_reads_and_restores_the_last_session() {
 
 @test
 fun any_app_reads_the_person_s_choices() {
-    // PRP-038: theme, more contrast and text size, no permission needed.
+    // Theme, more contrast and text size need no permission.
     let (m, _) = asked(holding("preferences", [], []));
     assert_eq(got(m), answer(t("got"), prefs_value(m.prefs)));
 }
 
 @test
 fun any_app_learns_the_time_in_utc_to_the_second() {
-    // PRP-053: UTC says nothing of where you are; no permission needed.
+    // The time in UTC says nothing of where you are, so it needs no permission.
     let before = time.now_ms() / 1000 * 1000;
     let (m, _) = asked(holding("now", [], []));
     let after = time.now_ms() / 1000 * 1000;

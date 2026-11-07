@@ -1,7 +1,6 @@
-// What an app can reach (PRP-012): its servers, a switch for each, "new"
-// after an update adds one, and the one-time notice. The facts the Access
-// page will show, checked on the model: its page comes back natively later
-// (DECISION-030). Writes only under test/tmp/.
+// What an app can reach: its servers, a switch for each, "new" after an
+// update adds one, and the one-time notice. Checked on the model through
+// `access_of`, not on the drawn page. Writes only under test/tmp/.
 import rapidkoi.shell { update };
 import rapidkoi.window.window as windows { Model, with_pages };
 import rapidkoi.people.access { Access, access_of };
@@ -120,7 +119,7 @@ fun a_switch_turns_a_server_off_and_on() {
 fun an_update_that_adds_a_server_tells_you_once_and_marks_it_new() {
     let s = folder("news");
     let first = signed(s, ["api.acme.com"]);
-    // The first open sees everything silently: nothing changed.
+    // The first open records every server without a notice: nothing changed.
     assert_eq(said(first), None);
     assert_eq(person(first.people, HOST, [3; 32]).seen, ["api.acme.com"]);
     let updated = Model {
@@ -137,11 +136,11 @@ fun an_update_that_adds_a_server_tells_you_once_and_marks_it_new() {
     };
     let told = step(updated, Msg.PanelGo(PanelPage.Main));
     assert_eq(said(told), Some("Notes can now also reach files.acme.com"));
-    // Once: the next message doesn't say it again.
+    // The notice comes once: the next message doesn't raise it again.
     assert_eq(said(step(Model { tab_notices: [], ..told }, Msg.PanelGo(PanelPage.Main))), None);
     let at = step(told, Msg.PanelGo(PanelPage.Access));
     assert_eq(facts(at).fresh, ["files.acme.com"]);
-    // Looked at: leaving the page clears the mark.
+    // Once you have looked, leaving the page clears the "new" mark.
     let left = step(at, Msg.PanelGo(PanelPage.Main));
     assert_eq(person(left.people, HOST, [3; 32]).fresh.len, 0);
     assert_eq(facts(step(left, Msg.PanelGo(PanelPage.Access))).fresh.len, 0);

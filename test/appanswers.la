@@ -1,9 +1,9 @@
-// Answering All apps (PRP-067), pure: `apps` lists your apps A–Z with
-// Settings always among them, each with where it's from, its publisher,
-// whether it's pinned and when you last opened it; pinning and unpinning
-// change your pins; opening, permissions and Forget are the window's own
-// messages, Forget and permissions only opening Rapidkoi's panel. Past the
-// end, or blocked, nothing happens. No guest, no display.
+// Answering All apps, pure: `apps` lists your apps A–Z with Settings always
+// among them, each with where it's from, its publisher, whether it's pinned
+// and when you last opened it. Pinning and unpinning change your pins.
+// Opening, App info and Forget become the window's own messages, so App info
+// and Forget are Rapidkoi's own screens. An index past the end, or a blocked
+// ask, does nothing. No guest, no display.
 import rapidkoi.guest.appanswers { answer_app, apps_of };
 import rapidkoi.guest.effectkinds { Effect };
 import rapidkoi.window.window { Model, with_pages };
@@ -72,7 +72,7 @@ fun apps_lists_yours_a_to_z_with_settings() {
     let listed = items(apps_of(two()));
     assert_eq(listed.map(fun(v: Value) = text_of(v, "name")), ["Counter", "Notes", "Settings"]);
     let counter = listed[0];
-    // A local app: from its file's name, never its folders; no publisher.
+    // A local app is named by its file's name, never its folders, and has no publisher.
     assert_eq(
         (text_of(counter, "from"), text_of(counter, "address"), text_of(counter, "publisher")),
         ("counter.rkb", "counter.rkb", ""),
@@ -91,7 +91,7 @@ fun apps_lists_yours_a_to_z_with_settings() {
         (notes.get("signed"), notes.get("pinned")),
         (Some(Value.Bool(true)), Some(Value.Bool(true))),
     );
-    // Rapidkoi's own Settings: no address a person types.
+    // Rapidkoi's own Settings has no address a person could type.
     assert_eq(text_of(listed[2], "address"), "");
 }
 
@@ -108,14 +108,14 @@ fun blocked_answers_none() {
 
 @test
 fun pin_and_unpin_change_your_pins() {
-    // Counter is first A–Z: pinned at the dock's end, then unpinned.
+    // Counter is first A–Z: pinning puts it at the dock's end.
     let (pinned, _, _) = ask(two(), Effect.PinApp(t("p"), 0));
     assert_eq(pinned.pinned.map(fun(p: Pin) = p.name), ["Notes", "Counter"]);
     // Pinning it again changes nothing.
     assert_eq(ask(pinned, Effect.PinApp(t("p"), 0)).0.pinned.len, 2);
     let (unpinned, _, _) = ask(pinned, Effect.UnpinApp(t("u"), 1));
     assert_eq(unpinned.pinned.map(fun(p: Pin) = p.name), ["Counter"]);
-    // Past the end, or blocked: nothing.
+    // An index past the end, or a blocked ask, changes nothing.
     assert_eq(ask(two(), Effect.PinApp(t("p"), 9)).0.pinned.len, 1);
     let blocked = answer_app(
         two(),
@@ -135,13 +135,13 @@ fun open_permissions_and_forget_are_the_window_s_own() {
     assert_eq(later(ask(two(), Effect.ForgetApp(t("o"), 1)).2), [
         Msg.ForgetFromInfo(notes.0, notes.1),
     ]);
-    // Forget asks; nothing is forgotten here.
+    // Forget only asks the person: nothing is forgotten here.
     assert_eq(ask(two(), Effect.ForgetApp(t("o"), 1)).0.apps.items.len, 2);
     assert_eq(later(ask(two(), Effect.OpenApp(t("o"), 9)).2), []);
 }
 
 @test
 fun rapidkoi_s_own_apps_can_t_be_forgotten() {
-    // Settings, always listed, is third A–Z: Forget asks nothing of the window.
+    // Settings, always listed, is third A–Z, and Forget on it sends the window nothing.
     assert_eq(later(ask(two(), Effect.ForgetApp(t("f"), 2)).2), []);
 }
