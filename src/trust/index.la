@@ -303,29 +303,34 @@ fun rotate(old: SecretKey, new: u8[]): Result<Rotation, IndexError> {
  *     it; `Err(Unapproved)` otherwise
  */
 fun follow(trusted: u8[], kf: KeyFile): Result<u8[], IndexError> {
-    let mut at = trusted;
-    // At most one step per key change, so a trail that loops back on itself
-    // can't keep this going forever.
-    for _ of kf.rotations {
-        if equal(at, kf.key) {
-            break;
-        }
-        let mut moved = false;
-        for r of kf.rotations {
-            if !moved && equal(r.old, at) && ed25519_verify(
+    // Every key the trusted one reaches through signed changes, so a change
+    // that led nowhere doesn't hide another that leads to the file's key.
+    let mut reached: u8[][] = [trusted];
+    let mut used: bool[] = kf.rotations.map(fun(_r: Rotation) = false);
+    let mut grew = true;
+    // Each pass takes at least one change or stops, so it ends.
+    while grew {
+        grew = false;
+        let mut i = 0;
+        while i < kf.rotations.len {
+            let r = kf.rotations[i];
+            if !used[i] && reached.any(fun(k: u8[]) = equal(k, r.old)) && ed25519_verify(
                 r.old,
                 change(kf.host, r.old, r.new),
                 r.signature,
             ) {
-                at = r.new;
-                moved = true;
+                used[i] = true;
+                reached.push(r.new);
+                grew = true;
             }
-        }
-        if !moved {
-            break;
+            i += 1;
         }
     }
-    if equal(at, kf.key) { Ok(kf.key) } else { Err(IndexError.Unapproved) }
+    if reached.any(fun(k: u8[]) = equal(k, kf.key)) {
+        Ok(kf.key)
+    } else {
+        Err(IndexError.Unapproved)
+    }
 }
 
 /** A plain sentence for an index or key file error. */
