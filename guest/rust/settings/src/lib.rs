@@ -1,16 +1,13 @@
-//! Rapidkoi's Settings (PRP-038, redesigned in PRP-075): a built-in app,
-//! packed into `./main` like the new tab. Categories down the side
-//! (Appearance, Startup, You, Publishers, About Rapidkoi), Find above the
-//! page, and a details column beside You's and Publishers' lists. Only
-//! what's Rapidkoi-wide: each app's own choices stay in ⚙ and App info.
+//! Rapidkoi's Settings: a built-in app, packed into Rapidkoi like the new
+//! tab, with its categories down the side, Find above the page, and a
+//! details column beside You's and Publishers' lists. It holds only what's
+//! Rapidkoi-wide: each app's own choices stay in ⚙ and App info.
 //!
 //! It reads the person's choices (any app may), who they are to their apps
-//! (`read_you`) and the keys they trust (`read_publishers`), and changes
-//! the choices and their name with `change_settings` (DECISION-100;
-//! `scripts/settings.sh` declares them). Each change applies at once;
-//! Rapidkoi tells every app, this one included.
-//!
-//! Build and pack: `scripts/settings.sh`, which writes `assets/apps/settings.rkb`.
+//! (`read_you`) and the keys they trust (`read_publishers`), and changes the
+//! choices and their name with `change_settings`. These are built-in
+//! permissions, which only a bundle built into Rapidkoi may hold. Each change
+//! applies at once, and Rapidkoi tells every app, this one included.
 
 mod find;
 mod lists;
@@ -20,31 +17,32 @@ use find::{found, Page};
 use minicbor::{Decode, Encode};
 use rapidkoi::{App, Ask, Event, Message, Next, Preference, Prefs, Publishers, Start, State, View, You};
 
-/// The text size's stops, in percent (PRP-075): closer together near 100.
+/// The text size's stops, in percent, closer together near 100.
 const STOPS: [u16; 8] = [80, 90, 100, 110, 125, 150, 175, 200];
 
 /// What Settings' screen sends.
 #[derive(Debug, Clone, PartialEq, Message)]
 enum Msg {
-    /// Open the category at this index (`find::PAGES`).
+    /// Open the category at this index in `find::PAGES`.
     Go(u8),
-    /// Find's text changed: the event's value.
+    /// Find's text changed; the new text is the event's value.
     Find,
     /// Light (`true`) or dark.
     Theme(bool),
     Contrast,
-    /// The text size slider moved: its stop's index is the event's value.
+    /// The text size slider moved; its stop's index is the event's value.
     Size,
     /// Open with the last session (`true`), or a new tab.
     Start(bool),
-    /// Show this app you're signed in to in the details.
+    /// Show the signed-in app at this index in the details.
     PickApp(u32),
-    /// Show this key in the details.
+    /// Show the key at this index in the details.
     PickKey(u32),
-    /// Your first or last name changed: the event's value.
+    /// Your first name changed; the new name is the event's value.
     First,
+    /// Your last name changed; the new name is the event's value.
     Last,
-    /// Ask Rapidkoi for its card with your backup words (PRP-076).
+    /// Ask Rapidkoi for its card that shows your backup words.
     BackupWords,
     /// Ask Rapidkoi for its card to type your backup words into.
     UseBackupWords,
@@ -57,18 +55,18 @@ struct Signed {
     name: String,
     #[n(1)]
     place: String,
-    /// The name it sees.
+    /// The name the app sees.
     #[n(2)]
     first: String,
     #[n(3)]
     last: String,
-    /// When you first opened it; 0 when not known.
+    /// When you first opened it, in milliseconds since 1970; 0 when not known.
     #[n(4)]
     since: i64,
     /// Your public key for it, as its fingerprint; empty when Rapidkoi couldn't say.
     #[n(5)]
     key: String,
-    /// `icon:PLACE`: Rapidkoi draws it.
+    /// The app's icon as `icon:PLACE`, which Rapidkoi draws.
     #[n(6)]
     icon: String,
 }
@@ -100,7 +98,7 @@ struct Settings {
     more_contrast: bool,
     text_size: u16,
     restore: bool,
-    /// Whether your backup words are written down: never a word (PRP-076).
+    /// Whether your backup words are written down; the words themselves never reach this app.
     backed_up: bool,
     /// The name every app shows.
     first: String,
@@ -203,7 +201,6 @@ impl App for Settings {
                 _ => Next::state(self),
             },
             Event::Message { msg, value } => match msg {
-                // Picking a category clears Find.
                 Msg::Go(i) => Next::state(Settings { page: i, find: String::new(), ..self }),
                 Msg::Find => Next::state(Settings { find: value.unwrap_or_default(), ..self }),
                 Msg::Theme(light) => self.change(Preference::Light(light)),
@@ -226,7 +223,7 @@ impl App for Settings {
                 Msg::PickKey(i) => Next::state(Settings { key: i, ..self }),
                 Msg::First => Settings { first: value.unwrap_or_default(), ..self }.named(),
                 Msg::Last => Settings { last: value.unwrap_or_default(), ..self }.named(),
-                // Rapidkoi's own cards: the words never come here.
+                // Rapidkoi shows the words in its own cards, so they never reach this app.
                 Msg::BackupWords => Next::state(self).ask(Ask::backup_words("backup")),
                 Msg::UseBackupWords => Next::state(self).ask(Ask::use_backup_words("restore")),
             },

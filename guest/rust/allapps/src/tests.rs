@@ -1,3 +1,6 @@
+//! All apps' tests: its order, search, clashing names, and the asks its
+//! actions send.
+
 use super::*;
 
 fn app(name: &str, from: &str, opened: i64) -> Item {
@@ -82,7 +85,6 @@ fn each_action_asks_for_its_app_by_index() {
 
 #[test]
 fn each_tile_has_a_menu() {
-    // PRP-071, PRP-072: Open, the pin item for its state, App info and Forget.
     let a = three().apps[1].clone();
     let expected = vec![
         item("Open", Msg::Open(1)),

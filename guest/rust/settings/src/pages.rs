@@ -1,8 +1,8 @@
-//! Settings' screen (PRP-075), as the canvas drew it: categories down the
-//! side, Find and the page beside them, a details column beside You's and
-//! Publishers' lists. Rapidkoi's names only (`surface`, `text_dim`,
+//! Settings' screen: categories down the side, Find and the page beside
+//! them. It uses only Rapidkoi's colour names (`surface`, `text_dim`,
 //! `accent`, …), so it follows the theme, contrast and text size; the theme
-//! cards' small drawings are the only raw colours, each the other theme's.
+//! cards' small drawings are the only raw colours. You's and Publishers'
+//! pages are `lists`.
 
 use crate::find::{Page, PAGES};
 use crate::lists::{publishers, you};
@@ -16,8 +16,9 @@ type V = View<Msg>;
 /// Every picture the screen shows, each packed from `assets/` under its name.
 pub const ASSETS: [&str; 6] = ["brush.svg", "startup.svg", "user.svg", "shield.svg", "info.svg", "search.svg"];
 
-/// The page's width, Find's included; the side's.
+/// The page's width, Find's included, in pixels.
 const CONTENT: u16 = 680;
+/// The side's width, in pixels.
 const SIDE: u16 = 240;
 
 pub(crate) fn sys(name: &str) -> Color {
@@ -29,8 +30,8 @@ pub(crate) fn icon(name: &str, size: u16, colour: &str) -> V {
     mid(image(&format!("asset:{name}")).color(sys(colour)).style([Sizing::width(size), Sizing::height(size)]))
 }
 
-/// Centred across its parent: down a row, along a column. A box's `align`
-/// is where it sits in its parent, never where its children sit.
+/// Centres a view across its parent: down a row, along a column. A box's
+/// `align` is where it sits in its parent, never where its children sit.
 pub(crate) fn mid(v: V) -> V {
     v.style([Layout::align(Align::Center)])
 }
@@ -50,7 +51,7 @@ pub fn screen(s: &Settings) -> V {
             let list = column(body).spacing(Space::Lg);
             match details {
                 // Beside the details, the list is exactly Find's width and the
-                // details take the rest: no gap between them.
+                // details take the rest, so no gap opens between them.
                 Some(d) => main.push(row([list.style([Sizing::width(CONTENT)]), d]).spacing(Space::Lg)),
                 None => main.push(list.style([Sizing::max_width(CONTENT), Layout::grow()])),
             }
@@ -59,7 +60,8 @@ pub fn screen(s: &Settings) -> V {
     row([side(s, page), column(main).spacing(Space::Lg).style([Layout::grow()])])
         .spacing(Space::Xl)
         .padding(Space::Xl)
-        // Rapidkoi never scrolls an app's page (PRP-046): a short window scrolls this.
+        // Rapidkoi never scrolls an app's page, so the screen scrolls itself
+        // when the window is too short for it.
         .style([Layout::scroll(), Layout::grow()])
         .screen_title("Settings")
 }
@@ -161,7 +163,8 @@ pub(crate) fn padded(v: V) -> V {
 
 fn themes(s: &Settings) -> V {
     let card = |name: &str, light: bool| {
-        // The other theme's own colours, so the card shows it whatever's on now.
+        // Each card draws its theme in that theme's own colours, so it looks
+        // right whichever theme is on now.
         let (frame, page, ink, control, accent) = if light {
             (
                 Color::rgb(0xe4, 0xe4, 0xe7),
@@ -198,7 +201,8 @@ fn themes(s: &Settings) -> V {
         .spacing(Space::Xs)
         .padding(Space::Sm)
         .style([Background::color(page), Layout::grow()]);
-        // The header above the page, the sidebar beside it: the frame's L.
+        // A strip above the page and one beside it stand for Rapidkoi's header
+        // and sidebar.
         let drawing = column([
             boxed().style([Sizing::height(14)]),
             row([content, boxed().style([Sizing::width(12)])]).style([Layout::grow()]),
@@ -225,7 +229,7 @@ fn themes(s: &Settings) -> V {
         .label("Theme")
 }
 
-/// A choice's round mark: filled when it's the one.
+/// A choice's round mark, filled when it's the one chosen.
 fn dot(on: bool) -> V {
     let mark = boxed().style([
         Sizing::width(16),
@@ -268,8 +272,8 @@ fn contrast(s: &Settings) -> V {
 
 fn size(s: &Settings) -> V {
     let at = s.stop();
-    // The stops' numbers spread end to end, as the slider's stops are: room
-    // between each, none before the first or after the last.
+    // The stops' numbers spread end to end, as the slider's stops are, with
+    // room between each and none before the first or after the last.
     let mut marks = Vec::new();
     for (i, n) in STOPS.iter().enumerate() {
         if i > 0 {

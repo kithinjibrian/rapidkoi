@@ -1,18 +1,14 @@
-//! Rapidkoi's new tab (PRP-027): the app every empty tab runs, built into
-//! `./main`. A copy of its target design (`docs/designs/newtab-target.md`,
-//! board A5), becoming real a part at a time. Real: Restore, which asks for
-//! your last session each time the tab is shown and shows its apps' icons
-//! (PRP-060: `icon:PLACE`, drawn by Rapidkoi); Recent, your recent places,
-//! each opening a fresh window there (PRP-062); and Notifications, what apps
-//! told you, while something is unread (PRP-065, `notices.rs`). No Pinned
-//! (PRP-067): your pins are the dock, and All apps has every app.
+//! Rapidkoi's new tab: the app every empty tab runs, built into Rapidkoi.
+//! It shows Restore, which asks for your last session each time the tab is
+//! shown and shows its apps' icons; Recent, your recent places, each opening
+//! a fresh window there; and Notifications, what apps told you, while
+//! something is unread (`notices`). It has no pinned apps: your pins are the
+//! dock, and All apps has every app.
 //!
-//! Drawn with contract 10's looks (PRP-059): gradients for the washes, the
-//! page's glow and Rapidkoi's mark; layers for a face or an icon with
-//! something on its corner, and for Restore's overlapping icons; wraps for
-//! the two-column sections, which fall to one column on a narrow window.
-//! What stays a picture in `assets/` (packed by `scripts/newtab.sh`): the
-//! wordmark (GTK can't fill text with a gradient), and the ×.
+//! Gradients draw the cards' washes and the page's glow; layers overlap
+//! Restore's icons; wraps make the two-column sections, which fall to one
+//! column on a narrow window. The wordmark stays a picture, because GTK
+//! can't fill text with a gradient, and so does the ×.
 
 use minicbor::{Decode, Encode};
 use rapidkoi::raw::boxed;
@@ -39,9 +35,9 @@ const PILL: (u8, u8, u8) = (0x23, 0x23, 0x23);
 enum Msg {
     /// Bring back the last session.
     Restore,
-    /// Open your recent place at this index (PRP-062).
+    /// Open your recent place at this index.
     OpenRecent(u32),
-    /// Open your notification at this index, as they were listed (PRP-065).
+    /// Open your notification at this index, as they were listed.
     OpenNotice(u32),
     /// Remove your notification at this index.
     DismissNotice(u32),
@@ -53,9 +49,9 @@ type V = View<Msg>;
 struct NewTab {
     /// The last session's apps' icons, in order (`icon:PLACE`), while there's one to restore.
     restore: Option<Vec<String>>,
-    /// Your recent places, newest first, as last read (PRP-062).
+    /// Your recent places, newest first, as last read.
     recent: Vec<Spot>,
-    /// Your notifications, unread first, as last read (PRP-065).
+    /// Your notifications, unread first, as last read.
     notices: Vec<Alert>,
     /// How many of them are unread.
     unread: u32,
@@ -74,7 +70,7 @@ struct Spot {
     title: Option<String>,
     #[n(4)]
     seen: i64,
-    /// Its app's primary colour, `#rrggbb` (PRP-063).
+    /// Its app's primary colour, `#rrggbb`.
     #[n(5)]
     colour: String,
 }
@@ -88,16 +84,16 @@ impl App for NewTab {
     }
 
     fn view(&self) -> V {
-        // The page fills the window's width (the owner's choice over the design's cap).
+        // The page has no maximum width: it fills the window.
         let mut sections = vec![top(&self.restore)];
         sections.extend(notices::section(self.unread, &self.notices));
-        // The person's widgets, above Recent (PRP-073): Rapidkoi draws them
-        // here, and this app never sees them.
+        // The person's widgets go above Recent: Rapidkoi draws them in this
+        // slot, and this app never sees them.
         sections.push(rapidkoi::widget::__slot());
         sections.extend(recent(&self.recent));
         let page =
             column(sections).style([Spacing::padding_xy(Space::Px(32), Space::Px(36)), Spacing::gap(Space::Px(32))]);
-        // Rapidkoi never scrolls an app's page (PRP-046): the page scrolls itself,
+        // Rapidkoi never scrolls an app's page, so the page scrolls itself,
         // under a faint glow of the brand's colours from its top-left corner.
         column([page]).style([
             Layout::scroll(),
@@ -122,7 +118,8 @@ rapidkoi::export!(NewTab);
 impl NewTab {
     fn step(self, event: Event<Msg>) -> (Self, Vec<Ask>) {
         match event {
-            // Each time it's shown, or told something changed: the session and your places may have.
+            // Each time it's shown or told something changed, the session, your places and your
+            // notifications may have changed too.
             Event::Opened | Event::Resume | Event::Change { .. } => {
                 let asks = vec![Ask::session("session"), Ask::recent("recent")];
                 (self, [asks, vec![Ask::notifications("notifications")]].concat())
@@ -131,7 +128,7 @@ impl NewTab {
                 let icons = Session::read(&cbor).map(|s| s.apps.into_iter().map(|p| p.icon).collect());
                 (NewTab { restore: icons, ..self }, vec![])
             }
-            // No session to restore.
+            // An answer without data means there's no session to restore.
             Event::Answer { msg, .. } if msg == "session" => (NewTab { restore: None, ..self }, vec![]),
             Event::Message { msg: Msg::Restore, .. } => (self, vec![Ask::restore_session("restore")]),
             Event::Data { msg, cbor } if msg == "recent" => {
@@ -276,9 +273,9 @@ fn halves(children: impl IntoIterator<Item = V>) -> V {
     wrap(children).style([Layout::equal(), Layout::per_line(2), Spacing::gap(Space::Px(16))])
 }
 
-/// A card's picture area until apps give one (a later PRP): the app's icon
-/// at the top-left, on its primary colour washing in from that corner and
-/// fading before the far edges (PRP-063, as board A5's washes).
+/// A card's picture area, until apps can give a picture of their own: the
+/// app's icon at the top-left, on its primary colour washing in from that
+/// corner and fading before the far edges.
 fn wash(icon: &str, colour: &str, height: u16, size: u16, room: u16) -> V {
     let (r, g, b) = rgb_of(colour);
     column([image(icon).style([Sizing::width(size), Sizing::height(size), Layout::align(Align::Start)])]).style([

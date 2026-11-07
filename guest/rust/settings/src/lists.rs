@@ -1,6 +1,5 @@
-//! You's and Publishers' pages (PRP-075): the apps you're signed in to and
-//! the keys you trust, each a list beside a details column, and the page
-//! for your name.
+//! You's and Publishers' pages: your name and backup words, the apps you're
+//! signed in to, and the keys you trust, each list beside a details column.
 
 use crate::pages::{dim, group, mid, padded, section, sys};
 use crate::{Msg, Settings};
@@ -12,18 +11,18 @@ use rapidkoi::{column, image, input, row, spacer, text, text_of, time, Space, Vi
 
 type V = View<Msg>;
 
-/// The details column's least width: it takes the rest of the row beside the list.
+/// The details column's least width, in pixels; it takes the rest of the row beside the list.
 const DETAILS: u16 = 300;
 
-/// The width of First name and Last name, so their fields line up.
+/// The width of the First name and Last name labels, in pixels, so their fields line up.
 const NAME_LABEL: u16 = 120;
 
-/// An initial in a circle: the person, an app or a key's host.
-/// An app's own icon, `icon:PLACE`, drawn by Rapidkoi (PRP-060); a site's place is its host.
+/// An app's own icon, `icon:PLACE`, which Rapidkoi draws; a site's place is its host.
 fn app_icon(src: &str, size: u16) -> V {
     mid(image(src).style([Sizing::width(size), Sizing::height(size)]))
 }
 
+/// The person's initial in a circle.
 fn face(name: &str, size: u16) -> V {
     let initial: String = name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
     // The initial in the middle both ways: room above and below it.
@@ -46,12 +45,12 @@ pub(crate) fn you(s: &Settings) -> (Vec<V>, Option<V>) {
     let me = padded(
         row([
             face(if name.is_empty() { "?" } else { &name }, 48),
-            // The rest of the row: alone in it, a text wraps to its shortest.
+            // The name takes the rest of the row, since a text alone in a row
+            // would wrap to its shortest.
             mid(text(if name.is_empty() { "Not set" } else { &name }).style([Layout::grow()])),
         ])
         .spacing(Space::Md),
     );
-    // Your name, typed where it's shown: each edit is saved at once.
     let field = |label: &str, value: &str, msg: Msg| {
         padded(
             row([
@@ -105,8 +104,9 @@ pub(crate) fn you(s: &Settings) -> (Vec<V>, Option<V>) {
     (sections, Some(details))
 }
 
-/// Backup words (PRP-076): written down or not, and restoring. Rapidkoi's
-/// own card opens from each; once written down, the first opens nothing.
+/// The backup rows: whether your words are written down, and using them to
+/// restore. Each opens Rapidkoi's own card, except the first once the words
+/// are written down.
 fn backup(s: &Settings) -> V {
     let words =
         boxed().role(Role::Button).label("Backup words").style([Layout::row(), Spacing::gap(Space::Sm)]).children([
@@ -157,7 +157,7 @@ pub(crate) fn publishers(s: &Settings) -> (Vec<V>, Option<V>) {
     (vec![section("Keys you trust", group(rows.collect()).role(Role::List))], Some(details))
 }
 
-/// A row of a list that picks what the details show; the picked one shaded.
+/// A list row that picks what the details show, shaded when picked.
 fn picked(on: bool, msg: Msg, label: &str, parts: Vec<V>) -> V {
     let r = boxed()
         .role(Role::ListItem)
@@ -173,14 +173,15 @@ fn picked(on: bool, msg: Msg, label: &str, parts: Vec<V>) -> V {
     }
 }
 
-/// The details column: its app's icon and two lines over its facts.
+/// The details column: a picture and two lines over its facts.
 fn details(picture: V, name: &str, under: &str, facts: Vec<V>) -> V {
     let head = padded(
         row([picture, mid(column([text(name).style([Font::weight(Weight::Medium)]), dim(under)]))]).spacing(Space::Md),
     );
     let mut rows = vec![head];
     rows.extend(facts);
-    // The room the capped list leaves, so no gap opens between them.
+    // The details take the room the fixed-width list leaves, so no gap opens
+    // between them.
     group(rows).style([Sizing::min_width(DETAILS), Layout::grow(), Layout::align(Align::Start)])
 }
 

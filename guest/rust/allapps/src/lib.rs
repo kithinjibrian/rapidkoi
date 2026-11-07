@@ -1,16 +1,15 @@
-//! Rapidkoi's All apps (PRP-067, DECISION-094): a built-in app, packed into
-//! `./main` like Settings. It lists every app the person has opened, A–Z or
-//! last used first, with a search box: typing filters by name and Enter
-//! opens the first match. When two apps share a name, each also shows where
-//! it's from. A right-click on an app opens its menu (PRP-071): Open, Pin or
-//! Unpin, App info, Forget (none for Rapidkoi's own apps). App info and Forget are Rapidkoi's own screens
-//! over All apps (PRP-072), where the person decides.
+//! Rapidkoi's All apps: a built-in app, packed into Rapidkoi like Settings.
+//! It lists every app the person has opened, A–Z or last used first, with a
+//! search box: typing filters by name and Enter opens the first match. When
+//! two apps share a name, each also shows where it's from. A right-click on
+//! an app opens its menu: Open, Pin or Unpin, App info, and Forget (not for
+//! Rapidkoi's own apps). App info and Forget are Rapidkoi's own screens over
+//! All apps, where the person decides.
 //!
-//! It reads with the built-in `read_apps`, opens with `open_apps`, and pins
-//! with `manage_pins` (`scripts/allapps.sh` declares them). It asks for an
-//! app by its index in Rapidkoi's A–Z list, whatever order it shows.
-//!
-//! Build and pack: `scripts/allapps.sh`, which writes `assets/apps/allapps.rkb`.
+//! It reads with the built-in permission `read_apps`, opens with
+//! `open_apps`, and pins with `manage_pins`, all declared in its bundle. It
+//! asks for an app by its index in Rapidkoi's A–Z list, whatever order it
+//! shows.
 
 use minicbor::{Decode, Encode};
 use rapidkoi::raw::{boxed, Role};
@@ -36,7 +35,7 @@ enum Msg {
     Open(u32),
     Pin(u32),
     Unpin(u32),
-    /// Rapidkoi's App info on this app (PRP-072).
+    /// Rapidkoi's App info on this app.
     Info(u32),
     Forget(u32),
 }
@@ -164,7 +163,7 @@ impl App for AllApps {
         column([head, search(&self.query), grid])
             .spacing(Space::Lg)
             .padding(Space::Lg)
-            // Rapidkoi never scrolls an app's page (PRP-046): a short window scrolls this.
+            // Rapidkoi never scrolls an app's page, so this scrolls in a short window.
             .style([Layout::scroll(), Layout::grow()])
             .screen_title("All apps")
     }
@@ -174,7 +173,7 @@ impl AllApps {
     /// One app: its icon and name (and where it's from, when names clash),
     /// opening it.
     fn tile(&self, a: &Item, first: bool) -> V {
-        // No mark for pinned apps: their menu says it (the owner, 2026-11-03).
+        // Pinned apps carry no mark: their menu says whether they're pinned.
         let mut lines = vec![
             image(&a.icon).style([Sizing::width(56), Sizing::height(56), Layout::align(Align::Center)]),
             text(&a.name).style([Font::size(TextSize::Small), Layout::align(Align::Center), Text::truncate()]),
@@ -188,8 +187,8 @@ impl AllApps {
             ]));
         }
         let mut look = vec![
-            // A fixed width packed from the start: stretched columns spread
-            // the apps apart (the owner, 2026-11-03).
+            // A fixed width, packed from the start, because stretched
+            // columns would spread the apps apart.
             Sizing::width(104),
             Sizing::height(116),
             Spacing::gap(Space::Sm),
@@ -203,7 +202,7 @@ impl AllApps {
         if first {
             look.push(Border::all(2, Color::system("accent")));
         }
-        // A menu on a right-click (PRP-071): no ⋯ on the tile (the owner, 2026-11-03).
+        // The menu opens on a right-click, so the tile has no ⋯ button.
         column(lines).style(look).label(&a.name).on_press(Msg::Open(a.at)).menu(menu_of(a))
     }
 }
@@ -277,7 +276,7 @@ rapidkoi::export!(AllApps);
 #[cfg(test)]
 mod tests;
 
-/// A tile's right-click menu (PRP-071; App info since PRP-072).
+/// A tile's right-click menu.
 fn menu_of(a: &Item) -> Vec<Choice<Msg>> {
     let pin = if a.pinned { item("Unpin from dock", Msg::Unpin(a.at)) } else { item("Pin to dock", Msg::Pin(a.at)) };
     let mut menu = vec![item("Open", Msg::Open(a.at)), pin, item("App info", Msg::Info(a.at))];

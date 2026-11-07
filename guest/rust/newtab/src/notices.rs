@@ -1,5 +1,5 @@
-//! Notifications on the new tab (PRP-065, board A5): only while something
-//! is unread, the heading with the unread count in the accent, then the
+//! Notifications on the new tab: only while something is unread, the
+//! heading with the unread count in the accent, then the
 //! newest four, unread first, on one line. Each is its app's icon, its
 //! sentence, and its app and when, in dim; the row opens its place and ×
 //! removes it. Rapidkoi gives the app's name and icon: the app that sent it
@@ -54,8 +54,7 @@ pub(crate) fn section(unread: u32, alerts: &[Alert]) -> Option<V> {
     Some(column([head, in_a_line(items)]).style([Spacing::gap(Space::Px(12))]))
 }
 
-/// Four equal places on one line, as the widgets sit (the owner's word,
-/// 2026-11-05); fewer on a narrow window.
+/// Four equal places on one line, as the widgets sit; fewer on a narrow window.
 pub(crate) fn in_a_line(children: impl IntoIterator<Item = V>) -> V {
     wrap(children).style([Layout::equal(), Layout::per_line(SHOWN as u8), Spacing::gap(Space::Px(16))])
 }
@@ -72,8 +71,8 @@ fn one(i: u32, a: &Alert) -> V {
     ])
     .style([Spacing::gap(Space::Px(14)), Layout::grow()])
     .on_press(Msg::OpenNotice(i));
-    // A box around the ×: Rapidkoi presses boxes only. The picture is the
-    // shell's x.svg in its faint grey, which reads on light and dark.
+    // The × sits in a box because only boxes can be pressed. Its picture is
+    // Rapidkoi's own × in a faint grey, which reads on light and dark.
     let dismiss = column([picture("x.svg", 16, 16)])
         .style([Layout::align(Align::Center)])
         .label("Dismiss")

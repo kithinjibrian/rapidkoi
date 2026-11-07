@@ -1,5 +1,5 @@
-//! Settings' categories (PRP-075) and Find: each category's name, icon and
-//! the words Find matches it by.
+//! Settings' categories and Find: each category's name, icon and the words
+//! Find matches it by. Drawing them is `pages`.
 
 /// One of Settings' categories, in the order the side lists them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -15,7 +15,7 @@ pub enum Page {
 pub const PAGES: [Page; 5] = [Page::Appearance, Page::Startup, Page::You, Page::Publishers, Page::About];
 
 impl Page {
-    /// Its place in [`PAGES`]: what the state keeps and messages carry.
+    /// Its place in [`PAGES`], which the state keeps and messages carry.
     pub fn index(self) -> u8 {
         PAGES.iter().position(|p| *p == self).unwrap_or(0) as u8
     }
@@ -47,7 +47,7 @@ impl Page {
         }
     }
 
-    /// Whether a line goes above it in the side: the three groups.
+    /// Whether a line goes above it in the side, splitting the side into three groups.
     pub fn starts_group(self) -> bool {
         matches!(self, Page::You | Page::About)
     }
@@ -63,7 +63,7 @@ impl Page {
         }
     }
 
-    /// Whether Find's text (any case) matches it; empty matches every one.
+    /// Whether Find's text matches it, in any case; empty text matches every category.
     pub fn matches(self, typed: &str) -> bool {
         let q = typed.trim().to_lowercase();
         q.is_empty() || self.name().to_lowercase().contains(&q) || self.words().iter().any(|w| w.contains(&q))
