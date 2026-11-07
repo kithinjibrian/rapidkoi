@@ -1,11 +1,11 @@
 /**
- * The rules every bundle keeps (format 1): names, versions, asset names and
- * types, references, sizes and counts. Pure; used by `bundle.read` and
- * `bundle.write` alike, so a bundle the packer writes is always one Rapidkoi
- * reads.
+ * The rules every bundle keeps: names, versions, hosts, colours, asset names
+ * and pictures, the icon, sizes and counts, and the sentence for each way a
+ * bundle is refused. Pure. `bundle.read` and `bundle.write` check the same
+ * rules, so a bundle the packer writes is always one Rapidkoi reads.
  *
- * Depends on: guest.limits, imagesize
- * Used by: bundles.bundle
+ * Doesn't walk a bundle or check signatures: that's `bundles.bundle` and
+ * `bundles.signing`, which report through `BundleError` too.
  */
 import imagesize { Format, size_of, format_of };
 import guest.limits {
@@ -37,29 +37,29 @@ enum BundleError {
     Wrong(string, string),
     /** An asset name breaking the naming rules. */
     BadName(string),
-    /** An asset that isn't a PNG, JPEG or SVG picture (PRP-047). */
+    /** An asset that isn't a PNG, JPEG or SVG picture. */
     NotPicture(string),
     /** An asset whose value isn't bytes. */
     AssetNotBytes(string),
-    /** An image larger than its role allows: what, its width and height, the most allowed. */
+    /** An image larger than allowed: what, its width and height, and the largest width and height allowed. */
     ImageTooLarge(string, i64, i64, i64, i64),
-    /** Format 2: the signature doesn't match the manifest's bytes. */
+    /** A signed bundle's signature doesn't match its manifest's bytes. */
     BadSignature,
-    /** Format 2: a part doesn't match its signed hash: which. */
+    /** A signed bundle's part doesn't match its signed hash: which part. */
     HashMismatch(string),
-    /** Format 2: an asset the signed manifest doesn't list. */
+    /** A signed bundle's asset that its signed manifest doesn't list. */
     UnsignedAsset(string),
-    /** Format 2: an asset the signed manifest lists but the bundle lacks. */
+    /** An asset a signed manifest lists but the bundle lacks. */
     AbsentAsset(string),
-    /** Format 2: the manifest's host isn't a host. */
+    /** A host that isn't a host name. */
     BadHost(string),
     /** A field naming an asset the bundle doesn't have: the field, the name. */
     MissingAsset(string, string),
     /** More assets than allowed. */
     TooManyAssets(i64),
-    /** A field that must be empty in format 1. */
+    /** A field asking for something this Rapidkoi can't grant yet, which must be empty. */
     NotEmpty(string),
-    /** The manifest names no icon: every app has one (PRP-060). */
+    /** The manifest names no icon: every app needs one. */
     NoIcon,
     /** The icon is a PNG that isn't square: its width and height. */
     IconNotSquare(i64, i64),
@@ -67,19 +67,11 @@ enum BundleError {
     IconTooSmall(i64, i64),
     /** The icon is neither a PNG nor an SVG. */
     IconFormat,
-    /** A colour under `colors` (PRP-063) isn't `#rrggbb`: its name. */
+    /** A colour under `colors` that isn't `#rrggbb` text: its name. */
     BadColour(string),
 }
 
-/**
- * Returns a plain sentence for a bundle error.
- *
- * @param e the error
- * @returns what's wrong, naming the field
- *
- * Example:
- *     reason(BundleError.Missing("name"))
- */
+/** Returns a plain sentence saying what's wrong with a bundle. */
 fun reason(e: BundleError): string = match e {
     Decode(d) => "This file isn't a Rapidkoi bundle ({d})",
     NotAMap => "This file isn't a Rapidkoi bundle (it isn't a map)",
@@ -111,11 +103,11 @@ fun reason(e: BundleError): string = match e {
 };
 
 /**
- * Checks one of an app's colours (PRP-063): `#rrggbb`, six hex digits, no
- * alpha (a wash fades it itself).
+ * Checks one of an app's colours: `#rrggbb`, six hex digits in either case.
+ * There's no alpha because Rapidkoi fades the colour itself wherever it
+ * washes something in it.
  *
- * Example:
- *     check_colour("primary", "#14b8a6")?
+ * @returns `Err(BadColour)` naming the colour when it isn't
  */
 fun check_colour(name: string, c: string): Result<(), BundleError> {
     let hex = c.len == 7 && c.starts_with("#") && c.to_bytes().iter().skip(1).all(
@@ -125,14 +117,14 @@ fun check_colour(name: string, c: string): Result<(), BundleError> {
 }
 
 /**
- * Checks an app's icon (PRP-060): an SVG, or a square PNG of at least
- * `MIN_ICON_PX` a side. A JPEG can't be see-through, so it would show its
- * box on Rapidkoi's pages. The largest is `check_role`'s.
+ * Checks an app's icon: an SVG, or a square PNG of at least `MIN_ICON_PX`
+ * pixels a side. A JPEG is refused because it can't be see-through, so it
+ * would show its box on Rapidkoi's pages. The largest size is checked by
+ * `check_role`.
  *
  * @param bytes the icon, already checked by `check_asset`
- *
- * Example:
- *     check_icon(bytes)?
+ * @returns `Err(IconNotSquare)` or `Err(IconTooSmall)` for a PNG of the
+ *     wrong shape or size, `Err(IconFormat)` for anything else
  */
 fun check_icon(bytes: u8[]): Result<(), BundleError> = match size_of(bytes) {
     Ok(s) if s.format == Format.Svg => Ok(()),
@@ -149,8 +141,7 @@ fun check_icon(bytes: u8[]): Result<(), BundleError> = match size_of(bytes) {
 /**
  * Checks an app name: 1 to `MAX_NAME` bytes, no control characters.
  *
- * Example:
- *     check_name("Counter")?
+ * @returns `Err(Wrong)` naming `name` when it isn't
  */
 fun check_name(name: string): Result<(), BundleError> {
     if name.len < 1 || name.len > MAX_NAME {
@@ -162,8 +153,7 @@ fun check_name(name: string): Result<(), BundleError> {
 /**
  * Checks a description: up to `MAX_DESCRIPTION` bytes, no control characters.
  *
- * Example:
- *     check_description("Counts")?
+ * @returns `Err(Wrong)` naming `description` when it isn't
  */
 fun check_description(text: string): Result<(), BundleError> {
     if text.len > MAX_DESCRIPTION {
@@ -176,8 +166,7 @@ fun check_description(text: string): Result<(), BundleError> {
  * Checks a version is plain semver, MAJOR.MINOR.PATCH: digits only, no
  * leading zeros, no pre-release or build parts.
  *
- * Example:
- *     check_version("1.4.0")?
+ * @returns `Err(Wrong)` naming `version` when it isn't
  */
 fun check_version(v: string): Result<(), BundleError> {
     let wrong = BundleError.Wrong("version", "must be MAJOR.MINOR.PATCH, like 1.4.0");
@@ -186,7 +175,8 @@ fun check_version(v: string): Result<(), BundleError> {
         return Err(wrong);
     }
     for p of parts {
-        // 1–9 digits: no leading zeros (semver), and small enough for any reader.
+        // 1 to 9 digits: semver allows no leading zeros, and nine digits
+        // keep each part small enough for any reader's integers.
         if p.len == 0 || p.len > 9 || p.len > 1 && p[0] == 48 {
             return Err(wrong);
         }
@@ -202,10 +192,9 @@ fun check_version(v: string): Result<(), BundleError> {
 /**
  * Checks an asset name: 1 to `MAX_ASSET_NAME` bytes of `a–z 0–9 . _ - /`,
  * not starting or ending with `/`, with no `..` and no `//`. Names are keys,
- * never file paths; the rules keep them unambiguous anyway.
+ * never file paths, but these rules keep them unambiguous anyway.
  *
- * Example:
- *     check_asset_name("banner/home.png")?
+ * @returns `Err(BadName)` when it breaks a rule
  */
 fun check_asset_name(name: string): Result<(), BundleError> {
     let bad = BundleError.BadName(name);
@@ -217,7 +206,7 @@ fun check_asset_name(name: string): Result<(), BundleError> {
     for b of name {
         let lower = b >= 97 && b <= 122;
         let digit = b >= 48 && b <= 57;
-        // . _ - /
+        // The bytes of `.`, `_`, `-` and `/`.
         if !(lower || digit || b == 46 || b == 95 || b == 45 || b == 47) {
             return Err(bad);
         }
@@ -227,12 +216,14 @@ fun check_asset_name(name: string): Result<(), BundleError> {
 
 /**
  * Checks one asset: its name, its size, and that it's a picture Rapidkoi
- * shows (PRP-047): a PNG or JPEG whose header declares at most
- * `MAX_IMAGE_PX` a side and `MAX_IMAGE_PIXELS`, or an SVG of UTF-8 text
- * of at most `MAX_SVG`. Rapidkoi reads only the header; GTK decodes the rest.
+ * shows. That is a PNG or JPEG whose header declares at most `MAX_IMAGE_PX`
+ * pixels a side and `MAX_IMAGE_PIXELS` in all, or an SVG of UTF-8 text of
+ * at most `MAX_SVG` bytes. Only a PNG's or JPEG's header is read here; GTK
+ * decodes the rest when it's shown.
  *
- * Example:
- *     check_asset("icon.png", bytes)?
+ * @returns `Err(BadName)` for a bad name; `Err(TooLarge)` over `MAX_ASSET`
+ *     bytes, or an SVG over `MAX_SVG`; `Err(ImageTooLarge)` for a picture
+ *     declaring too many pixels; `Err(NotPicture)` for anything else
  */
 fun check_asset(name: string, bytes: u8[]): Result<(), BundleError> {
     check_asset_name(name)?;
@@ -260,7 +251,7 @@ fun check_asset(name: string, bytes: u8[]): Result<(), BundleError> {
             if bytes.len > MAX_SVG {
                 return Err(BundleError.TooLarge("asset \"{name}\"", bytes.len));
             }
-            // Recolouring reads it as text.
+            // Recolouring an SVG reads it as text, so it must be UTF-8.
             string_from_utf8(bytes).map(fun(_s: string) = ()).map_err(fun(_e: string) = not_picture)
         }
         _ => Err(not_picture),
@@ -272,13 +263,12 @@ fun is_svg(bytes: u8[]): bool = format_of(bytes) == Some(Format.Svg);
 
 /**
  * Checks an image used in a role (the icon, a banner) is no larger than the
- * role allows, so a tiny file can't claim a huge picture.
+ * role allows, in pixels, so a tiny file can't claim a huge picture. An SVG
+ * always passes, since it's drawn at its box's size.
  *
  * @param field the manifest field naming it (`icon`, `banners`)
  * @param bytes the asset, already checked by `check_asset`
- *
- * Example:
- *     check_role("icon", bytes, 1024, 1024)?
+ * @returns `Err(ImageTooLarge)` naming the field when it's too large
  */
 fun check_role(field: string, bytes: u8[], max_w: i64, max_h: i64): Result<(), BundleError> {
     match size_of(bytes) {
@@ -290,11 +280,11 @@ fun check_role(field: string, bytes: u8[], max_w: i64, max_h: i64): Result<(), B
 }
 
 /**
- * Checks a host name: 1 to 253 bytes of `a–z 0–9 . -`, with an optional
- * `:port` (development hosts are `localhost:8000`).
+ * Checks a host name: 1 to 253 bytes of `a–z 0–9 . - :`, not starting with
+ * `.` or `-`. The colon lets a development host carry a port, as in
+ * `localhost:8000`; the number of colons isn't checked here.
  *
- * Example:
- *     check_host("notes.acme.com")?
+ * @returns `Err(BadHost)` when it breaks a rule
  */
 fun check_host(host: string): Result<(), BundleError> {
     let bad = BundleError.BadHost(host);
@@ -311,10 +301,10 @@ fun check_host(host: string): Result<(), BundleError> {
 }
 
 /**
- * Checks the counts and sizes of a whole bundle's parts.
+ * Checks a whole bundle's module size, in bytes, and its number of assets.
  *
- * Example:
- *     check_sizes(module.len, assets.len)?
+ * @returns `Err(TooLarge)` for a module over `MAX_MODULE` bytes,
+ *     `Err(TooManyAssets)` for more than `MAX_ASSETS` assets
  */
 fun check_sizes(module: i64, assets: i64): Result<(), BundleError> {
     if module > MAX_MODULE {
@@ -326,7 +316,7 @@ fun check_sizes(module: i64, assets: i64): Result<(), BundleError> {
     Ok(())
 }
 
-/** No control characters (below space, and DEL). */
+/** Checks a field holds no control characters: none below space, and no DEL. */
 fun plain_text(field: string, text: string): Result<(), BundleError> {
     for b of text {
         if b < 32 || b == 127 {

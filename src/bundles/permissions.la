@@ -1,52 +1,64 @@
 /**
- * Permissions (PRP-030), pure: what an app's manifest says it needs, by
- * name, and who may hold each. A built-in permission is only for an app
- * compiled into `./main`; an `Any` one is for every app (`notifications`, PRP-065). Fine
- * grained: one per thing an app can reach (the owner, session 166).
+ * Permissions: what an app's manifest may declare, by name, who may hold
+ * each, and the settings the person chooses for them, with their names and
+ * words. Each permission covers one thing an app can reach. A built-in
+ * permission is only for an app compiled into Rapidkoi; an `Any` one, such
+ * as `notifications`, is for every app. Pure.
  *
- * Depends on: nothing
- * Used by: bundles.loader, guest.effects, window.tabs
+ * Doesn't refuse apps or answer their asks: refusing an app that declares
+ * what it may not hold is `bundles.loader`'s, and answering by the setting
+ * is `guest.effects`'.
  */
 
 /** Something an app may reach, declared in its manifest. */
 enum Permission {
     /** Your pins: name, place and icon. */
     ReadPins,
-    /** Your recent places (PRP-062): each app's name, place, icon, address, screen title and when. */
+    /**
+     * Your recent places: each app's name, place, icon, address, screen
+     * title, primary colour and when you were there.
+     */
     ReadLeftOff,
-    /** Opening one of your pins, or one of your recent places. */
+    /**
+     * Opening your apps: a pin, a recent place, an app from your list, or
+     * where you left off; and opening Rapidkoi's own panels for an app's
+     * details or for forgetting it.
+     */
     OpenApps,
-    /** Reading and restoring your last session (PRP-035). */
+    /** Reading and restoring your last session. */
     RestoreSession,
-    /** Changing Rapidkoi's settings: light or dark, contrast, text size (PRP-038). */
+    /**
+     * Changing Rapidkoi's settings: light or dark, contrast, text size, what
+     * Rapidkoi opens with, and your name.
+     */
     ChangeSettings,
-    /** Sending you notifications (PRP-065): any app may declare it. */
+    /** Sending you notifications: any app may declare it. */
     Notify,
-    /** Reading, opening and dismissing your notifications (PRP-065). */
+    /** Reading, opening and dismissing your notifications. */
     ReadNotifications,
-    /** Your apps (PRP-067): every app you have opened, its name, icon, address and publisher. */
+    /** Your apps: every app you have opened, with its name, icon, address and publisher. */
     ReadApps,
-    /** Pinning an app to the dock, or unpinning it (PRP-067). */
+    /** Pinning an app to the dock, or unpinning it. */
     ManagePins,
-    /** Placing the slot Rapidkoi draws your widgets into (PRP-073): never reading them. */
+    /** Placing the slot Rapidkoi draws your widgets into, without ever reading them. */
     ShowWidgets,
-    /** Your name, and the apps you're signed in to with your public key for each (PRP-075). */
+    /** Your name, and the apps you're signed in to, with your public key for each. */
     ReadYou,
-    /** The publishers' keys you trust (PRP-075). */
+    /** The publishers' keys you trust. */
     ReadPublishers,
-    /** Opening Rapidkoi's own cards for your backup words: never a word itself (PRP-076). */
+    /** Opening Rapidkoi's own cards for your backup words, without ever seeing a word. */
     ManageIdentity,
 }
 
 /** Who may hold a permission. */
 enum Tier {
-    /** Only an app compiled into `./main`. */
+    /** Only an app compiled into Rapidkoi. */
     BuiltIn,
     /** Any app that declares it. */
     Any,
 }
 
-/** What the person lets an app do with a permission it declared (PRP-031). */
+/** What the person lets an app do with a permission it declared. */
 enum Setting {
     /** Answered at once. */
     Allowed,
@@ -60,47 +72,30 @@ enum Setting {
 const SETTINGS: Setting[] = [Setting.Allowed, Setting.Ask, Setting.Blocked];
 
 /**
- * Returns a permission's setting until the person changes it: built-in
- * ones are allowed, since being built in is the grant (the owner, session 168).
- *
- * Example:
- *     default_of(Permission.ReadPins)
+ * Returns a permission's setting until the person changes it. Built-in ones
+ * are allowed, since only Rapidkoi's own apps can hold them; the rest need
+ * approval.
  */
 fun default_of(p: Permission): Setting = match tier_of(p) {
     BuiltIn => Setting.Allowed,
     Any => Setting.Ask,
 };
 
-/**
- * Returns a setting's name, as the people file keeps it.
- *
- * Example:
- *     setting_name(Setting.Blocked)
- */
+/** Returns a setting's name, as the people file keeps it. */
 fun setting_name(s: Setting): string = match s {
     Allowed => "allowed",
     Ask => "ask",
     Blocked => "blocked",
 };
 
-/**
- * Returns a setting in words, as the Permissions page shows it.
- *
- * Example:
- *     setting_words(Setting.Ask)
- */
+/** Returns a setting in words, as the Permissions page shows it. */
 fun setting_words(s: Setting): string = match s {
     Allowed => "Always allowed",
     Ask => "Needs approval",
     Blocked => "Blocked",
 };
 
-/**
- * Reads a setting's name; `None` for one this Rapidkoi doesn't know.
- *
- * Example:
- *     parse_setting("ask")
- */
+/** Reads a setting's name; `None` for one this Rapidkoi doesn't know. */
 fun parse_setting(name: string): Option<Setting> {
     for s of SETTINGS {
         if setting_name(s) == name {
@@ -112,7 +107,7 @@ fun parse_setting(name: string): Option<Setting> {
 
 /** Why a manifest's permissions can't be read. */
 enum PermissionError {
-    /** A name this Rapidkoi doesn't know (a newer one might). */
+    /** A name this Rapidkoi doesn't know, though a newer one might. */
     Unknown(string),
 }
 
@@ -133,12 +128,7 @@ const ALL: Permission[] = [
     Permission.ManageIdentity,
 ];
 
-/**
- * Returns a permission's name, as a manifest lists it.
- *
- * Example:
- *     name_of(Permission.ReadPins)
- */
+/** Returns a permission's name, as a manifest lists it. */
 fun name_of(p: Permission): string = match p {
     ReadPins => "read_pins",
     ReadLeftOff => "read_left_off",
@@ -155,12 +145,7 @@ fun name_of(p: Permission): string = match p {
     ManageIdentity => "manage_identity",
 };
 
-/**
- * Returns who may hold a permission.
- *
- * Example:
- *     tier_of(Permission.OpenApps)
- */
+/** Returns who may hold a permission. */
 fun tier_of(p: Permission): Tier = match p {
     ReadPins => Tier.BuiltIn,
     ReadLeftOff => Tier.BuiltIn,
@@ -177,12 +162,7 @@ fun tier_of(p: Permission): Tier = match p {
     ManageIdentity => Tier.BuiltIn,
 };
 
-/**
- * Returns what a permission lets an app do, in words for a sentence.
- *
- * Example:
- *     "This app asks for something only Rapidkoi's own apps can have: {words_of(p)}"
- */
+/** Returns what a permission lets an app do, for the middle of a sentence: "reading your pins". */
 fun words_of(p: Permission): string = match p {
     ReadPins => "reading your pins",
     ReadLeftOff => "reading your recent places",
@@ -199,12 +179,7 @@ fun words_of(p: Permission): string = match p {
     ManageIdentity => "backing up who you are",
 };
 
-/**
- * Returns a permission as a row's label: "Reading your pins".
- *
- * Example:
- *     label_of(Permission.ReadPins)
- */
+/** Returns a permission as a row's label: "Reading your pins". */
 fun label_of(p: Permission): string = match p {
     ReadPins => "Reading your pins",
     ReadLeftOff => "Reading your recent places",
@@ -221,12 +196,7 @@ fun label_of(p: Permission): string = match p {
     ManageIdentity => "Backing up who you are",
 };
 
-/**
- * Returns what an app asking for a permission wants to do: "read your pins".
- *
- * Example:
- *     "{app} wants to {wish_of(p)}"
- */
+/** Returns what an app asking for a permission wants to do, after "wants to": "read your pins". */
 fun wish_of(p: Permission): string = match p {
     ReadPins => "read your pins",
     ReadLeftOff => "read your recent places",
@@ -246,11 +216,8 @@ fun wish_of(p: Permission): string = match p {
 /**
  * Reads a manifest's permission names.
  *
- * @param names the names, as the bundle's rules let them through
- * @returns the permissions in order; `Err(Unknown)` naming the first one this Rapidkoi doesn't know
- *
- * Example:
- *     parse(manifest.permissions)
+ * @returns the permissions in order; `Err(Unknown)` naming the first one
+ *     this Rapidkoi doesn't know
  */
 fun parse(names: string[]): Result<Permission[], PermissionError> {
     let mut out: Permission[] = [];
@@ -272,11 +239,9 @@ fun parse(names: string[]): Result<Permission[], PermissionError> {
 }
 
 /**
- * Whether a manifest's permissions hold a built-in one: only bytes compiled
- * into ./main may (PRP-030), so it marks Rapidkoi's own apps (PRP-060).
- *
- * Example:
- *     holds_built_in(manifest.permissions)
+ * Whether a manifest's permissions include a built-in one. The loader lets
+ * only apps compiled into Rapidkoi hold one, so this marks Rapidkoi's own
+ * apps. A list with a name this Rapidkoi doesn't know gives false.
  */
 fun holds_built_in(names: string[]): bool = match parse(names) {
     Ok(ps) => ps.any(fun(p: Permission) = tier_of(p) == Tier.BuiltIn),

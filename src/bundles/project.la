@@ -1,18 +1,20 @@
 /**
- * `rapidkoi.toml`: how a developer describes their app to `pack`,
- * `keygen` and `publish`. Read with std.toml under tight limits; unknown
- * tables and keys are refused, so a typo never passes silently. Paths are
- * made absolute from the toml's folder; `~/` expands from `$HOME`.
+ * Reading `rapidkoi.toml`, where a developer describes their app to
+ * `pack`, `keygen` and `publish`. Unknown tables and keys are refused, so a
+ * typo never passes silently; the names in `[banners]` and `[assets]` are
+ * the developer's own. File paths are made absolute from the toml's
+ * folder, except `[publish] key`, which is kept as written once a leading
+ * `~/` is expanded from `$HOME`.
  *
- * Depends on: std.toml, std.env, bundles.widgetlist, bundles.rules
- * Used by: commands.pack, commands.publish
+ * Doesn't check what's in the files the paths name, or the server names:
+ * packing does.
  */
 import std.toml { Value, Limits, parse_with, as_text, as_i64, as_table, as_array };
 import std.env;
 import bundles.widgetlist { Widget, check_widgets };
 import bundles.rules { BundleError };
 
-/** What a project describes. Paths are absolute. */
+/** What a project describes. */
 struct Project {
     /** The folder holding the toml. */
     dir: string,
@@ -22,60 +24,57 @@ struct Project {
     version: string,
     /** [app] description, if any. */
     description: Option<string>,
-    /** [app] host: set, the app is signed and published. */
+    /** [app] host: the host the app is published on, needed to sign it. */
     host: Option<string>,
     /** [app] state_version, default 1. */
     state_version: i64,
-    /** [app] module: the .wasm. */
+    /** [app] module: the WebAssembly module's path. */
     module: string,
-    /** [app] icon, if any. */
+    /** [app] icon's path, if any. */
     icon: Option<string>,
-    /** [banners]: page → file. */
+    /** [banners]: each page's banner, as the page and the file's path. */
     banners: (string, string)[],
-    /** [colors] primary, if given (PRP-063). */
+    /** [colors] primary, if given: the app's primary colour, checked when packed. */
     primary_color: Option<string>,
-    /** [[widgets]]: each a name and a label (PRP-073). */
+    /** [[widgets]]: each a name and a label, already checked. */
     widgets: Widget[],
-    /** [assets]: name → file. */
+    /** [assets]: each asset's name and the file's path. */
     assets: (string, string)[],
-    /** [publish] key: the secret key file. */
+    /** [publish] key: the secret key file's path, as written apart from `~/`. */
     key: Option<string>,
-    /** [publish] site, default `site`. */
+    /** [publish] site: the folder the site is written to, default `site`. */
     site: string,
     /** [publish] keep, default 3: versions kept on the site. */
     keep: i64,
-    /** [network] servers: what the app may reach besides its host (PRP-012). */
+    /** [network] servers: the servers the app may reach besides its own host. */
     servers: string[],
 }
 
 /** Why a project couldn't be read. */
 enum ProjectError {
-    /** The file couldn't be read. */
+    /** The file couldn't be read: the system's message. */
     Unreadable(string),
-    /** The TOML itself is wrong; std.toml's message. */
+    /** The TOML itself is wrong, or over the size limits: std.toml's message. */
     Toml(string),
-    /** A required field, by table and name. */
+    /** A required field is missing: its table and name. */
     Missing(string, string),
-    /** A field of the wrong kind: table, name, what it must be. */
+    /** A field or table of the wrong kind or value: the table, the name, what it must be. */
     Wrong(string, string, string),
     /** A table this file doesn't have. */
     UnknownTable(string),
-    /** A key a table doesn't have: table ("" at the top), name. */
+    /** A key a table doesn't have: the table ("" at the top), the name. */
     UnknownKey(string, string),
-    /** A widget breaking the manifest's rules (PRP-073), and why. */
+    /** A widget breaking the rules a manifest's widgets follow: why. */
     BadWidget(string),
-    /** `~/` with no `$HOME`. */
+    /** A path starts with `~/` but `$HOME` isn't set: its table and name. */
     NoHome(string, string),
 }
 
 /**
- * Reads `rapidkoi.toml` from a folder.
+ * Reads `rapidkoi.toml` from the project's folder `dir`, which is absolute.
  *
- * @param dir the project's folder, absolute
- * @returns the project, or why not
- *
- * Example:
- *     read_project(env.current_dir()?)?
+ * @returns `Err(Unreadable)` when the file can't be read; otherwise the
+ *     errors `parse_project` returns
  */
 fun read_project(dir: string): Result<Project, ProjectError> {
     let text = read_file("{dir}/rapidkoi.toml").map_err(
@@ -87,16 +86,18 @@ fun read_project(dir: string): Result<Project, ProjectError> {
 /**
  * Parses a project's toml text.
  *
- * @param text the file's contents
- * @param dir its folder, absolute: relative paths start there
- * @param home `$HOME`, for `~/`
- * @returns the project, or why not
- *
- * Example:
- *     parse_project(text, "/work/notes", env.get("HOME"))
+ * @param dir the file's folder, absolute: relative paths start there
+ * @param home `$HOME`, for a key path starting `~/`
+ * @returns `Err(Toml)` when it isn't TOML or is too big; `Err(UnknownTable)`
+ *     or `Err(UnknownKey)` for a name it doesn't have; `Err(Missing)` when
+ *     [app] lacks its name, version or module, or a widget its name or
+ *     label; `Err(Wrong)` for a value of the wrong kind or a keep below 1;
+ *     `Err(BadWidget)` when the widgets break a manifest's rules;
+ *     `Err(NoHome)` when the key path needs `$HOME` and it isn't set
  */
 fun parse_project(text: string, dir: string, home: Option<string>): Result<Project, ProjectError> {
-    // A project file is small; generous room, nothing more.
+    // A project file is small, so these limits leave it plenty of room
+    // while stopping a runaway file.
     let bounds = Limits { bytes: 64 * 1024, depth: 8, values: 10_000 };
     let doc = parse_with(text, bounds).map_err(fun(e) = ProjectError.Toml(e.message()))?;
     for (k, v) of doc {
@@ -126,7 +127,8 @@ fun parse_project(text: string, dir: string, home: Option<string>): Result<Proje
     }
     let network = table(doc, "network")?;
     only(network, "network", ["servers"])?;
-    // An app's colours (PRP-063): only those Rapidkoi draws are known.
+    // Only the colours Rapidkoi draws with are known, so any other name is a
+    // mistake.
     let colors = table(doc, "colors")?;
     only(colors, "colors", ["primary"])?;
     let key = match words(publish, "publish", "key")? {
@@ -153,12 +155,7 @@ fun parse_project(text: string, dir: string, home: Option<string>): Result<Proje
     })
 }
 
-/**
- * Returns a plain sentence for a project error, starting `rapidkoi.toml: `.
- *
- * Example:
- *     reason(e)
- */
+/** A plain sentence for a project error, starting `rapidkoi.toml: `. */
 fun reason(e: ProjectError): string = "rapidkoi.toml: " + match e {
     Unreadable(why) => "can't read it: {why}",
     Toml(message) => message,
@@ -230,7 +227,7 @@ fun whole(
     None => Ok(None),
 };
 
-/** A list of text, or none when absent; the names themselves are checked when packed. */
+/** A list of text, or an empty one when absent; the names themselves are checked when packed. */
 fun names(t: Map<string, Value>, name: string, key: string): Result<string[], ProjectError> {
     let wrong = ProjectError.Wrong(name, key, "a list of server names");
     let items = match t.get(key) {
@@ -263,8 +260,8 @@ fun files(
 }
 
 /**
- * `[[widgets]]` (PRP-073): each `name` and `label`, checked as a manifest's
- * are, so a bad one is refused before anything is packed.
+ * `[[widgets]]`: each `name` and `label`, checked as a manifest's are, so a
+ * bad one is refused before anything is packed.
  */
 fun widgets_in(doc: Map<string, Value>): Result<Widget[], ProjectError> {
     let wrong = ProjectError.Wrong(
@@ -295,7 +292,7 @@ fun widgets_in(doc: Map<string, Value>): Result<Widget[], ProjectError> {
 /** A path from the project's folder; absolute paths stay as they are. */
 fun at(dir: string, p: string): string = if p.starts_with("/") { p } else { "{dir}/{p}" };
 
-/** `~/…` from `$HOME`. */
+/** `p` with a leading `~/` expanded from `home`; any other path as it is. */
 fun expand(p: string, home: Option<string>, t: string, k: string): Result<string, ProjectError> {
     if !p.starts_with("~/") {
         return Ok(p);

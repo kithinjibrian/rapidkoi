@@ -1,35 +1,31 @@
 /**
- * The publishers at one address (PRP-049, DECISION-064): which trusted
- * keys belong to which app. An app is its host and first key, so its keys
- * are that first key and those its signed rotations led to; another
- * publisher's key at the same host is another app. Which one an address
- * opens, and what the person calls each, change the keyring (PRP-050), so
- * `saving` saves them. Never touches the disk.
+ * The publishers at one address: which trusted keys belong to which app.
+ * An app is its host and first key, so its keys are that first key and
+ * those its signed rotations led to; another publisher's key at the same
+ * host is another app. Which app an address opens, and what the person
+ * calls each, are kept in the keyring, so `data.saving` saves them.
  *
- * Depends on: std.crypto, trust.verify
- * Used by: net.keeping, net.checks, window.navigate
+ * Never touches the disk, and doesn't decide whether a key is trusted:
+ * that's `trust.verify`.
  */
 import std.crypto { equal };
 import trust.verify { Identity, Keyring };
 
 /**
- * The keys one app at `host` is checked against: every key known for it,
- * its first and those its signed rotations led to. Another publisher's
- * key at the same host is never among them.
- *
- * Example:
- *     known_of(known_for(ring, host), host, t.origin)
+ * The identities one app at `host` is checked against: every one recorded
+ * with its first key, `origin`, which covers that key and those its signed
+ * rotations led to. Another publisher's key at the same host is never
+ * among them.
  */
 fun known_of(all: Identity[], host: string, origin: u8[]): Identity[] = all.filter(
     fun(i: Identity) = i.host == host && equal(i.origin, origin),
 );
 
 /**
- * The apps known at `host`, one per first key, each as its latest
- * identity (the last recorded), in the order each app was first met.
- *
- * Example:
- *     apps_at(ring.known.get(), "notes.dafifi.net")
+ * The apps known at `host`, one per first key, each as its identity
+ * latest in the keyring, in the order their first identities appear
+ * there. Recording an identity moves it to the end, so this order can
+ * change.
  */
 fun apps_at(all: Identity[], host: string): Identity[] {
     let mut apps: Identity[] = [];
@@ -51,23 +47,14 @@ fun apps_at(all: Identity[], host: string): Identity[] {
     apps
 }
 
-/**
- * The app `host` opens when it has several, by first key: the one ticked
- * Default (PRP-050), if any.
- *
- * Example:
- *     default_at(ring.known.get(), "notes.dafifi.net")
- */
+/** The first key of the app ticked as `host`'s default, the one it opens when it has several, if any. */
 fun default_at(all: Identity[], host: string): Option<u8[]> = apps_at(all, host).iter().find(
     fun(i: Identity) = i.default,
 ).map(fun(i: Identity) = i.origin);
 
 /**
- * Ticks or unticks app `origin` as `host`'s default: at most one per
- * address, so ticking one unticks any other.
- *
- * Example:
- *     set_default(ring, "notes.dafifi.net", origin, true)
+ * Ticks or unticks app `origin` as `host`'s default. An address has at
+ * most one, so ticking one unticks any other.
  */
 fun set_default(ring: Keyring, host: string, origin: u8[], on: bool) {
     ring.known.update(
@@ -82,12 +69,7 @@ fun set_default(ring: Keyring, host: string, origin: u8[], on: bool) {
     ring.count.update(fun(n: i64) = n + 1);
 }
 
-/**
- * Names app `origin` at `host` as the person typed it, on every key it has had.
- *
- * Example:
- *     renamed(ring, "notes.dafifi.net", origin, "Alice's Notes")
- */
+/** Names app `origin` at `host` as the person typed it, on every identity it has. */
 fun renamed(ring: Keyring, host: string, origin: u8[], name: string) {
     ring.known.update(
         fun(all: Identity[]) = all.map(

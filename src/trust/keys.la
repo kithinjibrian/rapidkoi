@@ -1,11 +1,11 @@
 /**
- * A publisher's secret key, on the developer's machine only: making one
- * (`keygen`), reading it back, its public fingerprint, and the rule that
- * key files live outside the project, so they're never committed or
- * published. Signing itself is std.crypto's.
+ * A publisher's secret key file, on the developer's machine: making one,
+ * reading it back, and a public key's fingerprint. A new key is never
+ * written inside the project's folder, so it isn't committed or published
+ * with the project.
  *
- * Depends on: std.crypto, std.fs, cbor
- * Used by: bundles.signing, trust.index, commands.publish
+ * Doesn't sign anything: std.crypto does, for `trust.index` and
+ * `bundles.signing`.
  */
 import std.crypto { ed25519_keypair, ed25519_public, sha256 };
 import std.fs;
@@ -15,7 +15,7 @@ import cbor { Value, Entry, Limits, decode, encode };
 struct SecretKey {
     /** The app's host the key signs for. */
     host: string,
-    /** The 32-byte secret seed. Never written anywhere but its own file. */
+    /** The 32-byte secret seed. Rapidkoi writes it only to its own key file. */
     secret: u8[],
     /** The 32-byte public key. */
     public_key: u8[],
@@ -23,9 +23,9 @@ struct SecretKey {
 
 /** Why a key couldn't be made or read. */
 enum KeyError {
-    /** keygen never replaces a key. */
+    /** A file is already at the key's path, and `keygen` never replaces a key. */
     Exists(string),
-    /** A key path inside the project. */
+    /** The key's path is inside the project's folder. */
     InsideProject(string),
     /** The file is for another host: the file, its host, the wanted host. */
     WrongHost(string, string, string),
@@ -33,27 +33,26 @@ enum KeyError {
     Malformed(string, string),
     /** The file couldn't be read or written: the file, the system's message. */
     Io(string, string),
-    /** std.crypto failed; its message. */
+    /** std.crypto couldn't make the key: its message. */
     Crypto(string),
 }
 
 const KIND: string = "rapidkoi secret key";
 
-/** 0600: the owner reads and writes; nobody else does anything. */
+/** Mode 0600: the file's owner may read and write it, and nobody else may do anything. */
 const OWNER_ONLY: i64 = 0b110_000_000;
 
 /**
- * Makes a key pair for `host` and writes it to `path`, readable by its
- * owner only (0600).
+ * Makes a key pair for `host` and writes it to `path`, readable and
+ * writable by the file's owner only (mode 0600). Missing folders on the way
+ * are made.
  *
- * @param host the app's host
- * @param path where the secret key goes: never inside `project`
+ * @param path where the secret key goes, absolute and outside `project`
  * @param project the project's folder, absolute
- * @returns the key, or why not (the file exists, the path is inside the
- *     project, writing failed)
- *
- * Example:
- *     keygen("notes.acme.com", "/home/me/.config/rapidkoi/keys/notes.key", "/work/notes")?
+ * @returns `Err(InsideProject)` when `path` is inside `project`;
+ *     `Err(Exists)` when a file is already at `path`; `Err(Crypto)` when
+ *     the key can't be made; `Err(Io)` when a folder or the file can't be
+ *     written
  */
 fun keygen(host: string, path: string, project: string): Result<SecretKey, KeyError> {
     if inside(path, project) {
@@ -79,8 +78,10 @@ fun keygen(host: string, path: string, project: string): Result<SecretKey, KeyEr
             entry("public", Value.Bytes(pk)),
         ]),
     );
-    // Owner-only before the secret is in it, so it's never readable by
-    // others; then renamed into place, so the key file is whole or absent.
+    // The file is made empty and set to owner-only before the secret goes
+    // in, so nobody else can read the secret from it at any moment. It's
+    // written beside the key's path and renamed into place, so the key file
+    // is either whole or absent.
     let tmp = "{path}.tmp";
     let io = fun(e: string) = KeyError.Io(path, e);
     write_bytes(tmp, []).map_err(io)?;
@@ -92,11 +93,12 @@ fun keygen(host: string, path: string, project: string): Result<SecretKey, KeyEr
 }
 
 /**
- * Reads a secret key file, checking it's for `host` and that its public
- * key belongs to its secret.
+ * Reads a secret key file, checking that it's for `host` and that its
+ * stored public key is the one its secret makes.
  *
- * Example:
- *     read_secret(project.key?, project.host?)?
+ * @returns `Err(Io)` when it can't be read; `Err(Malformed)` when it isn't
+ *     a Rapidkoi secret key or its two keys don't match; `Err(WrongHost)`
+ *     when it's for another host
  */
 fun read_secret(path: string, host: string): Result<SecretKey, KeyError> {
     let bytes = read_bytes(path).map_err(fun(e: string) = KeyError.Io(path, e))?;
@@ -126,23 +128,15 @@ fun read_secret(path: string, host: string): Result<SecretKey, KeyError> {
 }
 
 /**
- * Returns a public key's fingerprint: the first 8 bytes of its SHA-256, as
- * four groups of four hex digits.
- *
- * Example:
- *     fingerprint(key.public_key)
+ * A public key's fingerprint: the first 8 bytes of its SHA-256, as four
+ * groups of four hex digits joined by dashes.
  */
 fun fingerprint(key: u8[]): string {
     let h = hex(sha256(key)).slice(0, 16);
     [h.slice(0, 4), h.slice(4, 8), h.slice(8, 12), h.slice(12, 16)].join("-")
 }
 
-/**
- * Returns bytes as lowercase hex.
- *
- * Example:
- *     hex(sha256(file))
- */
+/** Bytes as lowercase hex. */
 fun hex(bytes: u8[]): string {
     let digits = "0123456789abcdef";
     let mut parts: string[] = [];
@@ -158,11 +152,9 @@ fun hex(bytes: u8[]): string {
 }
 
 /**
- * Says whether `path` is inside the folder `dir` (both absolute), after
- * resolving `.` and `..`.
- *
- * Example:
- *     inside("/work/notes/k.key", "/work/notes")
+ * Whether `path` is the folder `dir` or inside it, both absolute, after
+ * resolving `.` and `..`. Only the text is compared: symbolic links aren't
+ * followed.
  */
 fun inside(path: string, dir: string): bool {
     let p = normal(path);
@@ -170,12 +162,7 @@ fun inside(path: string, dir: string): bool {
     p == d || p.starts_with(d + "/")
 }
 
-/**
- * Returns a plain sentence for a key error.
- *
- * Example:
- *     reason(e)
- */
+/** A plain sentence for a key error. */
 fun reason(e: KeyError): string = match e {
     Exists(p) => "{p} already exists: keygen never replaces a key",
     InsideProject(p) => "{p} is inside the project: keep secret keys outside it, so they're never committed or published",
@@ -185,7 +172,7 @@ fun reason(e: KeyError): string = match e {
     Crypto(why) => "the key couldn't be made: {why}",
 };
 
-/** A path with `.` and `..` resolved. */
+/** `path` as an absolute path with `.` and `..` resolved; `..` stops at the root. */
 fun normal(path: string): string {
     let mut kept: string[] = [];
     for part of path.split("/") {
