@@ -244,6 +244,7 @@ fun check(b: Bundle): Result<(), BundleError> {
             BundleError.Wrong("servers", "lists too many ({m.servers.len}; at most {MAX_SERVERS})"),
         );
     }
+    rules.check_banners(m.banners.len)?;
     for name of m.servers {
         if check_server(name).is_err() {
             return Err(BundleError.Wrong("servers", "lists \"{name}\", which isn't a server name"));
@@ -275,6 +276,8 @@ fun manifest_of(m: Value): Result<Manifest, BundleError> {
     let mut banners: (string, string)[] = [];
     if let Some(given) = m.get("banners") {
         let entries = given.as_map().ok_or(BundleError.Wrong("banners", "must be a map"))?;
+        // Counted before any is copied out, so a huge list costs nothing.
+        rules.check_banners(entries.len)?;
         for e of entries {
             match (e.key, e.value) {
                 (Text(page), Text(name)) => banners.push((page, name)),
