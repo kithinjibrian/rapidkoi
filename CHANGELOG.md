@@ -9,6 +9,7 @@ Never deleted. Older entries are never modified.
 ## [Unreleased]
 
 ### Fixed
+- A single SQL statement that deletes a row owning blobs now tells the app's other windows the blobs changed, so their `blob:` pictures reload; they kept showing the deleted pictures.
 - With Recent already full (100 places), the old left-off file's place was added as a 101st, and the recent file was then refused as listing more than 100. A full list now takes nothing from it.
 - A site index with no sequence number, or one that isn't a whole number, is refused as unreadable, saying so. It was read as -1 and refused as "an older index than one already seen", even on first use.
 - A site's key change is followed by every change its old key signed: when the old key had approved a change that went nowhere before the real one, the real one was refused as "changed without its old key's approval".
