@@ -3,8 +3,7 @@
  * `pack`, `keygen` and `publish`. Unknown tables and keys are refused, so a
  * typo never passes silently; the names in `[banners]` and `[assets]` are
  * the developer's own. File paths are made absolute from the toml's
- * folder, except `[publish] key`, which is kept as written once a leading
- * `~/` is expanded from `$HOME`.
+ * folder; `[publish] key` may also start with `~/`, expanded from `$HOME`.
  *
  * Doesn't check what's in the files the paths name, or the server names:
  * packing does.
@@ -40,7 +39,7 @@ struct Project {
     widgets: Widget[],
     /** [assets]: each asset's name and the file's path. */
     assets: (string, string)[],
-    /** [publish] key: the secret key file's path, as written apart from `~/`. */
+    /** [publish] key: the secret key file's path, absolute, with `~/` expanded. */
     key: Option<string>,
     /** [publish] site: the folder the site is written to, default `site`. */
     site: string,
@@ -132,7 +131,9 @@ fun parse_project(text: string, dir: string, home: Option<string>): Result<Proje
     let colors = table(doc, "colors")?;
     only(colors, "colors", ["primary"])?;
     let key = match words(publish, "publish", "key")? {
-        Some(k) => Some(expand(k, home, "publish", "key")?),
+        // Made absolute like every other path, so keygen's check that the
+        // key is outside the project sees where it really goes.
+        Some(k) => Some(at(dir, expand(k, home, "publish", "key")?)),
         None => None,
     };
     Ok(Project {
