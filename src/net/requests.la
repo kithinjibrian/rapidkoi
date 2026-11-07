@@ -1,15 +1,15 @@
 /**
- * Apps' requests (PRP-012): what a page may reach (`allowed`), asking for
- * one (`ask`: checked, then sent in a kivuli task, at most
- * `MAX_IN_FLIGHT` per page), sending it (`send`, in the task: no cookie
- * jar, no redirects followed, bounded in time and size), and the result
- * arriving (`arrive`: dropped for a closed tab or an older load, else
- * answered through the app's `handle`). Nothing is sent from `update`. A
- * body may be one of the app's blobs (`body_blob`, PRP-055), read in the
- * task once the request has passed its checks.
+ * Apps' requests to servers: what a page may reach (`allowed`), asking for
+ * one (`ask`: checked, then sent in a task, at most `MAX_IN_FLIGHT` at once
+ * per page), sending it (`send`, in the task: no cookie jar, no redirects
+ * followed, bounded in time and response size), and the result arriving
+ * (`arrive`: dropped for a closed tab or an older load, else answered
+ * through the app's `handle`). Nothing is sent from `update`. A body may
+ * be one of the app's blobs (`blob_body`), read in the task once the
+ * request has passed its checks.
  *
- * Depends on: kivuli, std.http, cbor, data.databases, net.network, net.dialing, net.address, window.tabs, window.window, people.people, guest.contract, ui.render, window.actions, guest.limits
- * Used by: guest.effects, shell
+ * What a request may carry and where it may go is checked by
+ * `net.network`; how a name is looked up and connected to is `net.dialing`.
  */
 import kivuli { Cmd };
 import std.http { Limits };
@@ -30,11 +30,8 @@ import data.databases { Call, path_for, call };
 /**
  * Returns what a page may reach: a signed app its host and declared
  * servers, minus what you switched off; an unsigned one (a file, or a
- * development server) only the servers on this computer, and its own
- * development server.
- *
- * Example:
- *     allowed(m, page)
+ * development server) only the `localhost` servers it declares, and its
+ * own development server.
  */
 fun allowed(m: Model, p: AppPage): Allowed {
     let declared = match p.manifest {
@@ -42,7 +39,8 @@ fun allowed(m: Model, p: AppPage): Allowed {
         None => [],
     };
     let at = parse(p.path);
-    // A path that isn't a remote address is a file, or this computer.
+    // A path that isn't a remote address is a file or a server on this
+    // computer.
     let local = match at {
         Ok(a) => !a.remote,
         Err(_) => true,
@@ -69,12 +67,10 @@ fun allowed(m: Model, p: AppPage): Allowed {
 /**
  * Asks for one request for tab `id`: refused at once (with the sentence
  * the app gets), or counted in flight and returned as a task. With a blob's
- * key, that blob is the body, read in the task after the checks.
+ * key, that blob is the body, read in the task after the checks. Nothing
+ * happens when the tab is gone.
  *
  * @returns the model; the answer to give now, if refused; the task
- *
- * Example:
- *     ask(m, id, msg, request, None)
  */
 fun ask(
     m: Model,
@@ -101,7 +97,8 @@ fun ask(
         return refuse(NetworkError.TooMany);
     }
     let load = p.load;
-    // Plain data for the task: the checked request, the window's network, the blob's database.
+    // The task gets plain data only: the checked request, the window's
+    // network and the blob's database.
     let net = m.network;
     let source = match blob {
         Some(key) => match m.store.and_then(fun(s) = path_for(s, p)) {
@@ -136,13 +133,12 @@ fun ask(
 }
 
 /**
- * Reads a blob whole, to send as a request's body: at most `MAX_BLOB`.
- * Touches the disk: run it in a task.
+ * Reads a blob from the database at `path` to send as a request's body, up
+ * to `MAX_BLOB` bytes, the most a blob may hold. Touches the disk, so run
+ * it in a task.
  *
- * @returns the bytes, or the app's sentence (no such key, a file that couldn't be read)
- *
- * Example:
- *     blob_body(path, "photo-17")
+ * @returns the bytes, or the sentence the app gets (no such key, a
+ *     database that couldn't be read)
  */
 fun blob_body(path: string, key: string): Result<u8[], string> {
     let whole = BlobRead { key: key, from: 0, len: MAX_BLOB, hash: None };
@@ -161,12 +157,10 @@ fun blob_body(path: string, key: string): Result<u8[], string> {
  *
  * @param r a request `network.check_request` returned
  * @param net the system's roots (and, in tests only, an extra CA)
- * @param timeout_ms how long it may take
+ * @param timeout_ms how long it may take, in milliseconds
  * @param max_body the largest response body, in bytes
- * @returns the response, a redirect included; or why it failed, as a sentence
- *
- * Example:
- *     send(checked, Network { ca_file: None, hosts: [] }, REQUEST_TIMEOUT_MS, MAX_BODY_DOWN)
+ * @returns the response, a redirect included, since redirects aren't
+ *     followed; or why it failed, as a sentence
  */
 fun send(r: Request, net: Network, timeout_ms: i64, max_body: i64): Reply {
     let at = match parse(r.url) {
@@ -181,7 +175,10 @@ fun send(r: Request, net: Network, timeout_ms: i64, max_body: i64): Reply {
     for (k, v) of r.headers {
         headers[k] = v;
     }
-    // Looked up, checked and pinned (PRP-013): a refusal sends nothing.
+    // A remote name is looked up once and every address checked before
+    // anything is sent, and only those addresses are connected to, so a
+    // second DNS answer can't point it somewhere else. A refusal sends
+    // nothing.
     match dial(at, r.method, r.url, headers, r.body, bounds, net) {
         Ok(got) => Reply.Got(got.status, got.headers, got.body),
         Err(Refused(e)) => Reply.Failed(reason(e, "")),
@@ -192,9 +189,6 @@ fun send(r: Request, net: Network, timeout_ms: i64, max_body: i64): Reply {
 /**
  * Takes a request's result: dropped when its tab closed or loaded again
  * since; otherwise answered to the app, which may ask again.
- *
- * Example:
- *     arrive(m, id, load, msg, got)
  */
 fun arrive(m: Model, id: i64, load: i64, msg: Value, got: Reply): Model = match app(m, id) {
     Some(p) if p.load == load => with_tab(m, id, fun(page: AppPage) {
@@ -207,7 +201,7 @@ fun arrive(m: Model, id: i64, load: i64, msg: Value, got: Reply): Model = match 
     _ => m,
 };
 
-/** A plain sentence for a failed request, as `fetching` words a failed load. */
+/** A plain sentence for a failed request, worded as `fetching.failure` words a failed load. */
 fun failure(host: string, why: string, timeout_ms: i64): string = if why == "timed out" {
     let n = timeout_ms / 1000;
     "{host} didn't answer in {n} {if n == 1 { "second" } else { "seconds" }}"

@@ -1,16 +1,15 @@
 /**
- * Loading in the background (PRP-008): `begin` puts a loading page in a
- * tab and describes the task (fetching and checking, away from the
- * window); `arrive` takes its result. A result for a closed tab or an
- * older load is ignored; one checked against a snapshot of trust that has
- * since changed loads again, once. Trust is recorded and the app compiled
- * only on arrival. `resumed` starts a signed app from its saved state,
- * however it was opened. A signed app opens from its kept copy first and
- * is checked against its site after (PRP-043, `net.keeping`); `refreshed`
- * takes that check.
+ * Loading an app in the background: `begin` and its variants put a
+ * loading page in a tab and return the task that fetches and checks the
+ * app away from the window; `arrive` takes its result. A result for a
+ * closed tab or an older load is ignored; one checked against a snapshot
+ * of trust that has since changed loads again, once. Trust is recorded and
+ * the app compiled only on arrival. `resumed` starts a signed app from its
+ * saved state, however it was opened.
  *
- * Depends on: kivuli, std.time, std.crypto, window.tabs, window.window, window.upgrades, net.fetching, net.keeping, net.checks, bundles.loader, trust.verify, data.states, data.remembered, data.store, net.address, window.actions, guest.limits
- * Used by: window.navigate, shell
+ * A signed app opens from its kept copy first, as `net.keeping` decides.
+ * Checking that copy against its site afterwards, and taking that check's
+ * result, is `net.checks`.
  */
 import kivuli { Cmd };
 import std.time;
@@ -55,15 +54,12 @@ import guest.limits { FETCH_TIMEOUT_MS };
 /**
  * Puts a loading page in tab `id` (which must exist) and returns the task
  * that fetches it. The task captures only plain data: the address and a
- * snapshot of the trust for its host.
+ * snapshot of the trust for its host. An address that doesn't parse shows
+ * as a failed page, with no task.
  *
- * @param path a local address that parses
  * @param again whether this is the one retry after a changed snapshot
- * @param saved state to continue with (⟳)
- * @param kept the page this replaces, kept until the new one is ready (⟳)
- *
- * Example:
- *     begin(m, id, "rapidkoi://localhost:8000", false, None, [])
+ * @param saved on ⟳, the state to continue with, and its version
+ * @param kept on ⟳, the page this replaces, kept until the new one is ready
  */
 fun begin(
     m: Model,
@@ -73,7 +69,8 @@ fun begin(
     saved: Option<(u8[], i64)>,
     kept: AppPage[],
 ): (Model, Cmd<Msg>) {
-    // ⟳ reloads the app it replaces; anything else, the only app known there.
+    // ⟳ reloads the app it replaces. Anything else opens the only app known
+    // at the address, when exactly one is.
     let origin = match kept.len {
         0 => the_app(m, path),
         _ => kept[0].trust.map(fun(t) = t.origin),
@@ -82,12 +79,9 @@ fun begin(
 }
 
 /**
- * Begins loading one app at an address (PRP-049): the one picked from
- * "Which app?", a separate app just named, a pin or Continue. A site that
- * moved on opens it as the person's version without asking.
- *
- * Example:
- *     begin_app(m, id, "rapidkoi://notes.dafifi.net", origin)
+ * Begins loading one app at an address, by its first key: the one picked
+ * from "Which app?", a separate app just named, a pin or Continue. A site
+ * that moved on opens it as the person's version without asking.
  */
 fun begin_app(m: Model, id: i64, path: string, origin: u8[]): (Model, Cmd<Msg>) = begin_at(
     m,
@@ -103,8 +97,9 @@ fun begin_app(m: Model, id: i64, path: string, origin: u8[]): (Model, Cmd<Msg>) 
 );
 
 /**
- * An app at an address with several goes by the name kept with it: the
- * person's (PRP-049, PRP-050). Any other app goes by its own.
+ * The page under the name the person gave its app, when it is a separate
+ * app or one of several at its address and they gave it one. Any other
+ * app keeps its own name.
  */
 fun named(m: Model, p: AppPage): AppPage {
     let t = match p.trust {
@@ -129,11 +124,8 @@ fun the_app(m: Model, path: string): Option<u8[]> {
 }
 
 /**
- * Begins loading a link (PRP-036): as `begin`, at the version it names
- * while its site lists it, with its fields set in the app's first state.
- *
- * Example:
- *     begin_link(m, id, "rapidkoi://localhost:8000", Some("1.0.0"), [("count", "3")])
+ * Begins loading a link: as `begin`, at the version it names while its
+ * site lists it, with its fields set in the app's first state.
  */
 fun begin_link(
     m: Model,
@@ -151,16 +143,14 @@ fun begin_link(
     version,
     link,
     the_app(m, path),
-    // Typed or followed: a site that moved on asks which (PRP-049).
+    // A link was typed or followed rather than picked, so a site that moved
+    // on asks which version to open.
     true,
 );
 
 /**
- * Starts loading a recent place (PRP-062): its app, by first key, at its
- * link's version and fields, never asking which (the place names it).
- *
- * Example:
- *     begin_place(m, id, "rapidkoi://notes.dafifi.net", Some("0.9.0"), [("note", "3")], origin)
+ * Starts loading a recent place: its app, by first key, at its link's
+ * version and fields. It never asks which app, because the place names it.
  */
 fun begin_place(
     m: Model,
@@ -184,11 +174,11 @@ fun begin_at(
     origin: Option<u8[]>,
     ask: bool,
 ): (Model, Cmd<Msg>) {
-    // Something new loads in this tab: its old notice goes (PRP-051).
+    // Something new loads in this tab, so the notice about what was there goes.
     let m = tab_loaded(m, id);
     let parsed = match parse(path) {
         Ok(a) => a,
-        // Callers parse first; an address that doesn't is shown as a stopped page.
+        // Callers parse first; an address that doesn't parse is shown as a failed page.
         Err(e) => {
             return (
                 with_tab(m, id, fun(_: AppPage) = failed_page(path, address.reason(e))),
@@ -212,11 +202,12 @@ fun begin_at(
         ask: ask,
     });
     let known = known_for(m.ring, shown(a));
-    // Plain data for the task: the window's network is always the system's
+    // The task gets the network as plain data. It is always the system's
     // roots alone, except in tests (`window.with_network`).
     let net = m.network;
-    // Kept apps open from their copy first, except on ⟳ (a page kept
-    // while it reloads), which asks the site first (PRP-043).
+    // Kept apps open from their copy first, which is quick and works
+    // offline. ⟳ (a page kept while it reloads) asks the site first, since
+    // the person asked for it to be fetched again.
     let keep = m.store.map(
         fun(s: Store) = Keeping {
             store: s,
@@ -229,8 +220,8 @@ fun begin_at(
         fun(): Fetched = open_app(a, known, net, FETCH_TIMEOUT_MS, keep),
         fun(f: Fetched) = Msg.Fetched(id, number, f),
     );
-    // The tab's instance waits for its app under its name (PRP-033), with
-    // the fields its address named.
+    // The loading page keeps what belongs to the window rather than the
+    // app: its instance, its label, `seen` and the fields its address named.
     let waiting = fun(old: AppPage) = AppPage {
         instance: old.instance,
         label: old.label,
@@ -242,14 +233,11 @@ fun begin_at(
 }
 
 /**
- * Begins loading a window restored from the last session (PRP-035): as
- * `begin`, marked so its saved state is picked up when it arrives.
- *
- * Example:
- *     begin_restoring(m, id, "rapidkoi://counter.dafifi.net", None)
+ * Begins loading a window restored from the last session: as `begin`,
+ * marked so its saved state is picked up when it arrives.
  */
 fun begin_restoring(m: Model, id: i64, path: string, origin: Option<u8[]>): (Model, Cmd<Msg>) {
-    // The app it was (PRP-049), else the only one known at its address.
+    // The app it was, when the session recorded it; else the only one known at its address.
     let (began, task) = match origin {
         Some(o) => begin_app(m, id, path, o),
         None => begin(m, id, path, false, None, []),
@@ -265,11 +253,10 @@ fun restoring(m: Model, id: i64): Model = with_tab(m, id, fun(p: AppPage) = matc
 
 /**
  * Takes a background load's result: ignored when stale; loaded again once
- * when trust changed meanwhile; otherwise the app (trust recorded, then
- * compiled, then its saved state resumed) or the reason it isn't.
- *
- * Example:
- *     arrive(m, id, number, fetched)
+ * when trust changed meanwhile, and a failed page the second time;
+ * otherwise the app (trust recorded, then compiled, then its saved state
+ * resumed) or the reason it isn't. Also returns the check against the site
+ * that follows an open from the kept copy.
  */
 fun arrive(m: Model, id: i64, number: i64, f: Fetched): (Model, Cmd<Msg>) {
     let p = match app(m, id) {
@@ -310,13 +297,14 @@ fun arrive(m: Model, id: i64, number: i64, f: Fetched): (Model, Cmd<Msg>) {
         Signed(_, _, _, src) if m.store.is_some() => Some(src),
         _ => None,
     };
-    // Checked, then compiled through the modules kept for the run (PRP-069):
-    // the same version opened again compiles nothing.
+    // Checked, then compiled through the modules kept for the run, so the
+    // same version opened again compiles nothing.
     let held = Ref.new(m.modules);
     let (page, notice) = match loaded_app(held, m.engine, m.now, m.ring, AppSource.Fetched(f)) {
         Ok(l) => {
-            // The instance it was loading for, with that instance's state;
-            // a new window of an app already open runs the version open (PRP-048).
+            // The instance it was loading for, with that instance's state.
+            // A new window of an app already open runs the version already
+            // open, so the app's windows never run different versions.
             let loaded = AppPage {
                 instance: p.instance,
                 label: p.label,
@@ -337,8 +325,8 @@ fun arrive(m: Model, id: i64, number: i64, f: Fetched): (Model, Cmd<Msg>) {
                 if pending.kept.len == 0 { adopted(m, id, loaded, pending.link) } else { loaded },
             );
             let offline = source.map(fun(src: Source) = src.offline).unwrap_or(false);
-            // A link's version no longer listed opened the current one
-            // (PRP-036); offline, the kept one opened (PRP-043).
+            // A link's version the site no longer lists opened the current
+            // one instead; offline, the kept one opened instead.
             let instead = match (pending.version, fresh.manifest) {
                 (Some(v), Some(mf)) if mf.version != v && offline => Some(
                     opened_offline(fresh.name, v, mf.version),
@@ -346,7 +334,7 @@ fun arrive(m: Model, id: i64, number: i64, f: Fetched): (Model, Cmd<Msg>) {
                 (Some(v), Some(mf)) if mf.version != v => Some(
                     link_moved_on(fresh.name, v, mf.version),
                 ),
-                // A routine update is silent: it changes nothing for the person (PRP-043).
+                // A routine update is silent: it changes nothing for the person.
                 _ => None,
             };
             match pending.saved {
@@ -356,8 +344,8 @@ fun arrive(m: Model, id: i64, number: i64, f: Fetched): (Model, Cmd<Msg>) {
                     (s, if over { Some(started_over(s.name)) } else { None })
                 }
                 // A window restored from the last session picks up its
-                // saved state; anything opened anew starts fresh: state
-                // lives with its window (session 189).
+                // saved state; anything opened anew starts fresh, because
+                // state lives with its window.
                 None => if pending.resume { resumed(m, fresh, p.link) } else { (fresh, instead) },
             }
         }
@@ -369,11 +357,11 @@ fun arrive(m: Model, id: i64, number: i64, f: Fetched): (Model, Cmd<Msg>) {
             },
             None,
         ),
-        // A refused reload keeps what ran (`landed`).
+        // A refused reload keeps what ran (`upgrades.landed`).
         Err(r) => (refused(r, p.path), None),
     };
     // A site that moved on, reached by its address: your version waits
-    // while Rapidkoi asks which (PRP-049).
+    // while Rapidkoi asks which to open.
     let page = match (pending.ask, source.and_then(fun(src: Source) = src.moved), page.trust) {
         (true, Some(new), Some(t)) => AppPage {
             screen: Screen.Unapproved(Change { host: t.host, old: t.key, new: new }, [page]),
@@ -381,9 +369,9 @@ fun arrive(m: Model, id: i64, number: i64, f: Fetched): (Model, Cmd<Msg>) {
         },
         _ => page,
     };
-    // Every window of the app moves, or none (PRP-048).
+    // Every window of the app moves to the new version, or none does.
     let (after, said) = landed(Model { modules: held.get(), ..m }, id, pending.kept, page, notice);
-    // What this load says is about this tab's app (PRP-051).
+    // What this load says is about this tab's app, so the notice is tied to the tab.
     let told = match said {
         Some(n) => for_tab(after, id, n),
         None => after,
@@ -392,15 +380,14 @@ fun arrive(m: Model, id: i64, number: i64, f: Fetched): (Model, Cmd<Msg>) {
 }
 
 /**
- * A signed app's page, started from its saved state when there is one:
- * whatever route opened it, the same host and key pick up the same state
- * (PRP-007 amendment 2). Unsigned pages are left as they are.
+ * A signed app's page, started from its window's saved state when there is
+ * one: whatever route opened it, the same host, key and instance pick up
+ * the same state. Unsigned pages, and every page when there's no store,
+ * are left as they are.
  *
- * @param link the fields the window's address named, kept with its state (PRP-036)
- * @returns the page, and a notice (a changed state shape, a broken file)
- *
- * Example:
- *     resumed(m, page, page.link)
+ * @param link the fields the window's address named, kept with its state
+ * @returns the page, and a notice when the saved state was dropped for a
+ *     changed state version or a broken state file was set aside
  */
 fun resumed(m: Model, page: AppPage, link: string[]): (AppPage, Option<Notice>) = match (
     m.store,
@@ -423,9 +410,10 @@ fun resumed(m: Model, page: AppPage, link: string[]): (AppPage, Option<Notice>) 
 };
 
 /**
- * The store, after moving a state that a rotation just carried to `key`
- * (opening verified the rotation; `persist` would move it only after this
- * open read the state). Moving twice does nothing.
+ * Moves the saved state of an app whose key just rotated to `key`, then
+ * returns the store. Opening verified the rotation, but `saving.persist`
+ * would move the state only after this open had already read it, so the
+ * move happens here first. Moving twice does nothing.
  */
 fun arrived(s: Store, m: Model, host: string, key: u8[]): Store {
     for (h, old, new) of moves(m.ring) {
