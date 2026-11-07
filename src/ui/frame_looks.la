@@ -1,11 +1,10 @@
 /**
- * The frame's looks (split out of `themes.la`, session 150): the window
- * behind the page, the header bar, the sidebar and its app buttons, the
- * window controls and the tooltips. Colours come from the theme
- * (`themes.paint`), never a hex value of their own.
+ * The frame's looks: the window behind the page, the header bar, the
+ * sidebar and its app buttons, the instances' strip, the address box's
+ * app chip, the window controls and the tooltips. Colours come from the
+ * theme through `themes.paint`, never a hex value of their own.
  *
- * Depends on: kivuli, kivuli.ui, ui.tokens, ui.themes
- * Used by: ui.layout, ui.header, ui.sidebar
+ * Doesn't build the frame's views, only how they look.
  */
 import kivuli {
     Styling,
@@ -50,11 +49,7 @@ import ui.schemes { Theme };
 
 /**
  * Returns the frame's look: the window behind the page, one flat colour
- * with white icons and text (the owner went back to it from the gradient,
- * session 118).
- *
- * Example:
- *     column([body]).style(frame(m.theme))
+ * with its text and icons in the frame's foreground colour.
  */
 fun frame(t: Theme): Styling[] {
     let mut all = flat(t.frame);
@@ -62,35 +57,21 @@ fun frame(t: Theme): Styling[] {
     all
 }
 
-/**
- * Returns the header bar's look: the frame's.
- *
- * Example:
- *     header_bar(start, title, end).style(header(m.theme))
- */
+/** Returns the header bar's look: the frame's. */
 fun header(t: Theme): Styling[] = frame(t);
 
-/**
- * Returns the sidebar's look: the frame's, so the header bar and sidebar
- * read as one L.
- *
- * Example:
- *     column([]).style(sidebar(m.theme))
- */
+/** Returns the sidebar's look: the frame's, so the header bar and sidebar read as one L. */
 fun sidebar(t: Theme): Styling[] = frame(t);
 
 /**
- * Returns an app's button in the sidebar: a ghost icon button, round, washed
- * faintly on hover as the window controls are (PRP-023).
- *
- * Example:
- *     ui.button_with([face], Msg.Select(id)).style(app_button(t))
+ * Returns the look of an app's button in the sidebar: a round ghost icon
+ * button, washed faintly on hover as the window controls are.
  */
 fun app_button(t: Theme): Styling[] = [
     Button.ghost(),
     Button.icon(),
     // A clear ring as wide as the current app's, so ringing one only
-    // colours it and its icon doesn't shift (the owner, session 161).
+    // colours it and its icon doesn't shift.
     Border {
         all: Side { width: Width.Px(RING_WIDTH), color: paint(t.clear), ..Side.theme() },
         radius: Radius.All(CIRCLE),
@@ -99,13 +80,7 @@ fun app_button(t: Theme): Styling[] = [
     When(State.Hover, [Background { color: paint(t.frame_hover), ..Background.theme() }]),
 ];
 
-/**
- * Returns what the current app's button adds: a round ring in the accent
- * (the owner preferred a ring to a bar, session 145).
- *
- * Example:
- *     look + app_current(t)
- */
+/** Returns what the current app's button adds to its look: a ring in the accent. */
 fun app_current(t: Theme): Styling[] = [
     Border {
         all: Side { width: Width.Px(RING_WIDTH), color: paint(t.accent), ..Side.theme() },
@@ -114,11 +89,9 @@ fun app_current(t: Theme): Styling[] = [
 ];
 
 /**
- * Returns the sidebar's × look: a small round button on the frame's colour,
- * so it reads over an app's icon.
- *
- * Example:
- *     ui.button_with([x], Msg.CloseTab(id)).style(tab_close(t))
+ * Returns the look of the sidebar's ×: a small round button in the
+ * controls' colour, so it reads over an app's icon, turning to the danger
+ * colour on hover.
  */
 fun tab_close(t: Theme): Styling[] = [
     Button.ghost(),
@@ -126,32 +99,32 @@ fun tab_close(t: Theme): Styling[] = [
     Text { color: paint(t.on_frame), ..Text.theme() },
     Border { radius: Radius.All(CIRCLE), ..Border.theme() },
     Sizing { min_width: Width.Px(TAB_CLOSE), min_height: Width.Px(TAB_CLOSE), ..Sizing.theme() },
-    // The × fills the small circle: kivuli.ui buttons have 16 px at the sides.
+    // kivuli.ui buttons have 16 pixels of padding at the sides, which would
+    // leave no room for the × in so small a circle.
     no_padding(),
     When(State.Hover, [Background { color: paint(t.danger), ..Background.theme() }]),
 ];
 
 /**
- * Returns the look of one instance in the header's strip (PRP-033): a thin
- * pill in the frame's text, washed on hover, the one in front ringed in
- * the accent as the sidebar's current app is. The pill is a group: its ×
+ * Returns the look of one instance in the header's strip: a thin pill in
+ * the frame's text colour, washed on hover, the one in front ringed in the
+ * accent as the sidebar's current app is. The pill is a group, so its ×
  * shows while it's hovered.
- *
- * Example:
- *     row([name, close]).style(instance_chip(t, true))
  */
 fun instance_chip(t: Theme, current: bool): Styling[] {
     let mut look: Styling[] = [
         Group.mark(),
         Text { color: paint(t.on_frame), ..Text.theme() },
         Border { radius: Radius.All(CIRCLE), ..Border.theme() },
-        // Thinner than a button: exactly this high (the owner, session 177).
+        // Exactly this high, thinner than a button, so the strip stays
+        // slight in the header bar.
         Sizing {
             min_height: Width.Px(INSTANCE_CHIP),
             max_height: Width.Px(INSTANCE_CHIP),
             ..Sizing.theme()
         },
-        // The circle sits flush at the start; room only after the ×.
+        // The circle sits flush at the start, so the only room is after
+        // the ×.
         Spacing {
             padding: Edges { right: Width.Px(SPACE_XS), ..Edges.theme() },
             ..Spacing.theme()
@@ -168,12 +141,8 @@ fun instance_chip(t: Theme, current: bool): Styling[] {
 }
 
 /**
- * Returns the look of an instance's coloured circle (PRP-033): as tall as
- * its pill (the owner, session 177), in `colour`, one of the theme's
- * `instances`.
- *
- * Example:
- *     column(none).style(instance_dot(instance_colour(t, page.instance)))
+ * Returns the look of an instance's coloured circle: as tall as its pill,
+ * in `colour`, one of the theme's `instances`.
  */
 fun instance_dot(colour: string): Styling[] = [
     Background { color: paint(colour), ..Background.theme() },
@@ -182,16 +151,16 @@ fun instance_dot(colour: string): Styling[] = [
 ];
 
 /**
- * Returns the chip's look in the address box (PRP-050): a pill in the
- * controls' colour, exactly the box's inner height like its round buttons,
- * its content centred, no focus ring (the box's edge shows the focus).
+ * Returns the look of a chip in the address box: a pill in the controls'
+ * colour, exactly the box's inner height like its round buttons, its
+ * content centred, and no focus ring, since the box's edge shows the focus.
  *
- * Example:
- *     face.style(app_chip(t, ADDRESS_HEIGHT - 2 * EDGE_WIDTH))
+ * @param height the box's inner height, in pixels
  */
 fun app_chip(t: Theme, height: i64): Styling[] = [
     Button.ghost(),
-    // A filled pill (the owner, 2026-10-30), its hover a step lighter.
+    // Filled, so it reads as a button inside the box, its hover a step
+    // lighter.
     Background { color: paint(t.control), ..Background.theme() },
     When(State.Hover, [Background { color: paint(t.control_hover), ..Background.theme() }]),
     Border { radius: Radius.All(CIRCLE), ..Border.theme() },
@@ -206,12 +175,9 @@ fun app_chip(t: Theme, height: i64): Styling[] = [
 ];
 
 /**
- * Returns the look of one app's row in the list of the apps at an address
- * (PRP-050): a ghost button padded as the cards' rows are, its corners the
- * buttons' (two lines don't make a pill).
- *
- * Example:
- *     go.style(app_row())
+ * Returns the look of one app's row in the list of the apps at an address:
+ * a ghost button padded as the cards' rows are, with the buttons' corners
+ * rather than round ones, because two lines of text don't make a pill.
  */
 fun app_row(): Styling[] = [
     Button.ghost(),
@@ -220,11 +186,8 @@ fun app_row(): Styling[] = [
 ];
 
 /**
- * Returns an app's colour dot at an address with several apps (PRP-050):
- * a small circle in its colour (`themes.publisher_colour`).
- *
- * Example:
- *     app_dot(publisher_colour(t, origin))
+ * Returns the look of an app's colour dot at an address with several apps:
+ * a small circle in its colour, from `themes.publisher_colour`.
  */
 fun app_dot(colour: string): Styling[] = [
     Background { color: paint(colour), ..Background.theme() },
@@ -233,28 +196,24 @@ fun app_dot(colour: string): Styling[] = [
 ];
 
 /**
- * Returns the look of the dock's count (PRP-033): a small round badge in
- * the accent, the number dark on it (the brand colour takes dark text).
- *
- * Example:
- *     text("2").style(count_badge(t))
+ * Returns the look of the dock's count: a small round badge in the accent,
+ * the number in dark text, which reads best on the brand colour.
  */
 fun count_badge(t: Theme): Styling[] = [
     Background { color: paint(t.accent), ..Background.theme() },
-    // kivuli starts a label's text at its left; the badge centres it.
+    // kivuli starts a label's text at its left, which would put a single
+    // digit off centre.
     Text { color: paint(t.on_accent), align: TextAlign.Center, ..Text.theme() },
     Border { radius: Radius.All(CIRCLE), ..Border.theme() },
     Sizing { min_width: Width.Px(TAB_CLOSE), min_height: Width.Px(TAB_CLOSE), ..Sizing.theme() },
-    // No padding: the minimum size rounds one digit; more widen it.
+    // No padding, so the minimum size makes one digit a circle and more
+    // digits widen it.
     no_padding(),
 ];
 
 /**
- * Returns the look of a × on a tab that isn't current (PRP-028): the ×'s
- * look, hidden until the pointer is over its tab or the focus is in it.
- *
- * Example:
- *     close.style(tab_close_on_hover(t))
+ * Returns the look of a × on a tab that isn't current: the ×'s look,
+ * hidden until the pointer is over its tab or the focus is in it.
  */
 fun tab_close_on_hover(t: Theme): Styling[] {
     let hidden: Styling[] = [
@@ -266,15 +225,11 @@ fun tab_close_on_hover(t: Theme): Styling[] {
 }
 
 /**
- * Returns the window controls' look on the frame, given after
- * `kivuli.ui`'s `WindowControls.look()`: white glyphs, room on each side,
- * and the hover a circle on each control's 24 × 24 icon box, faint white
- * (red for close). The buttons themselves stay clear: GTK stretches them to
- * the bar's height, where rounding makes a tall pill (the owner's
- * screenshot, session 116).
- *
- * Example:
- *     header_bar(start, title, end).style(window_controls(t))
+ * Returns the window controls' look on the frame, given after `kivuli.ui`'s
+ * `WindowControls.look()`: glyphs in the frame's foreground colour, room on
+ * each side, and on hover a faint circle on each control's icon box (the
+ * danger colour for close). The buttons themselves stay clear, because GTK
+ * stretches them to the bar's height, where rounding makes a tall pill.
  */
 fun window_controls(t: Theme): Styling[] = [
     Inside(Part.WindowButton, [
@@ -284,17 +239,17 @@ fun window_controls(t: Theme): Styling[] = [
         When(State.Hover, [Background { color: paint(t.clear), ..Background.theme() }]),
         When(State.Press, [Background { color: paint(t.clear), ..Background.theme() }]),
     ]),
-    // kivuli.ui's look paints the close button itself red on hover: clear it
-    // too, so close shows the same circle as the rest (session 119).
+    // kivuli.ui's look paints the close button itself red on hover. Clearing
+    // it too makes close show a circle like the rest.
     Inside(Part.WindowClose, [
         When(State.Hover, [Background { color: paint(t.clear), ..Background.theme() }]),
         When(State.Press, [Background { color: paint(t.clear), ..Background.theme() }]),
     ]),
-    // The circle: each control's 24 × 24 icon box, padded so it isn't tight
-    // around the glyph (32 across), round.
+    // The hover circle is drawn on each control's icon box, padded so it
+    // isn't tight around the glyph.
     Inside(Part.WindowIcon, [
-        // The glyph the size of every other icon (the owner, session 126),
-        // in place of kivuli.ui's 24.
+        // The glyph is the size of every other icon in the header, in place
+        // of kivuli.ui's 24 pixels.
         Sizing { icon: Width.Px(HEADER_ICON), ..Sizing.theme() },
         padding(SPACE_XS),
         Border { radius: Radius.All(CIRCLE), ..Border.theme() },
@@ -306,14 +261,10 @@ fun window_controls(t: Theme): Styling[] = [
 ];
 
 /**
- * Returns every tooltip's look: the theme's text on `tooltip`, padded
- * `SPACE_MD` at the sides and `SPACE_SM` above and below, its corners
- * rounded `BUTTON_RADIUS` (session 146). GTK shows a
- * tooltip in its own window beside the root, so only the root's style
- * reaches it (kivuli's `Part.Tooltip`).
- *
- * Example:
- *     root.style(tooltips(t))
+ * Returns every tooltip's look, for the window's root: the theme's text on
+ * `tooltip`, padded, with the buttons' corners. GTK shows a tooltip in its
+ * own window beside the root, so only the root's style reaches it, through
+ * kivuli's `Part.Tooltip`.
  */
 fun tooltips(t: Theme): Styling[] = [
     Inside(Part.Tooltip, [

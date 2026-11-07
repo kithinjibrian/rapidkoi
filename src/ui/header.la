@@ -1,14 +1,10 @@
 /**
- * The header bar, pure (PRP-019): the current app's instances (PRP-033);
- * the address box; the bell (PRP-066) and ☰ menu;
- * then GTK's window controls, styled as ghost
- * buttons like the rest (`WindowControls.look()`). Every icon is one
- * of Rapidkoi's own (`ui/icons.la`) in the theme's text colour, on a
- * `kivuli.ui` ghost icon button. What isn't built yet is shown disabled,
- * saying when it comes.
+ * The header bar: the current app's instances, the address box, the bell
+ * and the ☰ menu, then GTK's window controls, styled as ghost buttons like
+ * the rest. Its icons are Rapidkoi's own, from `ui.icons`.
  *
- * Depends on: kivuli, kivuli.ui, window.actions, window.window, ui.addressbox, ui.bell, ui.icons, ui.tokens, ui.themes
- * Used by: ui.layout
+ * Pure. The instances, the address box and the bell are drawn by
+ * `ui.strip`, `ui.addressbox` and `ui.bell`.
  */
 import kivuli {
     View,
@@ -47,18 +43,10 @@ import ui.themes { body };
 import ui.schemes { Theme };
 import ui.frame_looks { header, window_controls };
 
-/**
- * Builds the header bar, on the dimmed brand gradient (orange into pink).
- *
- * @param m the model
- * @returns the bar for the root's `.header(…)`
- *
- * Example:
- *     page.header(header.bar(m))
- */
+/** Builds the header bar for the root's `.header(…)`, on the dimmed brand gradient (orange into pink). */
 fun bar(m: Model): Bar<Msg> {
-    // kivuli packs the end outermost first, so the bar takes it reversed:
-    // ☰ next to the window controls, 👤 before it (seen in session 104).
+    // kivuli packs the end outermost first, so the list is reversed to put
+    // ☰ next to the window controls and the bell before it.
     let shown = end(m);
     let mut packed: View<Msg>[] = [];
     let mut i = shown.len - 1;
@@ -66,42 +54,35 @@ fun bar(m: Model): Bar<Msg> {
         packed.push(shown[i]);
         i = i - 1;
     }
-    // GTK's own − □ × as ghost buttons in the palette, close red on hover
-    // (kivuli 0.49; DECISION-035, A). GTK still decides which show and where.
+    // GTK's own − □ × as ghost buttons in the palette, close red on hover.
+    // GTK still decides which show and where.
     let mut look = header(m.theme);
     look.push(WindowControls.look());
-    // Rapidkoi's own touches on GTK's − □ ×: white, round, with room (session 116).
+    // Rapidkoi's own touches on GTK's − □ ×: white icons, a round hover, and
+    // room between them.
     for x of window_controls(m.theme) {
         look.push(x);
     }
-    // The start is the current app's instances (PRP-033), where ← ⌂ → were:
-    // moving around inside an app is the app's own UI (PRP-032).
+    // The start holds the current app's instances rather than back and
+    // forward buttons: moving around inside an app is the app's own job.
     header_bar([strip.view(m)], addressbox.field(m), packed).style(look)
 }
 
 /**
- * Returns the bar's end, before the window controls, in order: the bell
- * (PRP-066) and ☰ with its card (PRP-038), dotted while you aren't backed
- * up (PRP-077). No 👤: there's no account
- * (DECISION-022); who you are is Settings › You.
- *
- * Example:
- *     header.end(m)
+ * Returns the bar's end, before the window controls, in order: the bell,
+ * then ☰ with its card, dotted while you aren't backed up.
  */
 fun end(m: Model): View<Msg>[] = [
-    // The bell first, with its card (PRP-066).
+    // The bell first, with its card.
     bell.view(m),
-    // Centred down the bar as the button inside is: the popover around it
-    // otherwise sits at the bar's top (the owner's screenshot, session 202).
+    // Centred down the bar like the button inside it: otherwise the popover
+    // around the button sits at the bar's top.
     ui_popover(menu_button(m), m.menu, menu_card(m.theme, m.unbacked),
         Msg.Menu(false),
     ).align(Align.Center),
 ];
 
-/**
- * ☰, with `caution`'s dot over its top end while you aren't backed up
- * (PRP-077), placed as the bell's is.
- */
+/** ☰, with a dot in the `caution` colour over its top end while you aren't backed up, placed as the bell's is. */
 fun menu_button(m: Model): View<Msg> {
     let t = m.theme;
     let mut dot: View<Msg>[] = [];
@@ -113,16 +94,18 @@ fun menu_button(m: Model): View<Msg> {
             ),
         );
     }
-    // The overlay the icon's size and centred, as the bell's (`bell.view`).
+    // The overlay is exactly the icon's size and centred, as the bell's is:
+    // left to fill the button, it would put the icon at the button's top and
+    // the dot too far out.
     let face: View<Msg>[] = [
         overlay(image(icon(Icon.Menu, t.on_frame)).style([square(HEADER_ICON)]), dot).style([
             square(HEADER_ICON),
         ]).align(Align.Center),
     ];
     let tip = if m.unbacked { "Menu, back up your words" } else { "Menu" };
-    // Centred down the bar, as the address box is: GTK puts a header bar's
-    // children at its top otherwise (the owner's screenshot, session 105).
-    // Room on each side, so the buttons don't crowd (the owner, session 116).
+    // Centred down the bar, as the address box is: otherwise GTK puts a
+    // header bar's children at its top. The margin keeps the buttons from
+    // crowding each other.
     ui_button_with(face, Msg.Menu(!m.menu)).style([
         Button.ghost(),
         Button.icon(),
@@ -131,11 +114,8 @@ fun menu_button(m: Model): View<Msg> {
 }
 
 /**
- * ☰'s card (PRP-038): Settings, then About Rapidkoi and Quit; first, while
- * you aren't backed up, "Back up your words" (PRP-077).
- *
- * Example:
- *     menu_card(m.theme, m.unbacked)
+ * ☰'s card: Open App…, Settings, About Rapidkoi and Quit, with "Back up
+ * your words" first while you aren't backed up.
  */
 fun menu_card(t: Theme, unbacked: bool): View<Msg> {
     let mut items: View<Msg>[] = [];
@@ -143,7 +123,8 @@ fun menu_card(t: Theme, unbacked: bool): View<Msg> {
         items.push(item(t, "Back up your words", Msg.BackUp));
         items.push(separator());
     }
-    // The owner's words (PRP-058); Ctrl+O from anywhere, the card built while closed too.
+    // Ctrl+O works from anywhere because the card is built even while it's
+    // closed.
     items.push(item(t, "Open App…", Msg.OpenApp).shortcut("Ctrl+O"));
     items.push(separator());
     items.push(item(t, "Settings", Msg.OpenSettings));

@@ -1,11 +1,11 @@
 /**
- * Rendering, pure: turns a decoded contract tree into kivuli views, and
- * draws the error screen. Every size comes from `ui/tokens.la`; every colour
- * from Rapidkoi's theme (`themes.la`), never the desktop's (DECISION-031).
- * Never calls the guest.
+ * Turns an app's decoded tree into kivuli views, and draws the pages shown
+ * instead of an app: stopped, refused and loading. Pure. Every size comes
+ * from `ui.tokens` and every colour from Rapidkoi's theme, never the
+ * desktop's.
  *
- * Depends on: kivuli, cbor, guest.contract, ui.tokens, ui.themes
- * Used by: shell
+ * Doesn't decode the tree or call the app: that's `guest.tree` and
+ * `guest.running`. Turning an app's look into kivuli styles is `ui.paint`'s.
  */
 import kivuli {
     View,
@@ -65,38 +65,26 @@ import kivuli.ui { Menu as MenuLook };
 
 /** What the shell's window sends its `update`. */
 enum Msg {
-    /** A node's message, and the event's data (an input's new text). */
+    /** A node's message, and the event's data, such as an input's new text. */
     Event(Value, Option<string>),
     /** Start the app again in a fresh store. */
     Restart,
-    /** Rapidkoi's answer to an app's effect: its msg, and the bytes or nothing (PRP-011). */
+    /** Rapidkoi's answer to something an app asked for: the app's message, and the answer or nothing. */
     Answer(Value, Value),
-    /** A widget card on the new tab clicked, by its place in the row (PRP-073): Rapidkoi's, never the app's. */
+    /** A widget card on the new tab was clicked, by its place in the row. Rapidkoi handles it, not the app. */
     OpenWidget(i64),
-    /** One of a widget card's places clicked (PRP-074): the card's place in the row, and the place's number in the card. */
+    /** One of a widget card's places was clicked: the card's place in the row, and the place's number in the card. */
     OpenWidgetPlace(i64, i64),
-    /** A widget card's "Remove from new tab", by its place in the row (PRP-073). */
+    /** A widget card's "Remove from new tab" was chosen, by the card's place in the row. */
     RemoveWidget(i64),
 }
 
-/**
- * Builds the kivuli view of a decoded tree.
- *
- * @param n the tree from `contract.read_tree`
- * @param t the theme its words take their looks from
- * @returns the view; a node without a message is a disabled control
- *
- * Example:
- *     screen(tree, m.theme)
- */
+/** Builds the view of a decoded tree. A control without a message is drawn disabled. */
 fun screen(n: Node, t: Theme): View<Msg> = screen_as(n, t, AS_STYLED);
 
 /**
- * Builds the kivuli view of a decoded tree with the person's switch for
- * its app (PRP-038): their colours, their text size, or both, forced.
- *
- * Example:
- *     screen_as(tree, m.theme, own)
+ * Builds the view of a decoded tree with the person's own colours, text
+ * size, or both, in place of the app's, as their switches for it say.
  */
 fun screen_as(n: Node, t: Theme, own: Own): View<Msg> = screen_with(
     n,
@@ -107,11 +95,9 @@ fun screen_as(n: Node, t: Theme, own: Own): View<Msg> = screen_with(
 );
 
 /**
- * Builds a tree's view with what Rapidkoi draws into its slots (PRP-073):
- * only a built-in app places one, and only the new tab's is filled.
- *
- * Example:
- *     screen_with(tree, m.theme, own, fun(_: string) = widgets.row_view(m))
+ * Builds a tree's view with what Rapidkoi draws into its slots, and with
+ * `place` wrapping each widget place's view. Only a built-in app has a
+ * slot, and only the new tab's is filled.
  */
 fun screen_with(
     n: Node,
@@ -122,7 +108,7 @@ fun screen_with(
 ): View<Msg> = match n {
     Unsupported(kind) => text("Unsupported component: {kind}").style(dim(t)).align(Align.Start),
     Slot(name) => slot(name),
-    // A widget card's place (PRP-074): its box, made pressable where the caller says.
+    // A place in a widget card is pressable only where the caller makes it so.
     Place(k, _, inner) => place(k, screen_with(inner, t, own, slot, place)),
     Boxed(look, facts, press, context, kids) => boxed(
         look,
@@ -151,7 +137,8 @@ fun screen_with(
         look,
         Align.Fill,
     ),
-    // Filled into words before drawing (`guest.placeholders`); unfilled, only the app's own words show.
+    // Parts are filled into words before drawing (`guest.placeholders`). Any
+    // left unfilled show only the app's own words.
     Parts(ps, look, facts) => screen_with(
         Node.Words(plain_of(ps), look, facts),
         t,
@@ -168,13 +155,13 @@ fun plain_of(ps: Part[]): string = ps.fold("", fun(out: string, p: Part) = match
 });
 
 /**
- * A box (PRP-037): its children in a row or column, styled as
- * the app said. With `on_press` it's a button around them: focusable, and
- * pressed by click, Enter or Space. Its base look is nothing at all (no
- * GTK button look, DECISION-031) but a focus ring, so the keyboard's place
- * always shows; the app's style goes over it. With `on_context` (PRP-070),
- * a right-click, a long press or the Menu key sends its message, opening
- * nothing: what follows is the app's to draw.
+ * A box: its children laid out in its direction, styled as the app said.
+ * With `on_press` it's a button around them: focusable, and pressed by
+ * click, Enter or Space. Its base look is nothing but a focus ring, so the
+ * keyboard's place always shows and the app's style goes over it. With a
+ * context message, a right-click, a long press or the Menu key sends it
+ * and opens nothing, so what follows is the app's to draw; with a menu,
+ * they open that menu.
  */
 fun boxed(
     look: Look,
@@ -194,8 +181,8 @@ fun boxed(
     if look.gap.is_some() {
         inner.push(gap(resolved.gap.unwrap_or(0)));
     }
-    // A scrolling box's padding scrolls with what it holds (PRP-046), as in
-    // CSS, so its content is cut at the box's edge, not short of it.
+    // A scrolling box's padding scrolls with what it holds, as in CSS, so
+    // its content is cut at the box's edge, not short of it.
     if look.scroll.is_some() {
         if let Some((v, h)) = resolved.padding {
             inner.push(padding_xy(h, v));
@@ -203,9 +190,10 @@ fun boxed(
     }
     let spaced = if inner.len > 0 { layout.style(inner) } else { layout };
     let styles = drawn(drawn_on_box(look), facts, t, own, press.is_some());
-    // A scrolling box (PRP-046): as tall as its content until its parent runs
-    // out of room (`scroll_fit`), or, with `grow`, the room left (`scroll`).
-    // The rest of its style goes on the scrolled area, so its sizes bound what scrolls.
+    // A scrolling box is as tall as its content until its parent runs out of
+    // room (`scroll_fit`), or, with `grow`, takes the room left (`scroll`).
+    // The rest of its style goes on the scrolled area, so its sizes bound
+    // what scrolls.
     let spaced = match look.scroll {
         Some(axis) => {
             let area = if look.grow { scroll(spaced) } else { scroll_fit(spaced) };
@@ -216,12 +204,11 @@ fun boxed(
         }
         None => spaced,
     };
-    // Its right-click, unless it's disabled: a disabled box sends nothing
-    // and opens no menu.
+    // A disabled box sends nothing on a right-click and opens no menu.
     let answering = fun(v: View<Msg>): View<Msg> = match context {
         Some(Message(c)) if !facts.disabled => v.on_context(Msg.Event(c, None)),
-        // In the palette's popover colours: without a look of its own, the
-        // menu's words are drawn bare over the box.
+        // The menu needs the palette's popover look: without a look of its
+        // own, its words are drawn bare over the box.
         Some(Menu(cs)) if !facts.disabled => v.menu(cs.map(entry)).style([MenuLook.look()]),
         _ => v,
     };
@@ -238,13 +225,13 @@ fun boxed(
     }
 }
 
-/** One entry of an app's menu (PRP-071): picking an item sends its message as a press does. */
+/** One entry of an app's menu: picking an item sends its message as a press does. */
 fun entry(c: Choice): MenuEntry<Msg> = match c {
     Item(label, m, off) => item(label, Msg.Event(m, None)).disabled(off),
     Separator => menu_separator(),
 };
 
-/** A box's children in its direction (contract 10 adds layers, wrapping and fitting rows). */
+/** A box's children laid out in its direction: a row, a column, layers, a wrapping row or a fitting row. */
 fun laid_out(look: Look, kids: Node[], inside: View<Msg>[]): View<Msg> = match look.direction {
     Row => row(inside),
     Column => column(inside),
@@ -252,7 +239,8 @@ fun laid_out(look: Look, kids: Node[], inside: View<Msg>[]): View<Msg> = match l
         if inside.len == 0 {
             return column([]);
         }
-        // Each layer where its own place says; without one it covers the base.
+        // The first child is the base. Each other layer sits where its own
+        // place says, and without one it covers the base.
         let mut layers: View<Msg>[] = [];
         let mut i = 1;
         while i < inside.len {
@@ -275,16 +263,11 @@ fun laid_out(look: Look, kids: Node[], inside: View<Msg>[]): View<Msg> = match l
             None => evened,
         }
     }
-    // Nothing shows after the last child that fits: the design asks for no "more".
+    // Nothing stands in for the children that don't fit, such as a "more".
     Fit => fit_row(inside, column([])),
 };
 
-/**
- * Where a layer sits on its base, across and down, as kivuli places it.
- *
- * Example:
- *     layer_place(Spot.BottomEnd)   // (Align.End, Align.End)
- */
+/** Where a layer sits on its base, across and down, as kivuli places it. */
 fun layer_place(s: Spot): (Align, Align) = match s {
     TopStart => (Align.Start, Align.Start),
     Top => (Align.Center, Align.Start),
@@ -310,7 +293,7 @@ fun look_of(n: Node): Option<Look> = match n {
     Place(_, _, inner) => look_of(inner),
 };
 
-/** The way a scrolling box is kept to, when it scrolls one way only (kivuli 0.57, DECISION-057). */
+/** Keeps a scrolling box to its one axis, so a box that scrolls down never scrolls sideways. */
 fun one_way(axis: Axis): Option<Overflow> = match axis {
     Vertical => Some(Overflow.scroll_y()),
     Horizontal => Some(Overflow.scroll_x()),
@@ -323,7 +306,7 @@ enum Flow {
     Truncate,
 }
 
-/** A text's flow, as its look says: wrapping, as on the web, unless it's truncated. */
+/** A text's flow, as its look says: it wraps, as on the web, unless it's truncated. */
 fun flow_of(look: Look): Flow = if look.truncate { Flow.Truncate } else { Flow.Wrap };
 
 /** A text set to flow as its look says, so it never pushes its box wider. */
@@ -332,7 +315,10 @@ fun flowing<M>(v: View<M>, look: Look): View<M> = match flow_of(look) {
     Truncate => v.ellipsize(),
 };
 
-/** What a box draws on itself: its gap is its children's, and a scrolling box's padding scrolls with them. */
+/**
+ * The part of a box's look drawn on the box itself. Its gap goes between
+ * its children instead, and a scrolling box's padding scrolls with them.
+ */
 fun drawn_on_box(look: Look): Look = match look.scroll {
     Some(_) => Look { gap: None, padding: None, ..look },
     None => Look { gap: None, ..look },
@@ -357,7 +343,7 @@ fun bare(t: Theme): Styling[] = [
     ]),
 ];
 
-/** A look's styles, with the `checked` look laid over when the node is checked, and what a screen reader hears. */
+/** A look's styles and what a screen reader hears, with the `checked` look laid over when the node is checked. */
 fun drawn(look: Look, facts: Facts, t: Theme, own: Own, pressable: bool): Styling[] {
     let mut base = styles_of(resolve_for(look, t, own, pressable));
     base.push(heard(facts));
@@ -391,7 +377,8 @@ fun typing_box(f: Typing, t: Theme): View<Msg> {
         );
         return if change.is_none() { area.disabled(true) } else { area };
     }
-    // Named by its label when it has one (DECISION-056), so it's found by it.
+    // It's named by its label when it has one, so it's found and heard by
+    // the words beside it rather than its placeholder.
     let line = input(f.value, send).placeholder(f.placeholder).name(
         f.label.unwrap_or(f.placeholder),
     );
@@ -402,13 +389,7 @@ fun typing_box(f: Typing, t: Theme): View<Msg> {
     if change.is_none() { submitting.disabled(true) } else { submitting }
 }
 
-/**
- * What a screen reader hears for a node (kivuli 0.59, DECISION-050): the
- * app's role, its checked and selected state, and its label.
- *
- * Example:
- *     heard(facts)
- */
+/** What a screen reader hears for a node: the app's role, its checked and selected state, and its label. */
 fun heard(f: Facts): Accessible {
     let role = match f.role {
         Some(Button) => Spoken.Button,
@@ -426,7 +407,7 @@ fun heard(f: Facts): Accessible {
     Accessible { role: role, checked: f.checked, selected: f.selected, label: f.label }
 }
 
-/** A typing box's: heard by its label, else its placeholder, as it's named (DECISION-056). */
+/** A typing box's facts: it's heard by its label, else its placeholder, as it's named. */
 fun typing_facts(f: Typing): Facts = Facts {
     label: Some(f.label.unwrap_or(f.placeholder)),
     ..facts_none(),
@@ -445,12 +426,8 @@ fun facts_none(): Facts = Facts {
  * Builds the screen shown when an app stopped or never started.
  *
  * @param reason why, in plain words
- * @param can_restart whether to offer Restart (not when the module itself didn't load)
- * @param t the theme
- * @returns the error screen
- *
- * Example:
- *     stopped("This app stopped responding", true, m.theme)
+ * @param can_restart whether to offer Restart, which is pointless when the
+ *     module itself didn't load
  */
 fun stopped(reason: string, can_restart: bool, t: Theme): View<Msg> {
     let mut kids: View<Msg>[] = [
@@ -466,9 +443,6 @@ fun stopped(reason: string, can_restart: bool, t: Theme): View<Msg> {
 /**
  * The page for a signed app that failed a check: why, and no way past it.
  * ⟳ in the bar tries again.
- *
- * Example:
- *     refused("This app couldn't be verified, so Rapidkoi didn't run it: …", m.theme)
  */
 fun refused(reason: string, t: Theme): View<Msg> = column([
     text("Rapidkoi didn't run this app").style(title(t)).align(Align.Start),
@@ -481,10 +455,6 @@ fun refused(reason: string, t: Theme): View<Msg> = column([
  *
  * @param address what's loading, as the bar shows it
  * @param elapsed how long so far, in milliseconds
- * @param t the theme
- *
- * Example:
- *     loading("localhost:8000", 4100, m.theme)
  */
 fun loading(address: string, elapsed: i64, t: Theme): View<Msg> {
     let frame = ["◐", "◓", "◑", "◒"][elapsed / 120 % 4];

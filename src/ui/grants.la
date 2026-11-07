@@ -1,12 +1,12 @@
 /**
- * Permission settings in the card, and the approval dialog (PRP-031),
- * pure: the Permissions row's summary and page (a setting per permission
- * the app declares), which rows and icons a built-in app's `controls`
- * show, and Rapidkoi's own question when an app needs your approval. Only
- * Rapidkoi draws these; an app never sees its settings.
+ * Permission settings in the ⚙ card, and the approval dialog: the
+ * Permissions row's summary and page (a setting for each permission the
+ * app declares), which rows and icons a built-in app's `controls` show, and
+ * Rapidkoi's own question when an app needs your approval. Only Rapidkoi
+ * draws these; an app never sees its settings.
  *
- * Depends on: kivuli, kivuli.ui, window.actions, window.tabs, window.window, bundles.bundle, bundles.permissions, people.people, people.access, ui.themes
- * Used by: ui.settings, ui.addressbox
+ * Pure. What each permission means is `bundles.permissions`, and the
+ * settings themselves are kept by `people.people`.
  */
 import kivuli { View, Align, column, row, spacer, text };
 import kivuli.ui { button as ui_button, dropdown as ui_dropdown, dialog_header, dialog_footer };
@@ -30,17 +30,15 @@ import guest.nodes { ButtonLook };
 import ui.themes { body, button as button_look };
 import ui.schemes { Theme };
 
-/** The permissions an app declares that this Rapidkoi knows (the loader refused any other). */
+/** The permissions an app declares. Any this Rapidkoi doesn't know was refused when the app loaded. */
 fun declared(p: AppPage): Permission[] = parse(
     p.manifest.map(fun(m: Manifest) = m.permissions).unwrap_or([]),
 ).unwrap_or([]);
 
 /**
- * Returns the Permissions row's summary, or `None` when the app declares
- * none (no row then): "3 allowed", "1 allowed · 1 needs approval · 1 blocked".
- *
- * Example:
- *     summary(m, page)
+ * Returns the Permissions row's summary, such as "3 allowed" or "1 allowed ·
+ * 1 needs approval · 1 blocked". `None` when the app declares no
+ * permissions, and then there is no row.
  */
 fun summary(m: Model, p: AppPage): Option<string> {
     let all = declared(p);
@@ -66,9 +64,6 @@ fun summary(m: Model, p: AppPage): Option<string> {
 /**
  * Builds the Permissions page's rows: each permission the app declares, in
  * words, with a drop-down of the three settings.
- *
- * Example:
- *     detail(t, "Permissions", Msg.PanelBack, grants.page(m, t, p))
  */
 fun page(m: Model, t: Theme, p: AppPage): View<Msg>[] = declared(p).map(fun(
     x: Permission,
@@ -84,12 +79,9 @@ fun page(m: Model, t: Theme, p: AppPage): View<Msg>[] = declared(p).map(fun(
 
 /**
  * Says whether the card shows a row (`app_settings.permissions`) or a
- * group (`app_settings`): always for an app without `controls`; for a
- * built-in app with them, a row it names, by itself or by its group, and
- * a group with any row named.
- *
- * Example:
- *     if shows_row(p, "app_data.state") { … }
+ * group (`app_settings`). An app without `controls` shows everything. A
+ * built-in app with them shows a row it names, by itself or by its group,
+ * and a group when any of its rows is named.
  */
 fun shows_row(p: AppPage, wanted: string): bool = match p.manifest.and_then(
     fun(m: Manifest) = m.controls,
@@ -101,11 +93,8 @@ fun shows_row(p: AppPage, wanted: string): bool = match p.manifest.and_then(
 };
 
 /**
- * Says whether the empty tab's address box shows an icon (`settings`,
- * `share`), as the new tab's `controls` say: share alone without them.
- *
- * Example:
- *     shows_icon(m.newtab, "settings")
+ * Says whether the empty tab's address box shows an icon (`settings` or
+ * `share`), as the new tab's `controls` say; without them, only `share`.
  */
 fun shows_icon(newtab: Option<AppPage>, icon: string): bool = match newtab.and_then(
     fun(p: AppPage) = p.manifest,
@@ -118,15 +107,12 @@ fun shows_icon(newtab: Option<AppPage>, icon: string): bool = match newtab.and_t
  * Builds the approval dialog's content while an app waits for you: what
  * it wants, and Don't allow, Allow once, Always allow. `None` when nothing
  * waits.
- *
- * Example:
- *     grants.question(m)
  */
 fun question(m: Model): Option<View<Msg>> = m.approval.map(
     fun(a) = column([
         dialog_header("{a.app} wants to {wish_of(a.permission)}", ""),
         dialog_footer([
-            // Escape is Don't allow, as the window-wide dialog's was (PRP-057).
+            // Dismissing the question with Escape never grants anything.
             ui_button("Don't allow", Msg.Approve(Answer.Deny)).style(
                 button_look(m.theme, ButtonLook.Normal),
             ).shortcut("Escape"),

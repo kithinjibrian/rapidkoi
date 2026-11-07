@@ -1,12 +1,13 @@
 /**
- * Apps' looks drawn (PRP-037), pure: an app's checked `Look` turned
- * into kivuli styles. Rapidkoi's names become the theme's colours
- * (`themes.la`) and DESIGN.md's tokens here, at draw time, so the app never
- * learns them. Raw values stay as the app wrote them. `resolve` gives a
- * plain value tests can compare; `styles_of` turns it into `Styling[]`.
+ * Turns an app's checked `Look` into kivuli styles. Rapidkoi's names for
+ * colours, spaces, corners and text sizes become the theme's colours and
+ * Rapidkoi's tokens here, at draw time, so the app never learns them. Raw
+ * values stay as the app wrote them unless the person forced their own
+ * colours or text size. `resolve` gives a plain value tests can compare;
+ * `styles_of` turns it into `Styling[]`.
  *
- * Depends on: kivuli, guest.nodes, ui.tokens, ui.themes
- * Used by: ui.render
+ * Doesn't check the look: an app's values arrive already checked by
+ * `guest.styles`.
  */
 import kivuli {
     Styling,
@@ -54,10 +55,10 @@ import ui.tokens {
 };
 import ui.schemes { Theme };
 
-/** A look with every name resolved: what kivuli will draw. Only what the app set is `Some`. */
+/** A look with every name resolved, ready for kivuli. Only what the app set is `Some`. */
 struct Drawn {
     background: Option<Paint>,
-    /** Over the background colour (contract 10). */
+    /** Drawn over the background colour. */
     gradient: Option<Gradient>,
     color: Option<Paint>,
     border: Option<(i64, Paint)>,
@@ -83,20 +84,12 @@ struct Drawn {
 }
 
 /**
- * Resolves a colour: Rapidkoi's name from the theme, a raw one as it is, a
- * mix computed channel by channel.
- *
- * Example:
- *     colour_of(Colour.Named("accent"), m.theme)
+ * Resolves a colour: one of Rapidkoi's names from the theme, a raw one as
+ * it is, a mix computed channel by channel.
  */
 fun colour_of(c: Colour, t: Theme): Paint = Paint.Color(rgba(c, t));
 
-/**
- * Resolves a gap or padding: a spacing token, or pixels.
- *
- * Example:
- *     space_of(Measure.Named("md"))
- */
+/** Resolves a gap or padding to pixels, from a spacing token or as given. */
 fun space_of(m: Measure): i64 = match m {
     Px(n) => n,
     Named(name) => match name {
@@ -108,12 +101,7 @@ fun space_of(m: Measure): i64 = match m {
     },
 };
 
-/**
- * Resolves a corner: a radius token, or pixels.
- *
- * Example:
- *     corner_of(Measure.Named("round"))
- */
+/** Resolves a corner's radius to pixels, from a radius token or as given. */
 fun corner_of(m: Measure): i64 = match m {
     Px(n) => n,
     Named(name) => match name {
@@ -124,12 +112,7 @@ fun corner_of(m: Measure): i64 = match m {
     },
 };
 
-/**
- * Where a node sits, as kivuli says it.
- *
- * Example:
- *     align_of(Place.Center)
- */
+/** Where a node sits in its parent, as kivuli says it. */
 fun align_of(p: Place): Align = match p {
     Start => Align.Start,
     Center => Align.Center,
@@ -137,7 +120,7 @@ fun align_of(p: Place): Align = match p {
     Stretch => Align.Fill,
 };
 
-/** The person's switch for one app (PRP-038): force their colours, their text size, or both. */
+/** The person's switches for one app: force their own colours, their text size, or both. */
 struct Own {
     /** Use my colours: the app's own colours become Rapidkoi's. */
     colours: bool,
@@ -148,12 +131,7 @@ struct Own {
 /** Neither forced: the app as it styled itself. */
 const AS_STYLED: Own = Own { colours: false, text_size: false };
 
-/**
- * Resolves a look against the theme, as the app styled it.
- *
- * Example:
- *     resolve(look, m.theme)
- */
+/** Resolves a look against the theme, as the app styled it. */
 fun resolve(l: Look, t: Theme): Drawn = resolve_for(l, t, AS_STYLED, false);
 
 /**
@@ -164,9 +142,6 @@ fun resolve(l: Look, t: Theme): Drawn = resolve_for(l, t, AS_STYLED, false);
  * pressable box's fill `surface`, other fills none, no shadow; its named
  * colours are the person's already. The `checked` look isn't a state here:
  * `ui.render` lays it over the base when the node is checked.
- *
- * Example:
- *     resolve_for(look, m.theme, own, true)
  */
 fun resolve_for(l: Look, t: Theme, own: Own, pressable: bool): Drawn {
     let paint = fun(c: Colour) = colour_of(c, t);
@@ -251,11 +226,8 @@ fun resolve_for(l: Look, t: Theme, own: Own, pressable: bool): Drawn {
 }
 
 /**
- * Turns what's drawn into kivuli styles: only what was set, so the rest
- * stays as the node's base look.
- *
- * Example:
- *     text(s).style(styles_of(resolve(look, t)))
+ * Turns a resolved look into kivuli styles. Only what was set becomes a
+ * style, so the rest stays as the node's base look.
  */
 fun styles_of(d: Drawn): Styling[] {
     let mut out: Styling[] = [];
@@ -263,7 +235,8 @@ fun styles_of(d: Drawn): Styling[] {
         out.push(Background { color: p, ..Background.theme() });
     }
     if let Some(g) = d.gradient {
-        // A separate value: kivuli merges it with the colour, under one background.
+        // Pushed as its own value: kivuli merges it with the colour into one
+        // background.
         out.push(Background { gradient: g, ..Background.theme() });
     }
     if let Some(p) = d.color {
@@ -351,7 +324,7 @@ fun gradient_of(g: Blend, t: Theme, own: Own): Option<Gradient> {
     let drawn = stops.map(fun(s: ColourStop) = Stop { color: colour_of(s.colour, t), at: s.at });
     Some(match g {
         Linear(deg, _) => Gradient.Linear(deg, drawn),
-        // kivuli keeps an ellipse in f32s (its PRP-072): ample for a shape.
+        // kivuli keeps an ellipse in f32s, which is precise enough for a shape.
         Ellipse(x, y, a, d, _) => Gradient.Ellipse(
             Ellipse { x: x as f32, y: y as f32, across: a as f32, down: d as f32 },
             drawn,
@@ -359,7 +332,7 @@ fun gradient_of(g: Blend, t: Theme, own: Own): Option<Gradient> {
     })
 }
 
-/** A colour's channels: a name's from the theme's hex, a mix computed. */
+/** A colour's channels: a name's from the theme, a mix computed between its two colours. */
 fun rgba(c: Colour, t: Theme): Color = match c {
     Raw(r, g, b, a) => Color { red: r, green: g, blue: b, alpha: a },
     Named(name) => hex(theme_hex(name, t)),

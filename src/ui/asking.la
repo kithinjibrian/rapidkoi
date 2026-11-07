@@ -1,11 +1,10 @@
 /**
- * Two apps at one address (PRP-049, PRP-050), pure: the dialog naming a
- * separate app before it opens or renaming one, with its colour, and
- * "Which app?" in the tab of an address that has several. Every word is
- * the owner's (DECISION-064).
+ * Several apps at one address, pure: the dialog naming a separate app
+ * before it opens, or renaming one, with its colour; and "Which app?" in
+ * the tab of an address that has several.
  *
- * Depends on: kivuli, window.actions, window.window, window.choosing, trust.verify, trust.keys, guest.nodes, ui.tokens, ui.themes
- * Used by: ui.settings, ui.content
+ * Doesn't check a name or open anything: that's `window.choosing` and
+ * `shell`.
  */
 import std.crypto { equal };
 import kivuli { View, Align, column, row, text };
@@ -21,16 +20,11 @@ import guest.nodes { ButtonLook };
 import ui.tokens { SPACE_SM, SPACE_MD, SPACE_LG, gap, margin };
 import ui.themes { title, dim, button as button_look };
 
-/**
- * The naming dialog's content: the name, why it can't be used if so,
- * Cancel and Open.
- *
- * Example:
- *     ui_dialog(Msg.CancelSeparate, [asking.naming_view(m)])
- */
+/** The naming dialog's content: the name, why it can't be used if so, Cancel and Open. */
 fun naming_view(m: Model): View<Msg> {
     let t = m.theme;
-    // The new app's colour and key from the start, so the two go together (PRP-050).
+    // The new app shows its colour and key from the start, so you see the
+    // two go together before it opens.
     let (title, typed, origin, key) = match m.naming {
         Some(Separate(_, c, typed)) => ("Name the new app", typed, c.new, c.new),
         Some(Renaming(host, origin, typed)) => (
@@ -43,7 +37,8 @@ fun naming_view(m: Model): View<Msg> {
         ),
         None => ("", "", [], []),
     };
-    // Among the apps at the address: a new one takes the next free colour.
+    // The dot's colour depends on the other apps at the address: a new one
+    // takes the next free colour.
     let all = match m.naming {
         Some(Separate(_, c, _)) => met(apps_at(known_for(m.ring, c.host), c.host)),
         Some(Renaming(host, _, _)) => met(apps_at(known_for(m.ring, host), host)),
@@ -77,14 +72,11 @@ fun naming_view(m: Model): View<Msg> {
 /**
  * "Which app?": one row per app at the address, its name and its key's
  * fingerprint; picking one opens it.
- *
- * Example:
- *     which_view(m)
  */
 fun which_view(m: Model): View<Msg> {
     let t = m.theme;
     let apps = choices(m).map(fun(c: (string, Identity)) = c.1);
-    // A card's worth, centred in the tab, the page's margin above it.
+    // It's centred in the tab, with the page's margin round it.
     column([
         text("Which app?").style(title(t)).align(Align.Start),
         list(t, apps, None, false),

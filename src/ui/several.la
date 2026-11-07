@@ -1,12 +1,11 @@
 /**
- * Several apps at one address (PRP-050, DECISION-064), pure: the chip at
- * the start of the address box (the app's colour and name), and the list
- * of every app at the address that it opens and "Which app?" shows: each
+ * Several apps at one address, pure: the chip at the start of the address
+ * box, showing the app's colour and name, and the list of every app at the
+ * address, which the chip opens and "Which app?" shows. Each row has the
  * app's colour, name and key fingerprint, Default and, in the chip's list,
  * Rename. Nothing shows at an address with one app.
  *
- * Depends on: kivuli, window.actions, window.window, window.tabs, trust.verify, trust.publishers, trust.keys, guest.nodes, ui.tokens, ui.themes, ui.frame_looks
- * Used by: ui.addressbox, ui.asking
+ * Doesn't decide which colour each app gets: that's `ui.themes`.
  */
 import std.crypto { equal };
 import kivuli { View, Align, button_with, column, row, text };
@@ -31,9 +30,6 @@ import ui.schemes { Theme };
 /**
  * The chip for the app in front, when its address has several apps: its
  * colour and name, opening the list of them all. `None` otherwise.
- *
- * Example:
- *     several.chip(m, page)
  */
 fun chip(m: Model, p: AppPage): Option<View<Msg>> {
     let t = p.trust?;
@@ -53,22 +49,19 @@ fun chip(m: Model, p: AppPage): Option<View<Msg>> {
 }
 
 /**
- * The list of the apps at an address, one row each, at its one width.
+ * The list of the apps at an address, one row each, at a fixed width.
  *
  * @param current the app in front's first key, if one is
  * @param renaming whether rows offer Rename (the chip's list)
- *
- * Example:
- *     list(m.theme, apps, Some(origin), true)
  */
 fun list(t: Theme, apps: Identity[], current: Option<u8[]>, renaming: bool): View<Msg> = column(
     apps.map(fun(i: Identity) = app_line(t, met(apps), i, current, renaming)),
 ).style([gap(SPACE_XS), exactly(APPS_WIDTH)]);
 
 /**
- * One app's row: its colour, name and key's fingerprint as one target
- * (going to it), then Default and, in the chip's list, Rename, aligned at
- * the right. The app in front's name is bold.
+ * One app's row: its colour, name and key's fingerprint as one button that
+ * goes to it, then Default and, in the chip's list, Rename, at the right.
+ * The app in front's name is bold.
  */
 fun app_line(t: Theme, all: u8[][], i: Identity, current: Option<u8[]>, renaming: bool): View<Msg> {
     let here = current.map(fun(o: u8[]) = equal(o, i.origin)).unwrap_or(false);
@@ -99,18 +92,10 @@ fun app_line(t: Theme, all: u8[][], i: Identity, current: Option<u8[]>, renaming
  * address took that one (`themes.colour_among`).
  *
  * @param all the first keys of the apps at the address, in the order met
- *
- * Example:
- *     dot(m.theme, met(apps), origin)
  */
 fun dot(t: Theme, all: u8[][], origin: u8[]): View<Msg> = column([]).style(
     app_dot(colour_among(t, all, origin)),
 ).align(Align.Center);
 
-/**
- * The first keys of the apps at an address, in the order met.
- *
- * Example:
- *     met(apps_at(known, host))
- */
+/** The first keys of the apps at an address, in the order met. */
 fun met(apps: Identity[]): u8[][] = apps.map(fun(i: Identity) = i.origin);

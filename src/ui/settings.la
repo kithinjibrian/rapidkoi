@@ -1,14 +1,14 @@
 /**
- * Site settings, pure (PRP-022): the card behind ⚙. The app (icon, name,
- * version, description), then sections: Account (Public key, the Sign in
- * switch, Name; signed apps only, PRP-052), App settings (Servers, and
- * Permissions for an app declaring any, PRP-031), App data (its size); and
- * Forget this app at the bottom, which asks first in a dialog over the
- * window. A built-in app's `controls` choose which rows show. Only
- * Rapidkoi draws these; the logic is PRP-011's, PRP-012's and PRP-052's.
+ * Site settings, the card behind ⚙, and the window-wide dialogs. Pure. The
+ * card shows the app (icon, name, version, description), then sections:
+ * Account (Public key, the Sign in switch, Name; signed apps only), App
+ * settings (Servers, Permissions and Widgets for an app declaring any, the
+ * looks switches, Show in Recent), App data (its size); and Forget this
+ * app at the bottom. A built-in app's `controls` choose which rows show.
  *
- * Depends on: kivuli, kivuli.ui, window.actions, window.tabs, window.window, people.account, people.access, people.identity, trust.keys, guest.nodes, ui.cards, ui.grants, ui.tokens, ui.themes
- * Used by: ui.addressbox, ui.layout
+ * Doesn't change anything: each row sends a message, and `shell` applies
+ * it. Questions about one app, such as Forget, are drawn over its area by
+ * `ui.questions`.
  */
 import kivuli { View, Align, Dialog, column, row, spacer, text };
 import kivuli.ui {
@@ -38,17 +38,7 @@ import ui.grants;
 import ui.strip;
 import ui.widgets;
 
-/**
- * Builds site settings' card on a page, for an app page.
- *
- * @param m the model (the person's account and settings, the theme)
- * @param p the app page
- * @param page which page of the card
- * @returns the card's content, for the popover
- *
- * Example:
- *     settings.card(m, page, PanelPage.Main)
- */
+/** Builds the given page of an app's site settings card, for the popover. */
 fun card(m: Model, p: AppPage, page: PanelPage): View<Msg> {
     let t = m.theme;
     let you = account_of(m, p);
@@ -67,38 +57,33 @@ fun card(m: Model, p: AppPage, page: PanelPage): View<Msg> {
 }
 
 /**
- * Returns the dialog asking before a destructive action, while one is asked
- * about: for the root's `.dialog(…)`. ✕, Escape and a click outside cancel.
- *
- * Example:
- *     page.dialog(settings.dialog(m))
+ * Returns the window-wide dialog while one is open, for the root's
+ * `.dialog(…)`: renaming an instance, naming a separate app, or About.
+ * ✕, Escape and a click outside close it as Cancel does.
  */
 fun dialog(m: Model): Option<Dialog<Msg>> {
-    // Renaming an instance (PRP-033): closing it is Cancel.
     if m.renaming.is_some() {
         return Some(ui_dialog(Msg.Cancel, [dialog_view(m)]));
     }
-    // Naming a separate app (PRP-049): closing it is Cancel.
     if m.naming.is_some() {
         return Some(ui_dialog(Msg.CancelSeparate, [asking.naming_view(m)]));
     }
-    // About Rapidkoi (PRP-038): closing it is all it does.
+    // About only shows facts, so closing it is all it does.
     if m.about {
         return Some(ui_dialog(Msg.About(false), [dialog_view(m)]));
     }
-    // Forget and an app's approval are asked over the app's area (PRP-057, `ui.questions`).
+    // Forget and an app's approval are asked over the app's area by
+    // `ui.questions`, so the other tabs keep working.
     None
 }
 
-/** What Rapidkoi is, in its version: About's dialog. */
+/** Rapidkoi's version, shown in About. */
 const RAPIDKOI_VERSION: string = "0.1.0";
 
 /**
- * Returns what the dialog shows while an action is asked about: its question
- * and its two buttons, Cancel and the action. Empty when nothing is asked.
- *
- * Example:
- *     dialog_view(m)
+ * Returns what a dialog or question card shows for whatever is being
+ * asked: replacing a widget, renaming, an app's approval, About, or
+ * Forget's question with Cancel and Forget. Empty when nothing is asked.
  */
 fun dialog_view(m: Model): View<Msg> {
     if m.replacing.is_some() {
@@ -123,14 +108,13 @@ fun dialog_view(m: Model): View<Msg> {
         Home => "this app",
     };
     let (title, says, label, msg) = match m.confirm {
-        // The owner's words (PRP-052).
         Some(Forget(_)) => (
             "Forget {name}?",
             "Its windows, pin, data and settings here will be removed. Next time you open it, it won't know you.",
             "Forget",
             Msg.Forget,
         ),
-        // App info's app, which may not be open (PRP-072).
+        // Forget from App info names App info's app, which may not be open.
         Some(ForgetInfo) => (
             "Forget {m.info.map(fun(i) = i.page.name).unwrap_or("this app")}?",
             "Its windows, pin, data and settings here will be removed. Next time you open it, it won't know you.",
@@ -162,7 +146,8 @@ fun front(m: Model, p: AppPage, you: Account, reach: Access): View<Msg> {
         parts.push(sentence(t, d));
     }
     parts.push(separator());
-    // An unsigned app can't have an account: no section rather than a dead one.
+    // An unsigned app can't have an account, so it gets no section rather
+    // than one that does nothing.
     if let Some(x) = you.person {
         let mut rows: View<Msg>[] = [];
         if shows("account.public_key") {
@@ -195,13 +180,11 @@ fun front(m: Model, p: AppPage, you: Account, reach: Access): View<Msg> {
             choice(t, "Servers", Some(servers_summary(reach)), Msg.PanelGo(PanelPage.Access)),
         );
     }
-    // Only an app that declares permissions has a Permissions row (PRP-031).
     if let Some(said) = grants.summary(m, p) {
         if shows("app_settings.permissions") {
             app_rows.push(choice(t, "Permissions", Some(said), Msg.PanelGo(PanelPage.Permissions)));
         }
     }
-    // Only an app that declares widgets has a Widgets row (PRP-073).
     if let Some(said) = widgets.summary(m, p) {
         if shows("app_settings.widgets") {
             app_rows.push(choice(t, "Widgets", Some(said), Msg.PanelGo(PanelPage.Widgets)));
@@ -227,17 +210,14 @@ fun front(m: Model, p: AppPage, you: Account, reach: Access): View<Msg> {
 }
 
 /**
- * The switches over an app's looks (PRP-038) and Recent (PRP-062), as its
- * `controls` allow: the ⚙'s and App info's (PRP-072).
- *
- * Example:
- *     looks_rows(m, page)
+ * The switches for an app's looks and for Show in Recent, as its
+ * `controls` allow. Both the ⚙ card and App info show them.
  */
 fun looks_rows(m: Model, p: AppPage): View<Msg>[] {
     let t = m.theme;
     let key = key_of(p);
     let mut rows: View<Msg>[] = [];
-    // The person's last word over the app's looks (PRP-038).
+    // These let the person's own colours and text size win over the app's.
     if grants.shows_row(p, "app_settings.looks") {
         let (colours, text_size) = looks_of(m.people, key);
         rows.push(
@@ -259,7 +239,7 @@ fun looks_rows(m: Model, p: AppPage): View<Msg>[] {
             ),
         );
     }
-    // Whether its places are kept (PRP-062); every app's but the new tab's (PRP-064).
+    // The new tab is where Recent is shown, so it has no switch to hide itself from it.
     if grants.shows_row(p, "app_settings.recent") && p.path != "builtin:newtab" {
         rows.push(
             switch_row(
@@ -296,7 +276,7 @@ fun section(t: Theme, title: string, rows: View<Msg>[]): View<Msg> = column([
 /** Public key: who you are to the app, read-only. */
 fun key_page(m: Model, t: Theme, p: AppPage, you: Account): View<Msg>[] {
     let mut parts: View<Msg>[] = [];
-    // Sign in off: the app gets no key, so none is shown (PRP-052).
+    // With Sign in off the app gets no key, so none is shown.
     if you.person.map(fun(x: Person) = !x.signs_in).unwrap_or(false) {
         return [line(t, "You are", "Not shared")];
     }
@@ -317,7 +297,7 @@ fun key_page(m: Model, t: Theme, p: AppPage, you: Account): View<Msg>[] {
     parts
 }
 
-/** Name: your name in this app only; the one for every app is Rapidkoi's (PRP-052). */
+/** The Name page: your name in this app only. The name every app sees is set in Rapidkoi's Settings. */
 fun name_page(you: Account): View<Msg>[] = match you.person {
     Some(x) => [
         ui_input(
@@ -343,7 +323,8 @@ fun name_shown(m: Model, you: Account): string {
     if both == "" {
         return "Not set";
     }
-    // Each part may be 64 characters: past NAME_FITS the row would push the card wider.
+    // Each part may be 64 characters, and past NAME_FITS the row would push
+    // the card wider.
     let mut out = "";
     let mut count = 0;
     for c of both.chars() {
@@ -390,7 +371,8 @@ fun servers_page(t: Theme, a: Access): View<Msg>[] {
         parts.push(row(line_parts));
     }
     if !a.switches {
-        // A fact, not an explanation: why there are no switches.
+        // This states why there are no switches, as a fact rather than an
+        // explanation.
         parts.push(text("Unsigned: this computer only").style(dim(t)));
     }
     parts
@@ -430,7 +412,7 @@ fun saved(p: AppPage): i64 = match state_of(p) {
     _ => 0,
 };
 
-/** A size in plain words: "Nothing saved", "900 B", "12 KB", "3.4 MB" (the old panel's). */
+/** A size in plain words: "Nothing saved", "900 B", "12 KB", "3.4 MB". */
 fun size(n: i64): string {
     if n <= 0 {
         return "Nothing saved";
