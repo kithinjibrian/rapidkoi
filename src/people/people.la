@@ -11,6 +11,7 @@
 import std.crypto { equal };
 import bundles.permissions { Permission, Setting, name_of, default_of };
 import people.forgotten { Forgotten };
+import trust.keys { hex };
 
 /** The longest first or last name, in characters. */
 const MAX_NAME: i64 = 64;
@@ -134,9 +135,9 @@ fun with_person(p: People, x: Person): People {
 }
 
 /**
- * Removes one app's settings. Its permission settings, look switches and
- * "Show in Recent" are kept elsewhere and stay. Forget also keeps where
- * its next key starts: that's `account.forget_app`.
+ * Removes one app's sign-in settings and names. Forget also removes its
+ * other settings and keeps where its next key starts: that's
+ * `account.forget_app`.
  */
 fun forget_person(p: People, host: string, origin: u8[]): People = People {
     apps: p.apps.filter(fun(x: Person) = !(x.host == host && equal(x.origin, origin))),
@@ -194,6 +195,21 @@ fun with_looks(p: People, app: string, colours: bool, text_size: bool): People {
     }
     People { looks: kept, ..p }
 }
+
+/**
+ * Returns the key a signed app's permission settings, looks and "Show in
+ * Recent" are kept under: its host and first key, so apps sharing an
+ * address keep their own. An unsigned app's key is where it came from.
+ */
+fun app_key(host: string, origin: u8[]): string = "{host}#{hex(origin)}";
+
+/** Removes an app's permission settings, look switches and "Show in Recent", as Forget does. */
+fun forget_settings(p: People, app: string): People = People {
+    grants: p.grants.filter(fun(g: Grant) = g.app != app),
+    looks: p.looks.filter(fun(l: OwnLooks) = l.app != app),
+    unlisted: p.unlisted.filter(fun(a: string) = a != app),
+    ..p,
+};
 
 /** Says whether an app's places go into Recent: yes unless its "Show in Recent" is off. */
 fun shows_in_recent(p: People, app: string): bool = !p.unlisted.any(fun(a: string) = a == app);

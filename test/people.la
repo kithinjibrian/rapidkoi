@@ -13,6 +13,9 @@ import rapidkoi.people.people {
     known,
     looks_of,
     with_looks,
+    app_key,
+    shows_in_recent,
+    with_shown_in_recent,
 };
 import rapidkoi.people.people_codec { people_file, read_people };
 import rapidkoi.people.account { generation_for, forget_app };
@@ -166,4 +169,30 @@ fun format_5_round_trips_signing_in_and_forgotten_apps() {
     assert_eq(back == gone, true);
     assert_eq(person(back, HOST, [1; 32]).signs_in, false);
     assert_eq(generation_for(back, me(), "chat.example", [2; 32]).unwrap(), 1);
+}
+
+@test
+fun forgetting_an_app_removes_its_settings_and_no_other_app_s() {
+    // Two apps at one address, each with its own settings.
+    let mine = app_key(HOST, [1; 32]);
+    let other = app_key(HOST, [2; 32]);
+    let mut ps = nobody();
+    for k of [mine, other] {
+        ps = with_setting(ps, k, Permission.ReadPins, Setting.Blocked);
+        ps = with_looks(ps, k, true, true);
+        ps = with_shown_in_recent(ps, k, false);
+    }
+    let gone = forget_app(ps, Some(me()), HOST, [1; 32]).unwrap();
+    assert_eq(setting_of(gone, mine, Permission.ReadPins), Setting.Allowed);
+    assert_eq(looks_of(gone, mine), (false, false));
+    assert_eq(shows_in_recent(gone, mine), true);
+    assert_eq(setting_of(gone, other, Permission.ReadPins), Setting.Blocked);
+    assert_eq(looks_of(gone, other), (true, true));
+    assert_eq(shows_in_recent(gone, other), false);
+}
+
+@test
+fun an_app_s_settings_are_kept_by_address_and_key() {
+    assert_eq(app_key(HOST, [1; 32]) == app_key(HOST, [2; 32]), false);
+    assert_eq(app_key(HOST, [1; 32]) == app_key("chat.example", [1; 32]), false);
 }

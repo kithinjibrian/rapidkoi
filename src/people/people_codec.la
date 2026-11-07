@@ -2,7 +2,7 @@
  * The people file: encoding everything in `people.people`, and reading it
  * back. Reading checks every field as if it were hostile: every host a
  * host name, every origin 32 bytes, every name at most `MAX_NAME`
- * characters. Files in formats 1 to 4 are read and brought up to date.
+ * characters. Files in formats 1 to 5 are read and brought up to date.
  * `data.saving` saves it whenever it changes.
  *
  * Doesn't decide what the settings mean: that's `people.people`.
@@ -18,9 +18,10 @@ import people.forgotten { forgotten_value, read_forgotten };
 
 /**
  * The file's format. Format 2 added each app's servers, 3 the permission
- * settings, 4 the look switches, and 5 Sign in and forgotten apps.
+ * settings, 4 the look switches, 5 Sign in and forgotten apps, and 6
+ * keyed a signed app's settings by its host and first key.
  */
-const FORMAT: i64 = 5;
+const FORMAT: i64 = 6;
 
 /** The people file's cap in bytes. */
 const MAX_PEOPLE_FILE: i64 = 4 * 1024 * 1024;
@@ -142,14 +143,23 @@ fun read_people(bytes: u8[]): Result<People, Unreadable> {
             fresh: servers(x, "fresh", format)?,
         });
     }
+    let grants = grants_of(v, format)?;
+    let looks = looks_in(v, format)?;
+    let unlisted = unlisted_in(v)?;
+    // Before format 6 a signed app's settings were kept under its host
+    // alone, shared by every app at that address, so they can't be given to
+    // one app now and are dropped. Built-in and unsigned apps' keys stay.
+    let kept = fun(app: string): bool = format >= 6 || app.starts_with("builtin:") || app.contains(
+        "/",
+    );
     Ok(People {
         first: first,
         last: last,
         apps: apps,
-        grants: grants_of(v, format)?,
-        looks: looks_in(v, format)?,
+        grants: grants.filter(fun(g: Grant) = kept(g.app)),
+        looks: looks.filter(fun(l: OwnLooks) = kept(l.app)),
         forgotten: read_forgotten(v, format)?,
-        unlisted: unlisted_in(v)?,
+        unlisted: unlisted.filter(kept),
     })
 }
 
