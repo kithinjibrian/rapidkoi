@@ -252,6 +252,42 @@ fun a_bad_open_file_is_broken_naming_why() {
 }
 
 @test
+fun the_fullest_trust_file_reads_back() {
+    // Every entry named: the most a trust file can hold.
+    let ids: Identity[] = range(0, 10_000).map(
+        fun(i: i64) = Identity {
+            name: Some("App {i}"),
+            ..id("app{i}.dafifi.net", (i % 256) as u8),
+        },
+    ).collect();
+    assert_eq(read_trust(trust_file(ids)).unwrap() == ids, true);
+}
+
+@test
+fun the_fullest_open_file_reads_back() {
+    // Every tab with a name, an app key and a link of 16 fields, and every
+    // app with an icon and a colour: the most an open file can hold.
+    let mut tabs: OpenTab[] = [];
+    let mut apps: Face[] = [];
+    for i of range(0, 64) {
+        let fields: string[] = range(0, 16).map(fun(f: i64) = "f{f}").collect();
+        tabs.push(OpenTab {
+            link: fields,
+            origin: Some([i as u8; 32]),
+            ..tab("/apps/app{i}.wasm", "", Some("Window {i}"), i),
+        });
+        apps.push(Face {
+            path: "/apps/app{i}.wasm",
+            name: "App {i}",
+            icon: Some(png(128, 128)),
+            colour: Some("#ff7700"),
+        });
+    }
+    let o = Open { tabs: tabs, current: Some(63), apps: apps };
+    assert_eq(read_open(open_file(o)).unwrap() == o, true);
+}
+
+@test
 fun the_session_keeps_each_app_s_name_and_icon() {
     // The new tab's Restore shows the last session's apps by their icons,
     // though none is open, so the session keeps them as pins do.

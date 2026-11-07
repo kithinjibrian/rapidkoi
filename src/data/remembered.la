@@ -35,8 +35,8 @@ const MAX_NAME: i64 = 64;
 /** The most identities the trust file holds. */
 const MAX_IDENTITIES: i64 = 10_000;
 
-/** The trust file's cap in bytes. */
-const MAX_TRUST_FILE: i64 = 1024 * 1024;
+/** The trust file's cap in bytes: room for `MAX_IDENTITIES` entries at their largest. */
+const MAX_TRUST_FILE: i64 = 8 * 1024 * 1024;
 
 /** The most tabs the open file lists. */
 const MAX_OPEN: i64 = 64;
@@ -168,7 +168,9 @@ fun trust_file(ids: Identity[]): u8[] = file(
  *     entries; `Err(Newer)` when a newer Rapidkoi wrote it
  */
 fun read_trust(bytes: u8[]): Result<Identity[], Unreadable> {
-    let items = list(bytes, "trust", "entries", 4, 16 * MAX_IDENTITIES, 1024 * 1024)?;
+    // Every key, value and container is an item: an entry is its map and
+    // eight fields; the file is its map and three fields with the list.
+    let items = list(bytes, "trust", "entries", 4, 17 * MAX_IDENTITIES + 7, MAX_TRUST_FILE)?;
     if items.len > MAX_IDENTITIES {
         return Err(Unreadable.Broken("it has more than 10,000 entries"));
     }
@@ -280,13 +282,14 @@ fun open_file(o: Open): u8[] = encode(Value.Map([
  *     wrote it
  */
 fun read_open(bytes: u8[]): Result<Open, Unreadable> {
-    // A tab's link nests one level deeper than the tab. The item count
-    // allows 8 per tab plus its link's names, and 8 per app.
+    // Every key, value and container is an item: a tab is its map, five
+    // fields and its link's key, list and names; an app is its map and four
+    // fields; the file is its map and five fields.
     let v = root(
         bytes,
         "open",
         5,
-        (8 + MAX_LINK_FIELDS) * MAX_OPEN + 8 * MAX_OPEN + 16,
+        (13 + MAX_LINK_FIELDS) * MAX_OPEN + 9 * MAX_OPEN + 11,
         MAX_OPEN_FILE,
     )?;
     let items = match v.get("tabs") {
