@@ -1,17 +1,15 @@
 /**
- * Which key holds which blob (PRP-054): the reserved table
- * `rapidkoi_blobs` in an app's own database, reached only through
- * lugha-sqlite's own statements (`run_own`, `query_own`, `Step.Own`),
- * since the app's SQL is refused every `rapidkoi_` name. Checks the
- * table is Rapidkoi's, reads keys, totals and hashes, builds the steps a
- * batch commits, and removes the blobs whose owner row is gone. The files
- * are `data.blobs`'; what to run when is `data.databases`'.
+ * Which key holds which blob: the reserved table `rapidkoi_blobs` in an
+ * app's own database. It is reached only through lugha-sqlite's own
+ * statements (`query_own`, `Step.Own`), because the app's SQL is refused
+ * every `rapidkoi_` name. Checks the table is Rapidkoi's, reads keys,
+ * totals and hashes, builds the steps a batch commits, and removes the
+ * blobs whose owner row is gone.
  *
- * Never reads the app's data: the owner check asks SQLite only whether a
- * key exists, and nothing of the app's leaves SQLite (DECISION-087).
- *
- * Depends on: sqlite, cbor, data.blobs, trust.keys
- * Used by: data.databases
+ * Never reads the app's data: the check on owner rows asks SQLite only
+ * whether a key exists, and nothing of the app's leaves SQLite. Doesn't
+ * touch the blob files, which are `data.blobs`, or decide what runs when,
+ * which is `data.databases`.
  */
 import sqlite { Database, Rows, SqliteError };
 import cbor { Value, Entry };
@@ -24,10 +22,9 @@ const COLUMNS: string[] = ["key", "hash", "size", "owner_table", "owner_key"];
 /**
  * Says whether the app's database has Rapidkoi's table yet.
  *
- * @returns `true` when it's there in Rapidkoi's shape, `false` when there's none; `Err(NotOurs)` when a table of another shape has the name (an app renamed its own into it), `Err(Disk)` when SQLite failed
- *
- * Example:
- *     ours(db)?
+ * @returns `true` when it's there in Rapidkoi's shape, `false` when there's
+ *     none; `Err(NotOurs)` when a table of another shape has the name,
+ *     `Err(Disk)` when SQLite failed
  */
 fun ours(db: Database): Result<bool, BlobError> {
     let info = db.query_own("PRAGMA table_info(rapidkoi_blobs)", [], 16).map_err(disk)?;
@@ -40,10 +37,8 @@ fun ours(db: Database): Result<bool, BlobError> {
 
 /**
  * Returns the steps that make Rapidkoi's table and its index, to run first
- * in the write that keeps the app's first blob: one transaction, not three.
- *
- * Example:
- *     made()
+ * in the write that keeps the app's first blob, so all of it is one
+ * transaction rather than three.
  */
 fun made(): sqlite.Step[] = [
     sqlite.Step.Own(
@@ -56,12 +51,7 @@ fun made(): sqlite.Step[] = [
     ),
 ];
 
-/**
- * Returns a key's hash and size, or `None` when no blob has it.
- *
- * Example:
- *     stored(db, "photo-17")?
- */
+/** Returns a key's hash and size in bytes, or `None` when no blob has it; `Err(Disk)` when SQLite failed. */
 fun stored(db: Database, key: string): Result<Option<(u8[], i64)>, BlobError> {
     let rows = db.query_own(
         "SELECT hash, size FROM rapidkoi_blobs WHERE key = ?",
@@ -74,12 +64,7 @@ fun stored(db: Database, key: string): Result<Option<(u8[], i64)>, BlobError> {
     Ok(Some((bytes_of(rows.values[0][0]), int_of(rows.values[0][1]))))
 }
 
-/**
- * Returns how many blobs the app keeps and their bytes together.
- *
- * Example:
- *     totals(db)?
- */
+/** Returns how many blobs the app keeps and their size together in bytes; `Err(Disk)` when SQLite failed. */
 fun totals(db: Database): Result<(i64, i64), BlobError> {
     let rows = db.query_own(
         "SELECT count(*), coalesce(sum(size), 0) FROM rapidkoi_blobs",
@@ -90,10 +75,8 @@ fun totals(db: Database): Result<(i64, i64), BlobError> {
 }
 
 /**
- * Returns the file names (hex hashes) some key still names: what a sweep keeps.
- *
- * Example:
- *     named(db)?
+ * Returns the hashes, in hex, that some key still names: the blob files a
+ * sweep keeps. `Err(Disk)` when SQLite failed.
  */
 fun named(db: Database): Result<Set<string>, BlobError> {
     let rows = db.query_own("SELECT DISTINCT hash FROM rapidkoi_blobs", [], 1_000_000).map_err(
@@ -107,16 +90,16 @@ fun named(db: Database): Result<Set<string>, BlobError> {
 }
 
 /**
- * Checks an owner table: a name of letters, digits and `_` that isn't
- * Rapidkoi's, a table that exists, with a primary key of one column.
+ * Checks an owner table: a name of letters, digits and `_` that doesn't
+ * start with `rapidkoi_`, a table that exists, with a primary key of one
+ * column.
  *
- * @returns the key column's name; `Err(BadOwner)` with the app's sentence, `Err(Disk)`
- *
- * Example:
- *     owner_column(db, "notes")?
+ * @returns the key column's name; `Err(BadOwner)` with the app's sentence
+ *     when the table fails any of those, `Err(Disk)` when SQLite failed
  */
 fun owner_column(db: Database, table: string): Result<string, BlobError> {
-    // The name goes into SQL text (PRAGMA takes no parameters): only plain names, quoted.
+    // PRAGMA takes no parameters, so the name goes into the SQL text itself.
+    // Only a plain name is let through, and it is quoted there.
     if !plain(table) || reserved(table) {
         return Err(
             BlobError.BadOwner("A blob's owner table is a plain name of letters, digits and _"),
@@ -130,12 +113,7 @@ fun owner_column(db: Database, table: string): Result<string, BlobError> {
     }
 }
 
-/**
- * Builds the step that stores a key's hash, size and owner.
- *
- * Example:
- *     set_step("photo-17", hash, 2048, Some(("notes", sqlite.Value.Text("n1"))))
- */
+/** Builds the step that stores a key's hash, size in bytes and owner row, replacing what the key had. */
 fun set_step(
     key: string,
     hash: u8[],
@@ -152,7 +130,7 @@ fun set_step(
     )
 }
 
-/** Builds the step that gives an existing key an owner row (PRP-056: a file opened into a blob, then attached). */
+/** Builds the step that gives an existing key an owner row, such as a file opened into a blob and then attached to a row. */
 fun own_step(key: string, table: string, at: sqlite.Value): sqlite.Step = sqlite.Step.Own(
     "UPDATE rapidkoi_blobs SET owner_table = ?, owner_key = ? WHERE key = ?",
     [sqlite.Value.Text(table), at, sqlite.Value.Text(key)],
@@ -167,14 +145,12 @@ fun delete_step(key: string): sqlite.Step = sqlite.Step.Own(
 /**
  * Removes the blobs whose owner row is gone, in one transaction: for each
  * owner table, the keys its primary key no longer has, and all of a table
- * that's gone. A table whose key is no longer one column keeps its blobs:
- * losing data is worse than keeping it. Run after a write commits, never
- * inside it (a batch may drop a table the check would name).
+ * that's gone. A table whose key is no longer one column keeps its blobs,
+ * because losing data is worse than keeping it. Run it after a write
+ * commits, never inside it: a batch may drop a table the check would name,
+ * and the failed check would then roll the batch back.
  *
  * @returns whether it removed any; `Err(Disk)` when SQLite failed
- *
- * Example:
- *     check_owners(db)?
  */
 fun check_owners(db: Database): Result<bool, BlobError> {
     let tables = db.query_own(
@@ -199,9 +175,11 @@ fun check_owners(db: Database): Result<bool, BlobError> {
             continue;
         }
         if let Some(c) = key_column(db, t)? {
-            // Both names were read back from the schema and are plain: safe to quote into SQL.
+            // Both names were checked to be plain, so they are safe to quote
+            // into SQL text.
             let orphans = "FROM rapidkoi_blobs WHERE owner_table = ? AND NOT EXISTS (SELECT 1 FROM main.\"{t}\" WHERE \"{c}\" = rapidkoi_blobs.owner_key)";
-            // Only a write when something's gone: each commit costs a sync to disk.
+            // Write only when something is gone, because each commit costs a
+            // sync to disk.
             let found = db.query_own("SELECT 1 {orphans} LIMIT 1", mine, 1).map_err(disk)?;
             if found.values.len > 0 {
                 steps.push(sqlite.Step.Own("DELETE {orphans}", mine));
@@ -216,10 +194,8 @@ fun check_owners(db: Database): Result<bool, BlobError> {
 
 /**
  * Answers a `blob_list`: the keys starting with `prefix`, in key order, at
- * most `max` of them, with `cut` the number left out.
- *
- * Example:
- *     listed(db, "photo-", 10_000)?
+ * most `max` of them, with `cut` the number left out. `Err(Disk)` when
+ * SQLite failed.
  */
 fun listed(db: Database, prefix: string, max: i64): Result<Value, BlobError> {
     let p = sqlite.Value.Text(prefix);
@@ -261,7 +237,8 @@ fun listed(db: Database, prefix: string, max: i64): Result<Value, BlobError> {
 /** A table's one primary-key column, or `None` when it has none, several, or isn't there. */
 fun key_column(db: Database, table: string): Result<Option<string>, BlobError> {
     let info = db.query_own("PRAGMA table_info(\"{table}\")", [], 1000).map_err(disk)?;
-    // Column 5 is `pk`: its place in the key, 0 for a column outside it.
+    // Column 5 is `pk`: the column's place in the key, or 0 when it is
+    // outside the key.
     let in_key = info.values.filter(fun(row: sqlite.Value[]) = int_of(row[5]) > 0);
     if in_key.len != 1 {
         return Ok(None);

@@ -1,13 +1,12 @@
 /**
- * The `widgets` file (PRP-073): each app's newest card for its widgets,
- * as the bytes it sent, and the ones on the new tab, in order. Read as
- * hostile, every field checked, as the other files in the data folder are;
- * each card is held to a card's rules again (`guest.cards`), and one that
- * fails is dropped, never drawn. What an app sent in the last minute (the
- * rate) isn't kept: it starts again each run.
+ * The `widgets` file: the newest card each app sent for each of its
+ * widgets, as the bytes it sent, and the widgets on the new tab, in order.
+ * Read as hostile, every field checked, as the other files in the data
+ * folder are; each card is held to a card's rules again (`guest.cards`),
+ * and one that fails is dropped, never drawn. What an app sent in the last
+ * minute, counted to limit its rate, isn't kept: it starts again each run.
  *
- * Depends on: cbor, data.remembered, data.recentfile, window.widgets, guest.cards, guest.limits, bundles.widgetlist
- * Used by: data.saving, data.restoring
+ * Doesn't decide which cards are kept or shown: that's `window.widgets`.
  */
 import cbor { Value };
 import data.remembered { Unreadable, file, root, entry, text, blob };
@@ -20,12 +19,7 @@ import bundles.widgetlist { name_ok };
 /** The file's cap in bytes: every card at its largest, and room for the rest. */
 const MAX_WIDGETS_FILE: i64 = MAX_CARDS * (MAX_WIDGET_BYTES + 2 * MAX_ADDRESS) + 64 * 1024;
 
-/**
- * Encodes the widgets file.
- *
- * Example:
- *     save(s, "widgets", widgets_file(m.widgets))?
- */
+/** Encodes the widgets file. */
 fun widgets_file(w: Widgets): u8[] = file("widgets", "widgets", Value.Map([
     entry("cards", Value.Array(w.cards.map(fun(c: Card) {
         let mut fields = [
@@ -58,10 +52,10 @@ fun widgets_file(w: Widgets): u8[] = file("widgets", "widgets", Value.Map([
  * new tab, each with an app path and address of at most 4,096 bytes, a
  * widget name of its shape, a label of 1–40 bytes, a time within years
  * 1970 to 9999 and a 32-byte origin. A card breaking a card's rules is
- * dropped; anything else wrong makes the file unreadable.
+ * dropped.
  *
- * Example:
- *     read_widgets(bytes)?
+ * @returns the widgets; `Err(Newer)` for a newer Rapidkoi's file,
+ *     `Err(Broken)` when anything else is wrong with it
  */
 fun read_widgets(bytes: u8[]): Result<Widgets, Unreadable> {
     let v = root(bytes, "widgets", 5, 8 * MAX_CARDS + 8 * MAX_SHOWN + 16, MAX_WIDGETS_FILE)?.get(
@@ -93,7 +87,8 @@ fun read_widgets(bytes: u8[]): Result<Widgets, Unreadable> {
             }
         };
         let view = blob(x, "view").ok_or(Unreadable.Broken("a widget has no card"))?;
-        // Checked again, as if the app had just sent it: a bad one is dropped.
+        // The file could have been changed since the card was saved, so it's
+        // checked again as if the app had just sent it.
         if let Ok(tree) = card_tree(view) {
             kept.push(Card {
                 path: path,

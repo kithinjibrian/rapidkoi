@@ -1,12 +1,11 @@
 /**
- * Remembering across restarts: what's read at start is `data.restoring`'s
- * (PRP-068); `persist` records the places a message moved you through and saves whichever of them a
- * message changed, right away (PRP-007). Broken files are set aside and a
- * newer Rapidkoi's are left alone, each with a notice; a failed save is a
- * notice too, never a crash.
+ * Saving what Rapidkoi remembers across restarts, right after the message
+ * that changed it: pins, preferences, people, trust, what's open, signed
+ * apps' states, recent places, notifications, widgets and your apps. Also
+ * reads the open file back at launch. A failed save becomes a notice, never
+ * a crash.
  *
- * Depends on: std.env, std.time, data.store, data.states, data.remembered, data.restoring, data.recentfile, data.notificationsfile, data.widgetsfile, data.yourappsfile, data.parts, trust.verify, window.window, window.remembering
- * Used by: shell
+ * Doesn't read the rest at launch: that's `data.restoring`.
  */
 import data.preferences { prefs_file };
 import std.env;
@@ -61,43 +60,39 @@ import window.tabs { Tab, AppPage, state_of, state_version_of };
 /**
  * This session's data folder, from `$XDG_DATA_HOME` and `$HOME`.
  *
- * Example:
- *     session_store()?
+ * @returns the folder; the store's error when neither gives a usable one
  */
 fun session_store(): Result<Store, StoreError> = data_dir(
     env.get("XDG_DATA_HOME"),
     env.get("HOME"),
 ).map(store_at);
 
-/** Where the shared keyring was before a message: `before` can't tell, since every copy shares it. */
+/**
+ * Where the keyring was before a message. Every copy of the model shares
+ * one keyring, so the model from before the message can't say.
+ */
 struct Mark {
     changes: i64,
     moves: i64,
 }
 
-/**
- * Marks the keyring before a message, for `persist`.
- *
- * Example:
- *     let at = mark(m);
- */
+/** Marks the keyring before a message, for `persist`. */
 fun mark(m: Model): Mark = Mark { changes: changes(m.ring), moves: moves(m.ring).len };
 
 /**
- * Saves whatever a message changed: the pins; trust (when the keyring's
- * change count moved), moving a signed app's state after a rotation; the
- * app used last's state, when it's signed; and which app that was. A
- * failed save becomes the notice.
+ * Saves whatever a message changed: pins, preferences, people, trust (when
+ * the keyring changed), a signed app's state moved to its new key, what's
+ * open, each open signed window's state, recent places, notifications,
+ * widgets and your apps. A closed signed window's state is removed. Every
+ * failed save is added to the notice.
  *
  * @param before the model before the message
- * @param after the model after it
- * @param at the keyring before it
- *
- * Example:
- *     persist(m, next, at)
+ * @param given the model after it
+ * @param at the keyring before it, from `mark`
  */
 fun persist(before: Model, given: Model, at: Mark): Model {
-    // The places this message moved you through, kept with or without a folder (PRP-062).
+    // The places this message moved you through, and the apps that ran,
+    // are noted whether or not there's a data folder to save them in.
     let after = noted(before, given);
     let s = match after.store {
         Some(s) => s,
@@ -126,7 +121,8 @@ fun persist(before: Model, given: Model, at: Mark): Model {
             failed.push(e);
         }
     }
-    // A rotation signed by the old key: the app's state follows its key.
+    // When an app's key changes with its old key's signature, it's still
+    // the same app, so its state follows it to the new key.
     let moved = moves(after.ring);
     for i in at.moves..moved.len {
         let (host, old, new) = moved[i];
@@ -134,16 +130,17 @@ fun persist(before: Model, given: Model, at: Mark): Model {
             failed.push(e);
         }
     }
-    // What's open, to reopen at launch (PRP-034): saved as it changes.
+    // What's open is saved whenever it changes, so the next launch can
+    // offer it back however this one ends.
     let open = open_of(after);
     if open != open_of(before) {
         if let Some(e) = problem(save(s, OPEN.file, open_file(open)), OPEN) {
             failed.push(e);
         }
     }
-    // A closed window ends there, whichever it is: its state goes with it.
-    // What should last belongs in storage, not a window's state (the
-    // owner, session 189).
+    // A closed window's state goes with it, whichever window it is, so
+    // apps can't treat a window's state as lasting storage. What should
+    // last belongs in an app's storage.
     for t of before.tabs {
         let gone = !after.tabs.any(fun(a: Tab) = a.id == t.id);
         if let Some(tr) = t.page.trust {
@@ -157,8 +154,8 @@ fun persist(before: Model, given: Model, at: Mark): Model {
             }
         }
     }
-    // Every open signed instance's state as it changes, so each reopens as
-    // it was (PRP-034); the one used last is also kept below, as before.
+    // Every open signed window's state is saved as it changes, so each
+    // reopens as it was.
     for t of after.tabs {
         if let (Some(tr), Some(state)) = (t.page.trust, state_of(t.page)) {
             let was = before.tabs.filter(fun(b: Tab) = b.id == t.id).map(
@@ -183,20 +180,21 @@ fun persist(before: Model, given: Model, at: Mark): Model {
             failed.push(e);
         }
     }
-    // What apps told you (PRP-065); the rate's memory isn't kept.
+    // Only the notifications are saved: what's counted to limit an app's
+    // rate isn't kept.
     if after.notifications.items != before.notifications.items {
         let bytes = notifications_file(after.notifications);
         if let Some(e) = problem(save(s, NOTIFICATIONS.file, bytes), NOTIFICATIONS) {
             failed.push(e);
         }
     }
-    // Your widgets (PRP-073): counted changes, so the cards aren't compared.
+    // Widgets count their changes, so saving compares a number instead of
+    // every card.
     if after.widgets.changes != before.widgets.changes {
         if let Some(e) = problem(save(s, WIDGETS.file, widgets_file(after.widgets)), WIDGETS) {
             failed.push(e);
         }
     }
-    // Your apps (PRP-067).
     if after.apps != before.apps {
         if let Some(e) = problem(save(s, APPS.file, apps_file(after.apps)), APPS) {
             failed.push(e);
@@ -206,27 +204,19 @@ fun persist(before: Model, given: Model, at: Mark): Model {
 }
 
 /**
- * Forget this app: removes a signed app's saved state too. Its trusted key
- * stays (PRP-007), so a swapped key still asks first.
+ * Removes the saved state of every window of the app Forget was used on,
+ * when it's signed. Its trusted key stays, so a swapped key still asks
+ * first.
  *
  * @param before the model with the app still current
- * @param after the model `window.forget` gave
- *
- * Example:
- *     forgotten(m, window.forget(m))
+ * @param after the model `pins.forget` gave
  */
 fun forgotten(before: Model, after: Model): Model = match page_of(before) {
-    // The app forgotten is the one that was in front.
     App(a) => forgotten_of(a, after),
     _ => after,
 };
 
-/**
- * `forgotten` for app page `a`, open or not (PRP-072: App info).
- *
- * Example:
- *     forgotten_of(info.page, next)
- */
+/** `forgotten` for the app of page `a`, whether it's open or not. */
 fun forgotten_of(a: AppPage, after: Model): Model {
     let s = match after.store {
         Some(s) => s,
@@ -235,7 +225,6 @@ fun forgotten_of(a: AppPage, after: Model): Model {
         }
     };
     match a.trust.map(fun(t) = (t.host, t.key)) {
-        // Every instance's (PRP-033).
         Some((host, key)) => match problem(drop_app(s, host, key), STATE) {
             Some(e) => Model { notice: Some(e), ..after },
             None => after,
@@ -251,15 +240,14 @@ fun problem(r: Result<(), StoreError>, p: Part): Option<Notice> = match r {
 };
 
 /**
- * Returns what's open, as the open file keeps it (PRP-034): the app tabs
- * in the order they were made, each with its instance, name and when it
- * was last in front, and which is in front (none on an empty tab).
- *
- * Example:
- *     open_of(m)
+ * Returns what's open, as the open file keeps it: the app tabs in the
+ * order they were made, each with its instance, name, link, origin and
+ * when it was last in front; which is in front (none on an empty tab); and
+ * each app's name and icon.
  */
 fun open_of(m: Model): Open {
-    // All apps is where you find apps: never part of a session (PRP-067).
+    // All apps is only where you find apps, not something you were doing,
+    // so it's never part of a session.
     let kept = m.tabs.filter(fun(t: Tab) = t.page.path != "builtin:allapps");
     let mut current: Option<i64> = None;
     let mut i = 0;
@@ -277,7 +265,9 @@ fun open_of(m: Model): Open {
                 label: t.page.label,
                 seen: t.page.seen,
                 link: t.page.link,
-                // A window still loading is saved as the app it loads (PRP-049).
+                // A window still loading is saved with the app it's
+                // loading, so it reopens as that app and not another
+                // publisher's at the same address.
                 origin: match (t.page.trust, t.page.screen) {
                     (Some(tr), _) => Some(tr.origin),
                     (None, Loading(p)) => p.origin,
@@ -290,7 +280,7 @@ fun open_of(m: Model): Open {
     }
 }
 
-/** Each app of these tabs once, in the order of its first, with its name and icon (PRP-060). */
+/** Each app of these tabs once, in the order of its first tab, with its name, icon and colour. */
 fun faces_of(open: Tab[]): Face[] {
     let mut out: Face[] = [];
     for t of open {
@@ -307,15 +297,13 @@ fun faces_of(open: Tab[]): Face[] {
 }
 
 /**
- * Reads the open file into what to reopen (PRP-034): a broken one is set
- * aside and a newer one left alone, each with a notice, as for pins.
+ * Reads the open file into what to reopen. A broken one is set aside and a
+ * newer one left alone, each with a notice.
  *
  * @param m the window, its data folder restored
  * @param s the data folder
- * @returns the window with any notice, and what was open (`None` when nothing was saved or it couldn't be read)
- *
- * Example:
- *     let (m, open) = restore_open(restore(m, s), s);
+ * @returns the window with any notice, and what was open (`None` when
+ *     nothing was saved or it couldn't be read)
  */
 fun restore_open(m: Model, s: Store): (Model, Option<Open>) {
     let r = Reading { store: s, notes: Ref.new([]), held: Ref.new(m.store.unwrap_or(s)) };

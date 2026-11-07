@@ -1,12 +1,11 @@
 /**
- * The `notifications` file (PRP-065): your notifications, newest first,
- * and each of their apps once with its name, icon and colour. Read as
- * hostile, every field checked, as the other files in the data folder are.
- * What an app sent in the last minute (the rate) isn't kept: it starts
- * again each run.
+ * The `notifications` file: your notifications, newest first, and each of
+ * their apps once with its name, icon and colour. It's read as hostile,
+ * every field checked, as the other files in the data folder are. What
+ * each app sent in the last minute, which limits how often it may send,
+ * isn't kept: that starts again each run.
  *
- * Depends on: cbor, data.remembered, data.recentfile, window.notifications, guest.limits
- * Used by: data.saving
+ * Doesn't decide which notifications are kept: that's `window.notifications`.
  */
 import cbor { Value };
 import data.remembered {
@@ -25,15 +24,13 @@ import data.recentfile { MAX_ADDRESS, LAST_SEEN, named };
 import window.notifications { Kind, Notification, Notifications, MAX_NOTICES, kind_name };
 import guest.limits { MAX_NOTICE_TEXT, MAX_NOTICE_KEY };
 
-/** The file's cap in bytes: its apps' icons are kept with it, as the recent file's are. */
+/**
+ * The file's cap in bytes, large because its apps' icons are kept in it,
+ * as the recent file's are.
+ */
 const MAX_NOTIFICATIONS_FILE: i64 = 32 * 1024 * 1024;
 
-/**
- * Encodes the notifications file.
- *
- * Example:
- *     save(s, "notifications", notifications_file(m.notifications))?
- */
+/** Encodes the notifications file. */
 fun notifications_file(n: Notifications): u8[] = file("notifications", "notifications", Value.Map([
     entry("items", Value.Array(n.items.map(fun(x: Notification) {
         let mut fields = [
@@ -57,14 +54,16 @@ fun notifications_file(n: Notifications): u8[] = file("notifications", "notifica
 ]));
 
 /**
- * Reads the notifications file: at most `MAX_NOTICES`, each with a number
- * of 1 or more used once, a known kind, an app path and address of at most
- * 4,096 bytes, a sentence of 1–200 characters, a key of at most 64 bytes, a
- * time within years 1970 to 9999 and a 32-byte origin. An app's icon
- * breaking the icon rules is dropped.
+ * Reads the notifications file: at most `MAX_NOTICES` notifications, each
+ * with a number of 1 or more used once, a known kind, an app path and
+ * address of 1 to 4,096 bytes, a sentence of 1–200 characters, if any a
+ * key of 1 to 64 bytes, a time within years 1970 to 9999, whether it was
+ * read, and if any a 32-byte app key. At most `MAX_NOTICES` apps, each with
+ * a path no other has. An app's icon that breaks the icon rules is dropped.
+ * The next number given out is one past the highest read.
  *
- * Example:
- *     read_notifications(bytes)?
+ * @returns the notifications and apps; `Err(Broken)` with why when any
+ *     check fails, `Err(Newer)` when a newer Rapidkoi wrote the file
  */
 fun read_notifications(bytes: u8[]): Result<Notifications, Unreadable> {
     let v = root(

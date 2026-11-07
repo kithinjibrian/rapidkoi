@@ -1,16 +1,17 @@
 /**
- * Each app's database (PRP-041): where it lives in the data
- * folder, one call run against it, its size, and Clear. A file is named by
- * a hash of the app (its host and origin key, or its local address or
- * file), so nothing an app says becomes a path. Every connection is guarded
- * as SQL from an app must be (`lugha-sqlite`'s `Guard.untrusted()`), with
- * `rapidkoi_` names reserved for Rapidkoi's own (PRP-054). A write's blobs
- * are placed first, then committed with its rows; then owners are checked
- * and unnamed files swept. `call`, `size_of` and `clear` touch the disk:
- * run them in a task.
+ * Each app's database: where it lives in the data folder, one call run
+ * against it, its size, and clearing it. A file is named by a hash of the
+ * app (its host and origin key, or its local address or file), so nothing
+ * an app says becomes a path. The connection that runs an app's call is
+ * guarded as SQL from an untrusted source must be, with names starting
+ * `rapidkoi_` reserved for Rapidkoi's own statements. A write's blobs are
+ * placed first, then committed with its rows; then owners are checked and
+ * files no key names are swept. `call` and `size_of` touch the disk, so
+ * they run in a task.
  *
- * Depends on: sqlite, cbor, std.fs, std.crypto, data.store, data.blobs, data.blobmap, guest.nodes, guest.limits, trust.keys, window.tabs, net.address
- * Used by: data.queries, shell
+ * Doesn't decide when calls run or whom to tell about a change: that's
+ * `data.queries`. Blob files and their table are `data.blobs` and
+ * `data.blobmap`.
  */
 import sqlite { Database, Guard, Kind, SqliteError };
 import cbor { Value, Entry };
@@ -43,7 +44,7 @@ import trust.keys { hex };
 import window.tabs { AppPage };
 import net.address { parse };
 
-/** One call an app asked for: a read of one statement, a write of several steps as one transaction, or a blob read or listed (PRP-054). */
+/** One call an app asked for: one statement, several steps as one transaction, or a blob read or listed. */
 enum Call {
     Read(Query),
     Write(BatchStep[]),
@@ -54,7 +55,7 @@ enum Call {
 
 /** What a call came to: the app's answer and the tables it changed, or why not. */
 enum Queried {
-    /** `{columns, rows, cut}` for a read, `{changes, last_rowid}` for a write; the tables changed, `rapidkoi_blobs` among them when blobs did (PRP-055). */
+    /** `{columns, rows, cut}` for a read, `{changes, last_rowid}` for a write; the tables changed, `rapidkoi_blobs` among them when blobs did. */
     Answer(Value, string[]),
     /** The sentence the app gets. */
     Failed(string),
@@ -62,11 +63,9 @@ enum Queried {
 
 /**
  * Returns where an app's database lives: `databases/<sha256>.db` in the
- * data folder, by its host and origin key when signed, else its local
- * server's host and port or its file's path. Rapidkoi's own apps keep none.
- *
- * Example:
- *     path_for(store, page)
+ * data folder, hashed from its host and origin key when signed, else from
+ * its local server's host and port or its file's path. Rapidkoi's built-in
+ * apps keep none.
  */
 fun path_for(s: Store, p: AppPage): Option<string> {
     let name: u8[] = match p.trust {
@@ -82,8 +81,8 @@ fun path_for(s: Store, p: AppPage): Option<string> {
                 return None;
             }
             // A development server is one app however its address is
-            // written (`rapidkoi://`, `http://`, a bundle's path): by host
-            // and port, so typing it another way finds the same data.
+            // written, so it's named by host and port: typing the address
+            // another way finds the same data.
             match parse(p.path) {
                 Ok(a) => "local\n{a.host}:{a.port}".to_bytes(),
                 Err(_) => "file\n{p.path}".to_bytes(),
@@ -94,13 +93,11 @@ fun path_for(s: Store, p: AppPage): Option<string> {
 }
 
 /**
- * Runs one call against the database at `path`, made if missing: guarded,
- * bounded, closed after. Safe to run in a task; never call it from `update`.
+ * Runs one call against the database at `path`, making it if missing, and
+ * closes it after. Touches the disk: run it in a task, never in `update`.
  *
- * @returns the answer and the tables changed, or the app's sentence why not
- *
- * Example:
- *     call(path, Call.Read(query))
+ * @returns the answer and the tables changed, or the sentence the app gets
+ *     for why not
  */
 fun call(path: string, c: Call): Queried {
     if let Err(why) = folder_of(path) {
@@ -144,15 +141,18 @@ fun call(path: string, c: Call): Queried {
             fun(v: Value) = (v, false),
         ),
     };
-    // SQLite's hook never reports `WITHOUT ROWID` tables, so Rapidkoi names
-    // its own when blobs changed (PRP-055): `queries` refreshes pictures by it
-    // and tells apps only theirs.
+    // SQLite's change hook never reports `WITHOUT ROWID` tables such as the
+    // blobs table, so it's named here when blobs changed. `data.queries`
+    // reloads pictures when it sees that name, and tells apps only of their
+    // own tables.
     let mut changed = tables.get().filter(fun(t: string) = !blobmap.reserved(t));
     if let Ok((_, true)) = outcome {
         changed.push("rapidkoi_blobs");
     }
-    // A plain `sql` can delete an owner row too: its blobs' keys go now,
-    // their files at the next write's sweep (only writes sweep, one at a time).
+    // A single statement can delete a row that owns blobs too. Their keys
+    // go now, and their files at the next write's sweep, because only
+    // writes sweep: they run one at a time, so no other write is placing
+    // files meanwhile.
     if let Read(_) = c {
         if changed.len > 0 && blobmap.ours(db) == Ok(true) {
             let _ = blobmap.check_owners(db);
@@ -166,11 +166,8 @@ fun call(path: string, c: Call): Queried {
 }
 
 /**
- * Returns how big an app's database is, in bytes: 0 when it has none.
- * Reads the file; run it in a task.
- *
- * Example:
- *     size_of(path)
+ * Returns how big an app's database and its blobs are, in bytes: 0 when it
+ * has none. Reads the file: run it in a task.
  */
 fun size_of(path: string): i64 {
     if !fs.exists(path) {
@@ -180,7 +177,8 @@ fun size_of(path: string): i64 {
         Ok(db) => {
             let count = number(db.query("PRAGMA page_count", [], 1));
             let size = number(db.query("PRAGMA page_size", [], 1));
-            // Its blobs count too: one total for the person (PRP-054). No table is 0.
+            // Its blobs count too, so the person sees one total. Without a
+            // blobs table the query fails, which counts as 0.
             let kept = number(db.query("SELECT coalesce(sum(size), 0) FROM rapidkoi_blobs", [], 1));
             db.close();
             count * size + kept
@@ -191,10 +189,9 @@ fun size_of(path: string): i64 {
 
 /**
  * Removes an app's database, the files SQLite keeps beside it, and its
- * blobs (PRP-054). Nothing there is nothing to do.
+ * blobs. Nothing there is nothing to do.
  *
- * Example:
- *     clear(path)?
+ * @returns `Err` with the sentence to show when a file couldn't be removed
  */
 fun clear(path: string): Result<(), string> {
     for f of [path, "{path}-journal", "{path}-wal", "{path}-shm"] {
@@ -204,12 +201,13 @@ fun clear(path: string): Result<(), string> {
             )?;
         }
     }
-    // Wherever its blobs are yet: moved first, so the old place is cleared too.
+    // Its blobs may still be where older versions kept them, so they're
+    // moved in first and nothing is left behind there.
     moved_in(path);
     remove_all(folder_for(path))
 }
 
-/** The data folder's `databases/`, made if missing. */
+/** Makes the folder `path` is in, if it's missing. */
 fun folder_of(path: string): Result<(), string> {
     let parts = path.split("/");
     let mut dir: string[] = [];
@@ -247,18 +245,19 @@ fun read(db: Database, q: Query): Result<Value, string> {
 }
 
 /**
- * Steps as one transaction: the blobs checked and placed first, then the
- * app's statements and Rapidkoi's own rows committed together; then, past
- * the commit, owners checked and unnamed files swept. What changed and
- * whether any blob did, or the first failure (no row kept; a placed file
- * is swept later).
+ * Runs steps as one transaction: the blobs checked and their files placed
+ * first, then the app's statements and Rapidkoi's own rows committed
+ * together; after the commit, owners are checked and files no key names
+ * are swept. Returns what changed and whether any blob did, or the first
+ * failure, which keeps no row; a file already placed goes at a later sweep.
  */
 fun write(db: Database, folder: string, steps: BatchStep[]): Result<(Value, bool), string> {
     let has_blobs = steps.any(fun(s: BatchStep) = match s {
         Statement(_) => false,
         _ => true,
     });
-    // An app's own table renamed into Rapidkoi's name is never adopted.
+    // A blobs table whose columns aren't Rapidkoi's is never adopted, so
+    // blob steps fail rather than write into it.
     let kept = match blobmap.ours(db) {
         Ok(b) => b,
         Err(e) => {
@@ -293,7 +292,8 @@ fun write(db: Database, folder: string, steps: BatchStep[]): Result<(Value, bool
     let ran = db.batch_steps(batch).map_err(sentence)?;
     let mut blobs_changed = has_blobs;
     if kept || has_blobs {
-        // Cleanup only: a failure here leaves a leak the next write removes, never a missing blob.
+        // This is cleanup only: a failure here leaves files the next write
+        // removes, never a missing blob.
         if blobmap.check_owners(db) == Ok(true) {
             blobs_changed = true;
         }
@@ -312,7 +312,11 @@ fun write(db: Database, folder: string, steps: BatchStep[]): Result<(Value, bool
     )
 }
 
-/** A batch's blobs against the limits, as they'd stand after it, and each owner table; `kept`: the table exists. */
+/**
+ * Checks a batch's blobs against the limits as they'd stand after it, and
+ * that each owner table can own blobs. `kept` says whether the blobs table
+ * exists.
+ */
 fun checked(db: Database, kept: bool, steps: BatchStep[]): Result<(), BlobError> {
     let (start_count, start_bytes) = if kept { blobmap.totals(db)? } else { (0, 0) };
     let mut count = start_count;
@@ -347,7 +351,8 @@ fun checked(db: Database, kept: bool, steps: BatchStep[]): Result<(), BlobError>
                 }
                 sizes[key] = -1;
             }
-            // Only a blob there (stored, or set earlier in this batch) can be given an owner.
+            // Only a blob that's there, stored or set earlier in this batch,
+            // can be given an owner.
             BlobOwn(key, o) => {
                 if size_now(db, kept, sizes, key)?.is_none() {
                     return Err(BlobError.NoSuchKey);
@@ -366,7 +371,7 @@ fun checked(db: Database, kept: bool, steps: BatchStep[]): Result<(), BlobError>
     Ok(())
 }
 
-/** A key's size before this step: from earlier in the batch (-1: deleted there), else as stored. */
+/** A key's size before this step: from earlier in the batch, where -1 means deleted, else as stored. */
 fun size_now(
     db: Database,
     kept: bool,
@@ -380,7 +385,11 @@ fun size_now(
     }
 }
 
-/** A `blob_get`: the piece, the whole blob's size and its hash, checked against the hash a later piece expects. */
+/**
+ * Answers a `blob_get`: the piece, the whole blob's size and its hash. When
+ * the app passes the hash from an earlier piece, a blob that changed since
+ * is refused.
+ */
 fun got(db: Database, folder: string, r: BlobRead): Result<Value, BlobError> {
     if !blobmap.ours(db)? {
         return Err(BlobError.NoSuchKey);
@@ -410,7 +419,7 @@ fun got(db: Database, folder: string, r: BlobRead): Result<Value, BlobError> {
     )
 }
 
-/** A `blob_list`: none kept yet is an empty list. */
+/** Answers a `blob_list`; an app with no blobs table gets an empty list. */
 fun listed(db: Database, prefix: string): Result<Value, BlobError> {
     if !blobmap.ours(db)? {
         return Ok(Value.Map([entry("blobs", Value.Array([])), entry("cut", Value.int(0))]));
@@ -418,7 +427,7 @@ fun listed(db: Database, prefix: string): Result<Value, BlobError> {
     blobmap.listed(db, prefix, MAX_BLOBS)
 }
 
-/** The app's values as SQLite's: true and false are 1 and 0, as SQLite keeps them. */
+/** The app's values as SQLite's: true and false become 1 and 0, as SQLite keeps them, and anything else not a number, text or bytes becomes null. */
 fun cells(params: Value[]): Result<sqlite.Value[], string> {
     let mut out: sqlite.Value[] = [];
     for p of params {
@@ -471,7 +480,8 @@ fun sentence(e: SqliteError): string = match e.kind {
     Denied => "This app's SQL asked for something apps can't do",
     TooBig => "This app's SQL or a value is too long",
     Busy => "This app's data is busy; try again",
-    // Its own SQL's mistake, in SQLite's words.
+    // Anything else is a mistake in the app's own SQL, so SQLite's words
+    // help its developer.
     _ => e.message,
 };
 

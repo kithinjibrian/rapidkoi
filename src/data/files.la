@@ -1,15 +1,13 @@
 /**
- * The person's files (PRP-056, DECISION-089): one the person chose read
- * into an app's blob, a blob saved back over the file a handle names, or
- * saved to a new file the person chose. Each touches the disk: run it in a
- * task, never in `update`. A file's size is checked before it's read
- * (`fs.size`), a save never overwrites a change made since the file was
- * read (its SHA-256), and every write is a temporary file renamed into
- * place. Paths never leave Rapidkoi: the app gets a name, a size and a
- * sentence. Which file a handle names is `window.handles`'.
+ * The person's files: one the person chose, read into an app's blob; a
+ * blob saved back over the file a handle names; or a blob saved to a new
+ * file the person chose. Each touches the disk: run it in a task, never in
+ * `update`. A file's size is checked before it's read, a save never
+ * overwrites a change made since the file was read (its SHA-256 tells),
+ * and every write is a temporary file renamed into place. Paths never
+ * reach the app: it gets a name, a size and a sentence.
  *
- * Depends on: std.fs, std.crypto, data.databases, guest.nodes, guest.limits
- * Used by: guest.storing, window.actions
+ * Doesn't decide which file a handle names: that's `window.handles`.
  */
 import std.fs;
 import std.crypto { sha256 };
@@ -19,11 +17,11 @@ import guest.limits { MAX_BLOB };
 
 /** What a file task came to. */
 enum Filed {
-    /** Read into a blob: its key, its name, its size in bytes, the path, its hash, and whether it opened to be modified. */
+    /** Read into a blob: its key, its name, its size in bytes, the path, its SHA-256, and whether it opened to be modified. */
     Opened(string, string, i64, string, u8[], bool),
-    /** Saved back through a handle: the handle, the size in bytes, the new hash. */
+    /** Saved back through a handle: the handle, the size in bytes, the new SHA-256. */
     Saved(string, i64, u8[]),
-    /** Saved to a new file: its name, its size in bytes, the path, its hash. */
+    /** Saved to a new file: its name, its size in bytes, the path, its SHA-256. */
     SavedAs(string, i64, string, u8[]),
     /** The sentence the app gets. */
     Failed(string),
@@ -41,11 +39,10 @@ const CANT_SAVE: string = "Rapidkoi couldn't save this file";
  * Reads the file the person chose into blob `key` of the app whose
  * database is at `db`, as `blob_set` would store it.
  *
- * @param edit whether it opened to be modified (then the answer gets a handle)
- * @returns `Opened`, or `Failed` with the app's sentence (too big, unreadable, the blob's own limits)
- *
- * Example:
- *     open_into(db, "/home/a/receipt.pdf", "receipt", false)
+ * @param edit whether it opened to be modified, in which case the answer
+ *     gets a handle
+ * @returns `Opened`, or `Failed` with the app's sentence when the file is
+ *     too big or unreadable, or the write is refused
  */
 fun open_into(db: string, path: string, key: string, edit: bool): Filed {
     let bytes = match whole(path) {
@@ -62,12 +59,11 @@ fun open_into(db: string, path: string, key: string, edit: bool): Filed {
 
 /**
  * Saves blob `key` over the file at `path`, unless the file changed since
- * it was read or last saved (its hash is no longer `expected`).
+ * it was read or last saved, which is when its SHA-256 is no longer
+ * `expected`.
  *
- * @returns `Saved` with the new hash, or `Failed` with the app's sentence; nothing is written on a failure
- *
- * Example:
- *     save_back(db, path, "h1", "doc", hash)
+ * @returns `Saved` with the new hash, or `Failed` with the app's sentence;
+ *     the file is left as it was on a failure
  */
 fun save_back(db: string, path: string, handle: string, key: string, expected: u8[]): Filed {
     let bytes = match blob_of(db, key) {
@@ -76,7 +72,8 @@ fun save_back(db: string, path: string, handle: string, key: string, expected: u
             return Filed.Failed(why);
         }
     };
-    // Gone, grown past what Rapidkoi read, or different: someone else changed it.
+    // A file that is gone, too big to read, or different was changed by
+    // something else, so saving over it would lose that change.
     match whole(path) {
         Ok(now) if sha256(now) == expected => {}
         _ => {
@@ -90,13 +87,10 @@ fun save_back(db: string, path: string, handle: string, key: string, expected: u
 }
 
 /**
- * Saves blob `key` to the new file the person chose at `path` (the save
- * dialog already asked before replacing one).
+ * Saves blob `key` to the new file the person chose at `path`. It replaces
+ * a file already there without asking, because the save dialog asked.
  *
  * @returns `SavedAs`, or `Failed` with the app's sentence
- *
- * Example:
- *     save_new(db, "/home/a/notes.txt", "doc")
  */
 fun save_new(db: string, path: string, key: string): Filed {
     let bytes = match blob_of(db, key) {
@@ -111,12 +105,7 @@ fun save_new(db: string, path: string, key: string): Filed {
     }
 }
 
-/**
- * Returns a path's last part: what the app may know of where a file is.
- *
- * Example:
- *     name_of("/home/a/receipt.pdf") == "receipt.pdf"
- */
+/** Returns a path's last part: all the app may know of where a file is. */
 fun name_of(path: string): string {
     let parts = path.split("/");
     parts[parts.len - 1]
@@ -129,7 +118,7 @@ fun whole(path: string): Result<u8[], string> {
         return Err(TOO_BIG);
     }
     let bytes = read_bytes(path).map_err(fun(_: string) = CANT_READ)?;
-    // It may have grown between the two calls.
+    // The file may have grown between asking its size and reading it.
     if bytes.len > MAX_BLOB {
         return Err(TOO_BIG);
     }

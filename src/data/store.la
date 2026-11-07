@@ -1,12 +1,13 @@
 /**
  * Rapidkoi's data folder (`$XDG_DATA_HOME/rapidkoi`, else
- * `~/.local/share/rapidkoi`): what it remembers across restarts. Files are
- * written safely (owner-only, synced, renamed into place, the folder
- * synced), so a crash leaves the old file or the new one; read with a cap;
- * and set aside as `NAME.broken` when they can't be read, never deleted.
+ * `~/.local/share/rapidkoi`), where it keeps what it remembers across
+ * restarts. Files are written owner-only, synced, renamed into place and
+ * the folder synced, so a crash leaves the old file or the new one. A file
+ * over its cap is refused when read, and one that can't be used is set
+ * aside as `NAME.broken` rather than deleted.
  *
- * Depends on: std.fs
- * Used by: data.remembered, data.saving
+ * Doesn't know what any file holds: `data.remembered` and the other file
+ * modules encode and check them.
  */
 import std.fs;
 
@@ -22,24 +23,24 @@ struct Store {
 enum StoreError {
     /** No `$HOME` (and no usable `$XDG_DATA_HOME`). */
     NoHome,
-    /** A file system failure: the path, the system's message. */
+    /** A file system failure: the path, and the system's message. */
     Io(string, string),
-    /** A file over its cap: its name, its size. */
+    /** A file over its cap: its name, and its size in bytes. */
     TooLarge(string, i64),
 }
 
-/** 0700: the folder is the owner's only. */
+/** 0700, so only you can open the folder. */
 const OWNER_DIR: i64 = 0b111_000_000;
 
-/** 0600: each file is the owner's only. */
+/** 0600, so only you can read or write each file. */
 const OWNER_FILE: i64 = 0b110_000_000;
 
 /**
  * Returns the data folder: `$XDG_DATA_HOME/rapidkoi` when that's set and
- * absolute (the XDG rule), else `$HOME/.local/share/rapidkoi`.
+ * absolute, since the XDG rules say a relative one is ignored, else
+ * `$HOME/.local/share/rapidkoi`.
  *
- * Example:
- *     data_dir(env.get("XDG_DATA_HOME"), env.get("HOME"))?
+ * @returns the folder; `Err(NoHome)` when neither gives one
  */
 fun data_dir(xdg: Option<string>, home: Option<string>): Result<string, StoreError> {
     if let Some(x) = xdg {
@@ -53,20 +54,12 @@ fun data_dir(xdg: Option<string>, home: Option<string>): Result<string, StoreErr
     }
 }
 
-/**
- * A store at `dir`. Touches nothing until the first save.
- *
- * Example:
- *     store_at(data_dir(…)?)
- */
+/** Returns a store at `dir`. It touches nothing until the first save. */
 fun store_at(dir: string): Store = Store { dir: dir, skip: [] };
 
 /**
- * The same store, never writing `name` this session (it was written by a
- * newer Rapidkoi).
- *
- * Example:
- *     skipping(s, "pins")
+ * Returns the same store, never writing or removing `name` this session,
+ * for a file it mustn't overwrite, such as one a newer Rapidkoi wrote.
  */
 fun skipping(s: Store, name: string): Store {
     let mut skip = s.skip;
@@ -75,10 +68,10 @@ fun skipping(s: Store, name: string): Store {
 }
 
 /**
- * Makes the folder, owner-only (0700), if it isn't there yet.
+ * Makes the folder, owner-only (0700), if it isn't there yet. A folder
+ * that's there already keeps its permissions.
  *
- * Example:
- *     ensure(s)?
+ * @returns `Err(Io)` when the folder couldn't be made
  */
 fun ensure(s: Store): Result<(), StoreError> {
     if !fs.is_dir(s.dir) {
@@ -93,10 +86,8 @@ fun ensure(s: Store): Result<(), StoreError> {
  * the old one, and the folder synced. Makes the folder (0700) if needed. A
  * skipped file is left as it is.
  *
- * @returns `Ok(())`; or `Io` with the step's path and why (the old file unchanged)
- *
- * Example:
- *     save(s, "pins", bytes)?
+ * @returns `Err(Io)` with the failed step's path and why. The old file is
+ *     unchanged, unless only the last step, syncing the folder, failed.
  */
 fun save(s: Store, name: string, bytes: u8[]): Result<(), StoreError> {
     if s.skip.any(fun(n: string) = n == name) {
@@ -106,23 +97,25 @@ fun save(s: Store, name: string, bytes: u8[]): Result<(), StoreError> {
     ensure(s)?;
     let file = "{s.dir}/{name}";
     let tmp = "{file}.tmp";
-    // Owner-only before anything is in it; whole before it's renamed in.
+    // The file is made empty and owner-only before anything is written to
+    // it, so nobody else can read the bytes even for a moment. It's synced
+    // before the rename so the rename never puts a half-written file in place.
     write_bytes(tmp, []).map_err(at(tmp))?;
     fs.set_mode(tmp, OWNER_FILE).map_err(at(tmp))?;
     write_bytes(tmp, bytes).map_err(at(tmp))?;
     fs.sync(tmp).map_err(at(tmp))?;
     fs.rename(tmp, file).map_err(at(file))?;
-    // The rename itself lives in the folder: sync it so it survives a power cut.
+    // The rename is recorded in the folder, so the folder is synced too, or
+    // a power cut could undo it.
     fs.sync(s.dir).map_err(at(s.dir))?;
     Ok(())
 }
 
 /**
- * Removes a file, when there's nothing left to remember in it. A missing
- * file or a skipped one is left as it is.
+ * Removes a file, when there's nothing left to remember in it, and syncs
+ * the folder. A missing file or a skipped one is left as it is.
  *
- * Example:
- *     remove(s, "left-off")?
+ * @returns `Err(Io)` with the path when removing or syncing failed
  */
 fun remove(s: Store, name: string): Result<(), StoreError> {
     let file = "{s.dir}/{name}";
@@ -135,12 +128,11 @@ fun remove(s: Store, name: string): Result<(), StoreError> {
 }
 
 /**
- * Reads a file, refusing one over `max` bytes.
+ * Reads a file, refusing one over `max` bytes. The whole file is read
+ * before its size is checked.
  *
- * @returns its bytes; `None` when there's no such file; or why not
- *
- * Example:
- *     load(s, "trust", 1024 * 1024)?
+ * @returns its bytes, or `None` when there's no such file; `Err(Io)` when
+ *     it couldn't be read, `Err(TooLarge)` when it's over `max`
  */
 fun load(s: Store, name: string, max: i64): Result<Option<u8[]>, StoreError> {
     let file = "{s.dir}/{name}";
@@ -156,12 +148,9 @@ fun load(s: Store, name: string, max: i64): Result<Option<u8[]>, StoreError> {
 
 /**
  * Sets a file aside as `NAME.broken`, replacing an older one, so it's kept
- * for a look but no longer read.
+ * for you to look at but no longer read.
  *
- * @returns where it went
- *
- * Example:
- *     set_aside(s, "pins")?
+ * @returns the path it went to; `Err(Io)` when it couldn't be moved
  */
 fun set_aside(s: Store, name: string): Result<string, StoreError> {
     let file = "{s.dir}/{name}";
@@ -170,12 +159,7 @@ fun set_aside(s: Store, name: string): Result<string, StoreError> {
     Ok(aside)
 }
 
-/**
- * Returns a plain sentence for a store error.
- *
- * Example:
- *     reason(e)
- */
+/** Returns a plain sentence for a store error. */
 fun reason(e: StoreError): string = match e {
     NoHome => "There's no home folder, so nothing will be saved this session",
     Io(path, why) => "{path}: {why}",

@@ -1,10 +1,10 @@
 /**
- * The pins file (split from `data.remembered`, PRP-049): `pins` (name,
- * path, icon, which app), read as hostile, every field checked. The
- * left-off file it held too went with DECISION-044 (`data.recentfile`).
+ * The `pins` file: each pin's name, path, icon and which app at its
+ * address it opens. Reading treats the file as hostile and checks every
+ * field.
  *
- * Depends on: cbor, data.remembered, window.tabs, bundles.rules
- * Used by: data.saving
+ * Doesn't load, save or set the file aside: that's `data.remembered` and
+ * `data.saving`.
  */
 import cbor { Value };
 import data.remembered { Unreadable, file, list, root, icon, entry, text, blob };
@@ -14,21 +14,17 @@ import bundles.rules { check_host };
 /** The most pins the pins file holds. */
 const MAX_PINS: i64 = 256;
 
-/** The pins file's cap in bytes (icons are kept with their pins). */
+/** The pins file's cap in bytes, large because each pin keeps its icon. */
 const MAX_PINS_FILE: i64 = 32 * 1024 * 1024;
 
-/**
- * Encodes the pins file.
- *
- * Example:
- *     save(s, "pins", pins_file(m.pinned))?
- */
+/** Encodes the pins file. */
 fun pins_file(pins: Pin[]): u8[] = file("pins", "pins", Value.Array(pins.map(fun(p: Pin) {
     let mut fields = [entry("name", Value.Text(p.name)), entry("path", Value.Text(p.path))];
     if let Some(icon) = p.icon {
         fields.push(entry("icon", Value.Bytes(icon)));
     }
-    // Which app at the address (PRP-049).
+    // An address can serve more than one signed app, so a pin names its
+    // app by first key.
     if let Some(o) = p.origin {
         fields.push(entry("origin", Value.Bytes(o)));
     }
@@ -39,8 +35,10 @@ fun pins_file(pins: Pin[]): u8[] = file("pins", "pins", Value.Array(pins.map(fun
  * Reads the pins file. An icon that fails the bundle's icon rules is
  * dropped, keeping the pin.
  *
- * Example:
- *     read_pins(bytes)?
+ * @returns the pins; `Err(Broken)` when the file is damaged, isn't a pins
+ *     file, has more than `MAX_PINS` pins, or a pin lacks a name or path or
+ *     has an app key that isn't 32 bytes; `Err(Newer)` when a newer
+ *     Rapidkoi wrote it
  */
 fun read_pins(bytes: u8[]): Result<Pin[], Unreadable> {
     let items = list(bytes, "pins", "pins", 4, 16 * MAX_PINS, MAX_PINS_FILE)?;
@@ -51,7 +49,8 @@ fun read_pins(bytes: u8[]): Result<Pin[], Unreadable> {
     for v of items {
         let name = text(v, "name").ok_or(Unreadable.Broken("a pin has no name"))?;
         let path = text(v, "path").ok_or(Unreadable.Broken("a pin has no path"))?;
-        // A pin made before PRP-049 names no app: the only one at its address, or "Which app?".
+        // An older pin names no app. It opens the only app at its address,
+        // or asks which one when there are several.
         let origin = match blob(v, "origin") {
             Some(o) if o.len == 32 => Some(o),
             None => None,

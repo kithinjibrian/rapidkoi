@@ -1,14 +1,15 @@
 /**
  * The files Rapidkoi remembers across restarts, as CBOR maps that start
- * with their format and kind: `trust` (identities: host, key, sequence,
- * separate) and `open` (the session); `pins` and `left-off` are
- * `data.pinfiles`'s, written with the helpers here. Reading treats every
- * file as hostile: CBOR limits, then every field checked. `recall` adds
- * the store: a missing file is Fresh, a broken one is set aside, a newer
- * one is left alone.
+ * with their format and kind. This module reads and writes the `trust`
+ * file (the identities of signed sites) and the `open` file (the session),
+ * and holds the helpers the other files' modules, such as
+ * `data.pinfiles` and `data.recentfile`, are written with. Reading treats
+ * every file as hostile: CBOR limits first, then every field checked.
+ * `recall` reads one file from the store: a missing file is `Fresh`, a
+ * broken one is set aside, and a newer one is left alone.
  *
- * Depends on: cbor, data.store, trust.verify, bundles.rules, guest.limits, guest.links, net.address
- * Used by: data.saving, data.pinfiles
+ * Doesn't decide when files are saved or what a notice says about them:
+ * that's `data.saving` and `data.restoring`.
  */
 import cbor { Value, Entry, Limits, decode, encode };
 import data.store { Store, StoreError, load, set_aside, reason as store_reason };
@@ -18,17 +19,17 @@ import guest.limits { MAX_ICON_PX };
 import guest.links { read_link };
 import net.address { MAX_LINK_FIELDS };
 
-/** The format the pins, left-off and state files are written in. */
+/** The format every remembered file but `trust` is written in. */
 const FORMAT: i64 = 1;
 
 /**
- * The trust file's format: 2 added when each key was first trusted
- * (PRP-009), 3 each app's origin key (PRP-011), 4 a separate app's name
- * (PRP-049), 5 the app an address opens (PRP-050).
+ * The trust file's format. Each one added a field that older files lack:
+ * 2 when each key was first trusted, 3 each app's origin key, 4 a separate
+ * app's name, and 5 whether its address opens it when it has several apps.
  */
 const TRUST_FORMAT: i64 = 5;
 
-/** The longest name a separate app is given (as an instance's, PRP-033). */
+/** The longest name, in characters, that a separate app or an open file's app may have. */
 const MAX_NAME: i64 = 64;
 
 /** The most identities the trust file holds. */
@@ -37,16 +38,16 @@ const MAX_IDENTITIES: i64 = 10_000;
 /** The trust file's cap in bytes. */
 const MAX_TRUST_FILE: i64 = 1024 * 1024;
 
-/** The most tabs the open file lists (PRP-034). */
+/** The most tabs the open file lists. */
 const MAX_OPEN: i64 = 64;
 
-/** The open file's cap in bytes: its apps' icons are kept with it (PRP-060), as pins' are. */
+/** The open file's cap in bytes, large because its apps' icons are kept with it, as pins' are. */
 const MAX_OPEN_FILE: i64 = 32 * 1024 * 1024;
 
 /** The longest path the open file keeps. */
 const MAX_OPEN_PATH: i64 = 4096;
 
-/** One instance that was open when Rapidkoi closed (PRP-034). */
+/** One instance that was open when Rapidkoi closed. */
 struct OpenTab {
     /** Where its app came from: a file or an address, as opened. */
     path: string,
@@ -56,9 +57,9 @@ struct OpenTab {
     label: Option<string>,
     /** When it was last in front, as a count. */
     seen: i64,
-    /** The fields its address named (PRP-036), in order. */
+    /** The fields its address named, in order. */
     link: string[],
-    /** Which app at its address, by first key (PRP-049); `None` when unsigned or saved before. */
+    /** Which app at its address, by first key; `None` when unsigned or saved by an older Rapidkoi. */
     origin: Option<u8[]>,
 }
 
@@ -68,11 +69,11 @@ struct Open {
     tabs: OpenTab[],
     /** The index in `tabs` of the one in front; `None` on an empty tab. */
     current: Option<i64>,
-    /** Each of its apps once (PRP-060): what the new tab's Restore shows, none of them open. */
+    /** Each of its apps once, for the new tab's Restore to show without opening any of them. */
     apps: Face[],
 }
 
-/** An app as Rapidkoi shows it without running it (PRP-060): where it came from, its name and icon. */
+/** An app as Rapidkoi shows it without running it: where it came from, its name, icon and colour. */
 struct Face {
     /** Where it came from, as its tabs name it. */
     path: string,
@@ -80,7 +81,7 @@ struct Face {
     name: string,
     /** Its icon, when it has one that keeps the icon rules. */
     icon: Option<u8[]>,
-    /** Its primary colour, `#rrggbb`, when it names one (PRP-063). */
+    /** Its primary colour, `#rrggbb`, when it names one. */
     colour: Option<string>,
 }
 
@@ -107,14 +108,10 @@ enum Recalled<T> {
 }
 
 /**
- * Reads one remembered file from the store.
+ * Reads one remembered file from the store. A file larger than `max`
+ * bytes, or one `read` finds broken, is set aside.
  *
- * @param name `trust`, `pins` or `left-off`
- * @param max its cap in bytes; a larger file is broken
- * @param read its format's reader
- *
- * Example:
- *     recall(s, "trust", MAX_TRUST_FILE, read_trust)
+ * @param name the file's name in the data folder, such as `trust` or `pins`
  */
 fun recall<T>(
     s: Store,
@@ -141,12 +138,7 @@ fun recall<T>(
     }
 }
 
-/**
- * Encodes the trust file.
- *
- * Example:
- *     save(s, "trust", trust_file(identities(ring)))?
- */
+/** Encodes the trust file. */
 fun trust_file(ids: Identity[]): u8[] = file(
     "trust",
     "entries",
@@ -167,12 +159,13 @@ fun trust_file(ids: Identity[]): u8[] = file(
 );
 
 /**
- * Reads the trust file (formats 1 to 5): every host a host name, every key
- * 32 bytes; format 1's entries have no first-use date (0), those before
- * 4 no name, and those before 5 no default.
+ * Reads the trust file in any format from 1 to `TRUST_FORMAT`: every host
+ * must be a host name and every key 32 bytes. A field an older format
+ * lacks gets the value that format meant.
  *
- * Example:
- *     read_trust(bytes)?
+ * @returns the identities; `Err(Broken)` naming the field when the file is
+ *     damaged, isn't a trust file or has more than `MAX_IDENTITIES`
+ *     entries; `Err(Newer)` when a newer Rapidkoi wrote it
  */
 fun read_trust(bytes: u8[]): Result<Identity[], Unreadable> {
     let items = list(bytes, "trust", "entries", 4, 16 * MAX_IDENTITIES, 1024 * 1024)?;
@@ -204,12 +197,13 @@ fun read_trust(bytes: u8[]): Result<Identity[], Unreadable> {
                 return Err(Unreadable.Broken("an entry's separate isn't true or false"));
             }
         };
-        // Format 1 didn't record it: 0, "date not recorded".
+        // Format 1 didn't record it, and 0 means the date isn't known.
         let since = v.get("since").map(fun(n: Value) = n.as_i64().unwrap_or(-1)).unwrap_or(0);
         if since < 0 {
             return Err(Unreadable.Broken("an entry's first use isn't a time"));
         }
-        // Formats 1 and 2 didn't record it: the key is the origin (no rotation was kept yet).
+        // Formats 1 and 2 didn't record it. No key had been rotated then,
+        // so the key is the origin.
         let origin = match v.get("origin") {
             Some(Bytes(b)) if b.len == 32 => b,
             None => key,
@@ -217,7 +211,8 @@ fun read_trust(bytes: u8[]): Result<Identity[], Unreadable> {
                 return Err(Unreadable.Broken("an entry's origin key isn't 32 bytes"));
             }
         };
-        // Formats 1 to 3 didn't record it: no name, so its manifest's.
+        // Formats 1 to 3 didn't record it, so the app goes by its
+        // manifest's name.
         let name = match v.get("name") {
             Some(Text(n)) if n != "" && n.char_count() <= MAX_NAME => Some(n),
             None | Some(Null) => None,
@@ -225,7 +220,7 @@ fun read_trust(bytes: u8[]): Result<Identity[], Unreadable> {
                 return Err(Unreadable.Broken("an entry's name is empty or too long"));
             }
         };
-        // Formats 1 to 4 didn't record it: no default.
+        // Formats 1 to 4 didn't record it, so no app is the default.
         let default = match v.get("default") {
             Some(Bool(b)) => b,
             None => false,
@@ -247,12 +242,7 @@ fun read_trust(bytes: u8[]): Result<Identity[], Unreadable> {
     Ok(ids)
 }
 
-/**
- * Encodes the open file (PRP-034): what was open, to reopen at launch.
- *
- * Example:
- *     save(s, "open", open_file(o))?
- */
+/** Encodes the open file: what was open, to reopen at launch. */
 fun open_file(o: Open): u8[] = encode(Value.Map([
     entry("format", Value.int(FORMAT)),
     entry("kind", Value.Text("rapidkoi open")),
@@ -282,14 +272,16 @@ fun open_file(o: Open): u8[] = encode(Value.Map([
 
 /**
  * Reads the open file, every field checked: at most `MAX_OPEN` tabs, each
- * a path, an instance key Rapidkoi gave, a name of 1–64 characters, no
- * instance twice, and the tab in front one of them.
+ * with a path, an instance key Rapidkoi gave and any name 1 to 64
+ * characters long, no instance twice, and the tab in front one of them.
  *
- * Example:
- *     read_open(bytes)?
+ * @returns what was open; `Err(Broken)` naming the field when the file is
+ *     damaged or isn't an open file; `Err(Newer)` when a newer Rapidkoi
+ *     wrote it
  */
 fun read_open(bytes: u8[]): Result<Open, Unreadable> {
-    // A tab's link is one level deeper, and up to 16 names more; each app is a map of three (PRP-060).
+    // A tab's link nests one level deeper than the tab. The item count
+    // allows 8 per tab plus its link's names, and 8 per app.
     let v = root(
         bytes,
         "open",
@@ -320,7 +312,8 @@ fun read_open(bytes: u8[]): Result<Open, Unreadable> {
         if label.map(fun(n: string) = n == "" || n.char_count() > 64).unwrap_or(false) {
             return Err(Unreadable.Broken("a tab's name is empty or too long"));
         }
-        // Which app at the address (PRP-049); none before, or unsigned.
+        // Which app at the address; an unsigned app, or a tab saved by an
+        // older Rapidkoi, names none.
         let origin = match blob(x, "origin") {
             Some(o) if o.len == 32 => Some(o),
             None => None,
@@ -334,7 +327,8 @@ fun read_open(bytes: u8[]): Result<Open, Unreadable> {
             return Err(Unreadable.Broken("an instance is listed twice"));
         }
         let seen = x.get("seen").and_then(fun(n: Value) = n.as_i64()).unwrap_or(0);
-        // Read back as an app's result is (PRP-036); none before links.
+        // Read back with the same checks as an app's link; a tab saved
+        // before links existed has none.
         let link = match read_link(x.get("link")) {
             Ok(Set(names)) => names,
             Ok(_) => [],
@@ -364,9 +358,9 @@ fun read_open(bytes: u8[]): Result<Open, Unreadable> {
 }
 
 /**
- * The open file's apps (PRP-060): at most `MAX_OPEN`, each a path and a
- * name of 1–64 characters, none twice. An icon breaking the icon rules is
- * dropped, as a pin's is; a file from before has none.
+ * Reads the open file's apps: at most `MAX_OPEN`, each with a path and a
+ * name 1 to `MAX_NAME` characters long, none twice. An icon breaking the
+ * icon rules is dropped, as a pin's is; an older file lists no apps.
  */
 fun read_faces(v: Option<Value>): Result<Face[], Unreadable> {
     let items = match v {
@@ -482,8 +476,8 @@ fun blob(v: Value, field: string): Option<u8[]> = match v.get(field) {
 };
 
 /**
- * One app as the session and recent files keep it (PRP-060, PRP-063): its
- * path and name, and its icon and primary colour when it has them.
+ * One app as the open, recent and notifications files keep it: its path
+ * and name, and its icon and primary colour when it has them.
  */
 fun face_value(a: Face): Value {
     let mut fields = [entry("path", Value.Text(a.path)), entry("name", Value.Text(a.name))];
@@ -496,7 +490,7 @@ fun face_value(a: Face): Value {
     Value.Map(fields)
 }
 
-/** An app's primary colour as kept: `#rrggbb`, or none when it's missing or isn't one (PRP-063). */
+/** An app's primary colour as kept: `#rrggbb`, or none when it's missing or isn't one. */
 fun colour_in(x: Value): Option<string> = match text(x, "colour") {
     Some(c) if check_colour("primary", c).is_ok() => Some(c),
     _ => None,
