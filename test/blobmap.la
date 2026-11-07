@@ -136,12 +136,17 @@ fun a_blob_goes_with_its_owner_row() {
     ]);
     wrote(path, [sql("DELETE FROM notes WHERE id = 'n1'", [])]);
     assert_eq((bytes_of(path, "p1"), bytes_of(path, "p2")), (None, Some([2])));
-    // A plain `sql` deleting a row takes its blob's key too.
-    call(
+    // A plain `sql` deleting a row takes its blob's key too, and says the
+    // blobs changed, so other windows reload their `blob:` pictures.
+    let changed = match call(
         path,
         Call.Read(Query { sql: "DELETE FROM notes WHERE id = 'n2'", params: [], max_rows: 1 }),
-    );
+    ) {
+        Answer(_, tables) => tables,
+        Failed(why) => panic(why),
+    };
     assert_eq(bytes_of(path, "p2"), None);
+    assert_eq(changed.any(fun(t: string) = t == "rapidkoi_blobs"), true);
     clear(path).unwrap();
 }
 

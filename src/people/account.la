@@ -24,7 +24,7 @@ import people.people {
     forget_settings,
     app_key,
 };
-import people.identity { Master, IdentityError, public_key, user_label };
+import people.identity { Master, IdentityError, public_key, user_label, existing };
 import people.forgotten { tag_of, remember, key_generation };
 
 /** What the Account page shows for one app. */
@@ -132,9 +132,8 @@ fun generation_for(
  * looks and "Show in Recent", and keeps where its next key starts: one past the generation it had, so when it's opened
  * again it gets a new key.
  *
- * @param m the master secret; with `None`, nothing is kept. That's right
- *     when none was ever made, since no key was given, but it is also
- *     `None` when the identity file couldn't be read.
+ * @param m the master secret; with `None`, nothing is kept, which is right
+ *     only when none was ever made (`known_master` tells which)
  * @returns `Err(Crypto)` when its tag can't be worked out
  */
 fun forget_app(
@@ -160,9 +159,9 @@ fun forget_app(
  *
  * @param before the model with the app still in front
  * @param after the model with the rest of Forget done
- * @returns `after` without the app's settings. If its tag can't be worked
- *     out, they go all the same, nothing is kept for its next key, and a
- *     notice says so.
+ * @returns `after` without the app's settings. If who you are can't be
+ *     read or its tag can't be worked out, they go all the same, nothing is
+ *     kept for its next key, and a notice says so.
  */
 fun forget_account(before: Model, after: Model): Model = match page_of(before) {
     App(a) => forget_account_of(a, after),
@@ -171,7 +170,9 @@ fun forget_account(before: Model, after: Model): Model = match page_of(before) {
 
 /** `forget_account` for app page `a`, whether or not it's open, as App info's Forget needs. */
 fun forget_account_of(a: AppPage, after: Model): Model = match a.trust {
-    Some(t) => match forget_app(after.people, after.master, t.host, t.origin) {
+    Some(t) => match known_master(after).and_then(
+        fun(m: Option<Master>) = forget_app(after.people, m, t.host, t.origin),
+    ) {
         Ok(p) => Model { people: p, ..after },
         Err(e) => Model {
             people: forget_settings(
@@ -184,6 +185,20 @@ fun forget_account_of(a: AppPage, after: Model): Model = match a.trust {
     },
     // An unsigned app has no account, only the settings kept under where it came from.
     None => Model { people: forget_settings(after.people, a.path), ..after },
+};
+
+/**
+ * The master secret: the window's, else the identity file's when the window
+ * couldn't read it at start, so Forget never passes over one that exists.
+ * It's one of Rapidkoi's own small files, so `update` may read it.
+ *
+ * @returns `None` when there's no identity, so no key was ever given;
+ *     `Err(Store)` or `Err(Broken)` when the file can't be read
+ */
+fun known_master(m: Model): Result<Option<Master>, IdentityError> = match (m.master, m.store) {
+    (Some(mm), _) => Ok(Some(mm)),
+    (None, Some(s)) => existing(s),
+    (None, None) => Ok(None),
 };
 
 /** At most `MAX_NAME` characters. */
