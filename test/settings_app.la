@@ -1,4 +1,4 @@
-// Rapidkoi's Settings (PRP-038): the built-in app ☰ opens, the one that may
+// Rapidkoi's Settings: the built-in app ☰ opens, the one that may
 // change the person's choices, and those choices remembered across
 // restarts. The real bundle built into ./main; no display. Writes only
 // under test/tmp/.
@@ -46,7 +46,7 @@ fun the_menu_opens_settings_once() {
     assert_eq(m.tabs.len, 1);
     assert_eq(m.tabs[0].page.path, SETTINGS_KEY);
     assert_eq(texts(view(m)).any(fun(s: string) = s == "Text size"), true);
-    // Again: its tab is shown, not a second one.
+    // Opening it again shows its tab rather than a second one.
     assert_eq(step(m, Msg.OpenSettings).tabs.len, 1);
 }
 
@@ -55,10 +55,10 @@ fun its_controls_change_the_person_s_choices_at_once() {
     let m = step(with_pages(Engine.new(), []), Msg.OpenSettings);
     let light = step(m, click(view(m), "Light").unwrap());
     assert_eq((light.prefs.light, light.theme.name), (true, "light"));
-    // The slider's fourth stop is 110% (PRP-075).
+    // The slider's fourth stop is 110%.
     let bigger = step(light, slide(view(light), "Text size", 3).unwrap());
     assert_eq((bigger.prefs.text_size, bigger.theme.scale), (110, 1.1));
-    // The app read the change back: its view says so.
+    // The app reads the change back, so its own view shows it.
     assert_eq(texts(view(bigger)).any(fun(s: string) = s == "110%"), true);
 }
 
@@ -77,20 +77,21 @@ fun choices_are_remembered_across_restarts() {
 
 @test
 fun settings_opens_by_its_path_and_is_a_recent_place() {
-    // PRP-064: from a pin or a recent card, as the menu opens it; and kept in Recent.
+    // It opens from a pin or a recent card just as from the menu, and is
+    // kept in Recent.
     let pinned = step(with_pages(Engine.new(), []), Msg.OpenPinned(SETTINGS_KEY, None));
     assert_eq(pinned.tabs.any(fun(t: Tab) = t.page.path == SETTINGS_KEY), true);
-    // Its tab again, not a second one.
     let again = step(pinned, Msg.OpenPlace(SETTINGS_KEY, None));
     assert_eq(again.tabs.filter(fun(t: Tab) = t.page.path == SETTINGS_KEY).len, 1);
-    // Left for a new tab: its place is kept, unlike the new tab's.
+    // Leaving it for a new tab keeps its place, unlike a new tab's.
     let left = step(again, Msg.NewTab);
     assert_eq(left.recent.places.map(fun(p: Place) = p.address), [SETTINGS_KEY]);
 }
 
 @test
 fun a_first_run_starts_with_settings_pinned() {
-    // PRP-064: no pins file yet; once you change your pins, that's what's kept.
+    // With no pins file yet, Settings starts pinned; once you change your
+    // pins, your pins are what's kept.
     let dir = "test/tmp/settings-pinned";
     clean(dir);
     let first = started(store_at(dir));

@@ -50,7 +50,7 @@ fun the_bundle_route_serves_the_current_file() {
     assert_eq(first.status, 200);
     assert_eq(first.body, read_bytes(file).unwrap());
     assert_eq(first.header("content-type"), Some("application/vnd.rapidkoi.bundle"));
-    // Repacked: the next request gets the new bytes, with no restart.
+    // After a repack the next request gets the new bytes, with no restart.
     bundle_file("serve-current", "1.1.0");
     assert_eq(handle(file, 8000, request("GET", BUNDLE_PATH)).body, read_bytes(file).unwrap());
     fs.remove_file(file).unwrap();
@@ -135,9 +135,9 @@ fun a_site_serves_its_key_index_and_builds() {
         get("/.well-known/rapidkoi/{build}").header("content-type"),
         Some("application/vnd.rapidkoi.bundle"),
     );
-    // A well-formed name that isn't there.
+    // A well-formed name that isn't there is simply not found.
     assert_eq(get("/.well-known/rapidkoi/builds/{times("cd", 32)}.rkb").status, 404);
-    // Nothing else reaches the disk.
+    // Any other name is refused before it reaches the disk.
     assert_eq(get("/.well-known/rapidkoi/builds/{times("AB", 32)}.rkb").status, 404);
     assert_eq(get("/.well-known/rapidkoi/builds/../key").status, 404);
     assert_eq(get("/.well-known/rapidkoi/builds/{times("ab", 31)}/..x.rkb").status, 404);
@@ -168,7 +168,7 @@ fun times(s: string, n: i64): string {
 
 @test
 fun a_site_answers_every_other_path_with_its_landing_page() {
-    // PRP-036: every link to the app lands somewhere in a browser.
+    // Every link to the app lands somewhere when opened in a browser.
     let (dir, build) = site_dir("site-landing");
     write_file("{dir}/index.html", "<!doctype html><title>Notes</title>").unwrap();
     for path of ["/", "/@1.0.0", "/anything/else"] {
