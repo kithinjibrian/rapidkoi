@@ -1,6 +1,6 @@
-// What the new tab reads (PRP-030): your pins and where you left off, as
-// Rapidkoi answers them, and what open_pin and continue open. Pure apart
-// from fixture guests; no display.
+// What the new tab reads: your pins, where you left off, recent places, the
+// previous session and notifications, as Rapidkoi answers them, and what
+// each one opens. Pure apart from fixture guests; no display.
 import rapidkoi.guest.home {
     place_of,
     pins_of,
@@ -64,7 +64,7 @@ fun pins_are_listed_in_order_without_paths() {
     assert_eq(
         pins_of(m),
         Value.Array([
-            // PRP-060: an icon is named for Rapidkoi to draw (`icon:`), never sent as bytes.
+            // An icon is named for Rapidkoi to draw (`icon:`), never sent as bytes.
             kv([
                 ("name", t("Quote")),
                 ("place", t("quote.dafifi.net")),
@@ -88,7 +88,7 @@ fun at_most_64_pins_are_listed() {
 
 @test
 fun left_off_and_continue_answer_from_the_newest_place() {
-    // DECISION-044: kept for contract 11 apps, from your recent places.
+    // Left off and Continue still answer, now from your recent places.
     let engine = Engine.new();
     let m = step(with_pages(engine, [app(engine, "notes")]), Msg.NewTab);
     let notes = kv([
@@ -105,7 +105,8 @@ fun left_off_and_continue_answer_from_the_newest_place() {
 
 @test
 fun recent_answers_newest_first_and_opens_a_place() {
-    // PRP-062: at most 64, each with its icon to show, its address, and when; no folders.
+    // At most 64, each with its icon, its address and when it was seen, but
+    // never its path on disk.
     let engine = Engine.new();
     let m = step(
         step(with_pages(engine, [app(engine, "notes"), app(engine, "quote")]), Msg.Select(1)),
@@ -123,7 +124,7 @@ fun recent_answers_newest_first_and_opens_a_place() {
                         ("icon", t("icon:quote.wasm")),
                         ("address", t("quote.wasm")),
                         ("seen", Value.int(m.recent.places[0].seen)),
-                        // No colour named: the palette's, by its name (PRP-063).
+                        // An app that names no colour gets the palette's colour for its name.
                         ("colors", kv([("primary", t(publisher_colour(m.theme, "quote".to_bytes())))])),
                     ]),
                     kv([
@@ -162,7 +163,7 @@ fun open_pin_is_checked_against_the_pins_now() {
 
 @test
 fun the_last_session_is_its_size_and_its_apps() {
-    // PRP-035: what "Restore previous session" will bring back.
+    // What "Restore previous session" will bring back.
     let tab = fun(path: string, instance: string) = OpenTab {
         link: [],
         path: path,
@@ -192,7 +193,7 @@ fun the_last_session_is_its_size_and_its_apps() {
     };
     assert_eq(
         session_of(m),
-        // PRP-060: each app once, by its name (its place when the session didn't keep one) and its icon.
+        // Each app once, by its name (its place when the session kept none) and its icon.
         kv([
             ("count", Value.int(3)),
             (
@@ -209,7 +210,6 @@ fun the_last_session_is_its_size_and_its_apps() {
 
 @test
 fun the_session_saved_keeps_each_app_s_name_and_icon_once() {
-    // PRP-060: what the new tab's Restore will show, kept as the session's apps.
     let engine = Engine.new();
     let notes = AppPage { icon: Some([1, 2]), ..app(engine, "notes") };
     let m = with_pages(engine, [notes, app(engine, "quote"), notes]);
@@ -221,7 +221,7 @@ fun the_session_saved_keeps_each_app_s_name_and_icon_once() {
 
 @test
 fun recent_lists_each_app_once_by_its_newest_place() {
-    // The owner, 2026-11-02: "only one app can be in recents".
+    // Otherwise one app's places could fill every card on the new tab.
     let place = fun(address: string, path: string, name: string, seen: i64) = Place {
         address: address,
         path: path,
@@ -265,7 +265,6 @@ fun recent_lists_each_app_once_by_its_newest_place() {
 
 @test
 fun a_place_carries_its_app_s_primary_colour() {
-    // PRP-063: the colour the app names, kept with its recent places.
     let p = Place {
         address: "notes.wasm",
         path: "notes.wasm",
@@ -290,7 +289,7 @@ fun a_place_carries_its_app_s_primary_colour() {
 
 @test
 fun a_built_in_app_s_place_shows_no_address() {
-    // `builtin:settings` is no address a person types (the owner, 2026-11-02).
+    // `builtin:settings` isn't an address anyone types, so none is shown.
     let p = Place {
         address: "builtin:settings",
         path: "builtin:settings",
@@ -309,7 +308,7 @@ fun a_built_in_app_s_place_shows_no_address() {
 
 @test
 fun a_notification_is_answered_with_its_app_s_name_and_icon_never_its_path() {
-    // PRP-065: Rapidkoi's name and icon for the app that sent it.
+    // The name and icon are Rapidkoi's record of the app that sent it.
     let note = Notification {
         id: 0,
         kind: Kind.App,
@@ -351,7 +350,8 @@ fun a_notification_is_answered_with_its_app_s_name_and_icon_never_its_path() {
 
 @test
 fun all_apps_is_never_in_the_session_saved() {
-    // PRP-067 (the owner, 2026-11-03): Restore never brings All apps back.
+    // All apps is where you find apps, not something you were doing, so
+    // Restore never brings it back.
     let engine = Engine.new();
     let all = AppPage { path: "builtin:allapps", ..app(engine, "All apps") };
     let m = with_pages(engine, [app(engine, "notes"), all]);

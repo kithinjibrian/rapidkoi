@@ -64,7 +64,7 @@ fun reloaded(m: Model): Model {
     settle(next, cmd, update)
 }
 
-/** What the trust marker says for the current app (its hover text in the address box, PRP-025). */
+/** Whether the trust marker's hover text in the address box reads `s` for the current app. */
 fun marks(m: Model, s: string): bool = match page_of(m) {
     App(p) => marker_note(p, file_of(p.path)) == s,
     Home => false,
@@ -127,20 +127,21 @@ fun a_new_key_without_a_trail_asks_first() {
     assert_eq(click(view(asked), "Open my version"), Ok(Msg.KeepMine));
     let kept = step(asked, Msg.KeepMine);
     assert_eq(marks(kept, "localhost:18743 · verified (development)"), true);
-    // Opened again after its tab closed (nothing open to keep): keeping
-    // closes that tab. While it's open, opening it shows its tab (PRP-026).
+    // Opened again after its tab closed, there is nothing open to keep, so
+    // keeping your version closes the asking tab. While it's open, opening it
+    // only shows its tab.
     let closed = step(kept, Msg.CloseTab(kept.current.unwrap()));
     let new_tab = opening(closed, "rapidkoi://localhost:18743");
     assert_eq((new_tab.tabs.len, click(view(new_tab), "Don't open it")), (1, Ok(Msg.KeepMine)));
     assert_eq(step(new_tab, Msg.KeepMine).tabs.len, 0);
-    // Asked again; this time, a separate app.
+    // Asked again, this time opened as a separate app.
     let again = reloaded(kept);
     assert_eq(click(view(again), "Open as a separate app"), Ok(Msg.SeparateApp));
-    // PRP-049: named first; your version stays, and the new one gets its own tab.
+    // A separate app is named before it opens.
     let naming = step(again, Msg.SeparateApp);
     assert(naming.naming.is_some());
     let other = step(step(naming, Msg.NameSeparate("Other")), Msg.ConfirmSeparate);
-    // In place (the owner, 2026-10-30): the new app takes the window.
+    // The new app takes this tab, and your version closes as any app does.
     assert_eq(other.tabs.len, 1);
     assert_eq(marks(other, "localhost:18743 · verified (development) · new publisher"), true);
     match page_of(other) {
@@ -168,7 +169,7 @@ fun a_signed_file_is_not_confirmed_until_its_key_is_trusted() {
 
 @test
 fun what_gio_hands_over_opens_as_typed() {
-    // kivuli 0.61's on_open: GIO gives an address's bare host a trailing /.
+    // GIO adds a trailing / to an address that is only a host.
     assert_eq(from_outside("rapidkoi://notes.dafifi.net/"), "rapidkoi://notes.dafifi.net");
     assert_eq(from_outside("https://notes.dafifi.net/"), "https://notes.dafifi.net");
     assert_eq(from_outside("rapidkoi://localhost:8000/"), "rapidkoi://localhost:8000");
@@ -182,14 +183,14 @@ fun what_gio_hands_over_opens_as_typed() {
 
 @test
 fun a_launch_opens_what_it_names_in_the_running_window() {
-    // A second ./main hands its items to the first (kivuli 0.61, DECISION-014).
+    // A second ./main hands what it was asked to open to the running one.
     fs.make_dirs("test/tmp/launched").unwrap();
     let path = "{env.current_dir().unwrap()}/test/tmp/launched/counting.wasm";
     write_counting(path);
     let (m, _) = update(with_pages(Engine.new(), []), Msg.Launched([path]));
     assert_eq(m.tabs.len, 1);
     assert(texts(view(m)).any(fun(x: string) = x == "Count: 0"));
-    // The same again is shown, not started twice (one tab per app).
+    // The same app again is shown, not started twice: one tab per app.
     let (again, _) = update(m, Msg.Launched([path]));
     assert_eq(again.tabs.len, 1);
     clean("test/tmp/launched");

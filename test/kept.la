@@ -1,6 +1,7 @@
-// The kept copy of a signed app (PRP-043): its site's key, index and one
-// build, read back through the same checks as a live site. Sites are
-// published into test/tmp/ and never served here. Writes only under test/tmp/.
+// The kept copy of a signed app: its site's key, index and one build, read
+// back through the same checks as a live site; eviction; and moving a copy
+// kept in the older one-per-host layout to its app. Sites are published
+// into test/tmp/ and never served here. Writes only under test/tmp/.
 import rapidkoi.data.kept {
     Meta,
     kept_for,
@@ -23,7 +24,7 @@ import std.crypto { sha256, equal };
 import std.env;
 import std.fs;
 
-/** The first keys of two apps at one address (PRP-049). */
+/** The first keys of two apps at one address. */
 const ALICE: u8[] = [1; 32];
 const BOB: u8[] = [2; 32];
 
@@ -44,7 +45,7 @@ fun folder(name: string): Store {
     store_at(dir)
 }
 
-/** A site for `host`, published with the counting fixture into test/tmp/kept-site-NAME. */
+/** A site for `host`, published with the counting stand-in into test/tmp/kept-site-NAME. */
 fun published(name: string, host: string): string {
     let dir = "{env.current_dir().unwrap()}/test/tmp/kept-site-{name}";
     clean(dir);
@@ -173,7 +174,7 @@ fun remove_takes_it_all_and_size_counts_it() {
     assert_eq(size_of(k), 105);
     remove(k).unwrap();
     assert((!has(k), fs.exists(k.dir)) == (true, false));
-    // Nothing there is nothing to do.
+    // Removing a copy that isn't there succeeds and does nothing.
     remove(k).unwrap();
     clean(s.dir);
 }
@@ -195,7 +196,7 @@ fun eviction_goes_oldest_first_and_never_takes_a_pin() {
     kept_of(s, "a", 1000, 1);
     kept_of(s, "b", 1000, 2);
     kept_of(s, "c", 1000, 3);
-    // Over 2500: the least recently opened unpinned one goes, and no more.
+    // Over 2500 bytes, the least recently opened unpinned copy goes, and no more.
     assert_eq(evict(s, [kept_for(s, "a", ALICE)], 2500), Ok(1));
     assert(
         (
@@ -204,7 +205,7 @@ fun eviction_goes_oldest_first_and_never_takes_a_pin() {
             has(kept_for(s, "c", ALICE)),
         ) == (true, false, true),
     );
-    // Under any limit, a pinned app stays.
+    // However low the limit, a pinned app's copy stays.
     assert_eq(evict(s, [kept_for(s, "a", ALICE)], 10), Ok(1));
     assert((has(kept_for(s, "a", ALICE)), has(kept_for(s, "c", ALICE))) == (true, false));
     clean(s.dir);
@@ -218,7 +219,7 @@ fun nothing_kept_is_nothing_to_evict() {
 
 @test
 fun two_apps_at_one_address_keep_their_own_copies() {
-    // PRP-049: a copy per app, its host and first key.
+    // Each app has its own copy, found by its host and first key.
     let s = folder("two");
     keep(kept_for(s, "notes.dafifi.net", ALICE), [1], [1], [1]).unwrap();
     keep(kept_for(s, "notes.dafifi.net", BOB), [2], [2], [2]).unwrap();
@@ -241,7 +242,7 @@ fun a_copy_kept_per_host_goes_to_the_app_whose_key_signed_it() {
         files(old_for(s, "localhost:18807")),
         None,
     ).unwrap().0.trust.key;
-    // Another app's keys: it stays where it is.
+    // Offered to an app whose keys didn't sign it, the copy stays where it is.
     adopt(s, "localhost:18807", BOB, [BOB]);
     assert(
         (has(old_for(s, "localhost:18807")), has(kept_for(s, "localhost:18807", BOB))) == (

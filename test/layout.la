@@ -1,6 +1,5 @@
-// The frame (PRP-014, PRP-015, PRP-023): the header bar with the address
-// box, the sidebar with the apps, and the content area showing the current
-// app. No display.
+// The frame: the header bar with the address box, the sidebar with the
+// apps, and the content area showing the current app. No display.
 import rapidkoi.shell { start, update, view };
 import rapidkoi.window.window { Notice, Model, with_pages };
 import rapidkoi.ui.layout;
@@ -30,13 +29,14 @@ fun busy(): Model {
 
 @test
 fun a_fresh_window_shows_only_the_new_tab() {
-    // The empty tab runs the new-tab app (PRP-027): its screen is the page.
+    // The empty tab runs the built-in New tab app, whose screen is the page.
     let (m, _) = start(["main"], None);
-    // With nothing remembered it draws only its wordmark, a picture (PRP-065).
+    // With nothing remembered it draws only its wordmark, a picture with no text.
     let page = texts(newtab_view(m));
-    // The frame's only other texts are its cards', built while closed: ⚙
-    // for the new tab (PRP-031; its icon, not its initial, since PRP-060),
-    // ☰'s (PRP-038) and the bell's (PRP-066): the bar's end is packed from its far end.
+    // The frame's only other texts are its cards', which are built even while
+    // closed: ⚙'s for the new tab (its button shows the app's icon, not an
+    // initial), ☰'s and the bell's. kivuli packs the bar's end outermost
+    // first, so they come in this order.
     assert_eq(
         texts(layout.view(m)),
         page + [
@@ -58,11 +58,9 @@ fun a_fresh_window_shows_only_the_new_tab() {
 @test
 fun the_sidebar_and_the_notice_bar_above_the_page() {
     let v = layout.view(busy());
-    // The notice bar shows it now (PRP-051).
     assert(texts(v).any(fun(s: string) = s == "Something happened"));
-    // The sidebar (PRP-023): its apps and +. The current app, a, also has
-    // its pill in the header's strip, with a menu of its own (PRP-033), so
-    // the dock's menu is picked on b.
+    // The current app, a, also has a pill with its own menu in the header's
+    // strip, so the sidebar's menu is picked on b, which appears only once.
     assert_eq(click(v, "Add a tab"), Ok(Msg.NewTab));
     assert_eq(pick(v, "b", "Close"), Ok(Msg.OnTab(1, TabAction.Close)));
 }
@@ -107,7 +105,8 @@ fun scrolled<M>(v: View<M>): bool = match v {
 
 @test
 fun a_running_app_gets_the_area_and_rapidkoi_s_own_screens_scroll() {
-    // PRP-046: apps lay themselves out; Rapidkoi never scrolls their page.
+    // Apps lay themselves out, so Rapidkoi never scrolls their page; only its
+    // own screens, such as a stopped app's, scroll.
     let running = busy();
     assert_eq(scrolled(layout.content_area(running)), false);
     let engine = Engine.new();
@@ -119,7 +118,7 @@ fun a_running_app_gets_the_area_and_rapidkoi_s_own_screens_scroll() {
 
 @test
 fun an_app_in_development_shows_where_it_overflows_and_a_published_one_doesn_t() {
-    // PRP-046 with kivuli 0.58: a file's app is in development.
+    // An app opened from a file is in development, so its overflow is shown.
     let m = busy();
     let id = m.current.unwrap_or(-1);
     let (told, _) = update(m, Msg.Overflowed(id, 0, 42));

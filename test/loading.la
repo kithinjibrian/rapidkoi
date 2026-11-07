@@ -1,8 +1,7 @@
-// Loading in the background (PRP-008), mostly pure: an address opens a
-// loading tab and a task; results are handed to `update` by hand, so
-// stale ones, a changed snapshot and refusals need no network. The end to
-// end case runs the task over a real local socket. Writes only under
-// test/tmp/.
+// Loading in the background: an address opens a loading tab and a task.
+// Results are handed to `update` by hand, so stale ones and refusals need no
+// network; the changed snapshot and end-to-end cases run the task over a
+// real local socket. Writes only under test/tmp/.
 import rapidkoi.shell { start, update, subscriptions };
 import rapidkoi.ui.layout { view };
 import rapidkoi.window.actions { Msg };
@@ -26,7 +25,7 @@ const ADDRESS: string = "rapidkoi://localhost:18771";
 
 fun shows(m: Model, s: string): bool = texts(view(m)).any(fun(x: string) = x == s);
 
-/** What the trust marker says for the current app (its hover text in the address box, PRP-025). */
+/** Whether the current app's trust marker, as its tooltip in the address box words it, reads `s`. */
 fun marks(m: Model, s: string): bool = match page_of(m) {
     App(p) => marker_note(p, file_of(p.path)) == s,
     Home => false,
@@ -105,11 +104,11 @@ fun the_spinner_turns_and_the_time_shows_after_3_s() {
 fun everything_else_works_while_it_loads() {
     let (m, _) = opening();
     let home = step(m, Msg.Home);
-    // An empty tab beside the loading one (PRP-024).
+    // Home opens an empty tab beside the loading one.
     assert_eq((home.blanks.len, home.tabs.len), (1, 1));
     let back = step(home, Msg.Select(m.tabs[0].id));
     assert_eq(loading(back), true);
-    // Another address (the same one would switch to its tab, PRP-026).
+    // Another address loads in its own tab; the same one would switch to its tab.
     let (more, cmd) = update(
         Model { draft: "rapidkoi://localhost:18774", ..step(back, Msg.NewTab) },
         Msg.Go,
@@ -122,10 +121,10 @@ fun a_stale_result_changes_nothing() {
     let (m, cmd) = opening();
     let id = m.tabs[0].id;
     let n = number(cmd);
-    // An older load number: ignored.
+    // A result for an older load number is ignored.
     let older = step(m, Msg.Fetched(id, n - 1, Fetched.Unsigned("localhost:18771", plain())));
     assert_eq(loading(older), true);
-    // A closed tab: ignored.
+    // So is a result for a tab that has closed.
     let closed = step(m, Msg.CloseTab(id));
     let late = step(closed, Msg.Fetched(id, n, Fetched.Unsigned("localhost:18771", plain())));
     assert_eq(late.tabs.len, 0);
@@ -217,7 +216,7 @@ fun site(port: i64): string {
 fun a_changed_snapshot_loads_again_once_then_says_so() {
     let dir = site(18772);
     let (home, _) = start(["./main"], None);
-    // One tab per app (PRP-026): the same site can't load in two tabs, so
+    // An app has one tab, so the same site can't load in two tabs: instead
     // the load's task runs twice from one (empty) snapshot. The first result
     // records the key in the keyring every copy of the model shares; the
     // second then arrives at the load still waiting, its snapshot stale.
@@ -240,7 +239,7 @@ fun a_changed_snapshot_loads_again_once_then_says_so() {
         },
         true,
     );
-    // Stale a second time (a hand-made stale result): the page says so.
+    // Stale a second time (a hand-made stale result), the page says so.
     let id = b.tabs[0].id;
     let stale = match second {
         Fetched(_, _, f) => f,
@@ -248,7 +247,7 @@ fun a_changed_snapshot_loads_again_once_then_says_so() {
     };
     let c = step(b, Msg.Fetched(id, number(again), stale));
     assert_eq(shows(c, "Trust for localhost:18772 changed while it loaded; try again"), true);
-    // The re-load itself, run, opens it verified.
+    // Run for real, the re-load opens it verified.
     let settled = settle(b, again, update);
     assert_eq(marks(settled, "localhost:18772 · verified (development)"), true);
     clean(dir);

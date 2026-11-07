@@ -1,6 +1,6 @@
-// Opening signed apps from their kept copies (PRP-043), through the window
-// with no display: sites published into test/tmp/ and served on local
-// sockets, one port per test; a port nothing serves stands in for offline.
+// Opening signed apps from their kept copies, through the window with no
+// display. Sites are published into test/tmp/ and served on local sockets,
+// one port per test; a port nothing serves stands in for being offline.
 import rapidkoi.window.window { Model };
 import rapidkoi.ui.layout { view };
 import rapidkoi.window.actions { Msg };
@@ -33,7 +33,7 @@ fun offline_a_kept_app_opens_and_says_it_wasnt_checked() {
     let s = folder("offline");
     let dir = site(18811, "1.0.0");
     kept_by_hand(s, dir, 18811);
-    // Nothing serves 18811.
+    // Nothing serves 18811, so the site looks offline.
     let m = started(s, ["./main", "rapidkoi://localhost:18811"]);
     assert(shows(m, "Count: 0"));
     assert_eq(reached(m), Some(false));
@@ -49,7 +49,7 @@ fun the_first_open_keeps_it_and_the_next_opens_from_it() {
     assert((shows(first, "Count: 0"), kept_count(s) == 1) == (true, true));
     let again = started(s, ["./main", "rapidkoi://localhost:18812"]);
     assert(shows(again, "Count: 0"));
-    // Opened from the copy, then checked against the live site.
+    // It opened from the copy, then was checked against the live site.
     assert_eq(reached(again), Some(true));
     done(s, dir);
 }
@@ -61,10 +61,10 @@ fun a_newer_version_is_used_from_the_next_open_silently() {
     served(dir, 18813);
     started(s, ["./main", "rapidkoi://localhost:18813"]);
     republish(dir, 18813, "2.0.0");
-    // This open runs the kept 1.0.0; its check keeps 2.0.0 for next time.
+    // This open runs the kept 1.0.0, and its check keeps 2.0.0 for next time.
     let second = started(s, ["./main", "rapidkoi://localhost:18813"]);
     assert_eq((version(second), said(second)), ("1.0.0", None));
-    // A routine update changes nothing for the person: no notice.
+    // A routine update needs nothing from you, so it raises no notice.
     let third = started(s, ["./main", "rapidkoi://localhost:18813"]);
     assert_eq((version(third), said(third)), ("2.0.0", None));
     done(s, dir);
@@ -119,7 +119,7 @@ fun a_link_to_another_version_runs_it_without_keeping_it() {
     started(s, ["./main", "rapidkoi://localhost:18817"]);
     let m = started(s, ["./main", "rapidkoi://localhost:18817/@1.0.0"]);
     assert_eq(version(m), "1.0.0");
-    // The copy is still the current version.
+    // The kept copy is still the current version.
     assert_eq(version(started(s, ["./main", "rapidkoi://localhost:18817"])), "2.0.0");
     done(s, dir);
 }
@@ -127,7 +127,7 @@ fun a_link_to_another_version_runs_it_without_keeping_it() {
 @test
 fun offline_a_link_to_another_version_opens_the_kept_one_with_a_notice() {
     let s = folder("link-offline");
-    // The site lists 0.9.0 and 1.0.0; only 1.0.0, the current one, is kept.
+    // The site lists 0.9.0 and 1.0.0, and only the current one, 1.0.0, is kept.
     let dir = site(18818, "0.9.0");
     let builds = "{dir}/site/.well-known/rapidkoi/builds";
     let before = fs.list_dir(builds).unwrap();
@@ -192,7 +192,7 @@ fun the_data_page_counts_the_kept_app() {
     done(s, dir);
 }
 
-/** The upgrade button's tooltip, which also finds it (PRP-044). */
+/** The upgrade button's tooltip, which is also how `click` finds the button. */
 const UPGRADE: string = "A new version of this app is available: upgrade";
 
 fun offers(m: Model): bool = click(view(m), UPGRADE).is_ok();
@@ -207,7 +207,7 @@ fun a_kept_newer_version_offers_the_upgrade_which_carries_the_state() {
     let first = started(s, ["./main", "rapidkoi://localhost:18822"]);
     assert(!offers(first));
     republish(dir, 18822, "2.0.0");
-    // Opened from the kept 1.0.0; its check keeps 2.0.0 and offers it.
+    // It opens from the kept 1.0.0, and its check keeps 2.0.0 and offers it.
     let ready = started(s, ["./main", "rapidkoi://localhost:18822"]);
     assert_eq((version(ready), newer(ready)), ("1.0.0", Some("2.0.0")));
     assert_eq(click(view(ready), UPGRADE), Ok(Msg.Reload));
@@ -225,7 +225,7 @@ fun up_to_date_or_offline_offers_nothing() {
     let dir = site(18823, "1.0.0");
     served(dir, 18823);
     started(s, ["./main", "rapidkoi://localhost:18823"]);
-    // From the copy, checked, and still current.
+    // It opens from the copy, is checked, and is still current.
     assert(!offers(started(s, ["./main", "rapidkoi://localhost:18823"])));
     done(s, dir);
     let t = folder("no-upgrade-offline");
@@ -242,7 +242,7 @@ fun every_window_of_the_app_on_the_old_version_offers_it() {
     served(dir, 18825);
     started(s, ["./main", "rapidkoi://localhost:18825"]);
     let opened = started(s, ["./main", "rapidkoi://localhost:18825"]);
-    // A second window, then 2.0.0 published, then a check from the first.
+    // Open a second window, publish 2.0.0, then check from the first window only.
     let two = step(opened, Msg.NewInstance);
     republish(dir, 18825, "2.0.0");
     let checked = step(two, Msg.CheckForUpdates(0));
@@ -258,7 +258,7 @@ fun an_open_app_is_checked_while_it_stays_open() {
     let s = folder("periodic");
     let dir = site(18826, "1.0.0");
     served(dir, 18826);
-    // Opened from the site: nothing to check yet.
+    // Opened straight from the site, there is nothing to check yet.
     let m = started(s, ["./main", "rapidkoi://localhost:18826"]);
     republish(dir, 18826, "2.0.0");
     let checked = step(m, Msg.CheckForUpdates(0));
@@ -269,7 +269,7 @@ fun an_open_app_is_checked_while_it_stays_open() {
 
 @test
 fun an_open_app_is_checked_when_the_window_comes_back_to_the_front() {
-    // kivuli 0.56 (DECISION-054): back to the front checks; going behind doesn't.
+    // Coming back to the front checks for a new version; going behind doesn't.
     let s = folder("window-front");
     let dir = site(18828, "1.0.0");
     served(dir, 18828);
