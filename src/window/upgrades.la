@@ -1,13 +1,11 @@
 /**
- * An app's windows all run one version (PRP-048): they share the app's
+ * Keeps all of an app's windows on one version: they share the app's
  * database, and two versions can disagree about its shape. Upgrading or
  * reloading one window moves every window of the app once the new version
  * is ready (`landed`, `follow`), or none when it can't be loaded; a second
- * one waits (`upgrading`); and a new window of an app already open runs
- * the version open (`adopted`). Calls guests only to start them.
- *
- * Depends on: window.window, window.apps, window.tabs, guest.running
- * Used by: window.navigate, net.loads
+ * upgrade waits while one is under way (`upgrading`); and a new window of
+ * an app already open runs the version that's open (`adopted`). It calls
+ * guests only to start and close them.
  */
 import window.window { Model, Notice, with_tab, same_app };
 import window.notices { couldnt_reload, started_over, tab_loaded };
@@ -16,11 +14,8 @@ import window.tabs { AppPage, Tab, ran, close_page, state_of, state_version_of }
 import guest.running { start };
 
 /**
- * Whether app `path` is being upgraded or reloaded: one of its windows
- * loads, or asks about a changed key, with its running page kept.
- *
- * Example:
- *     upgrading(m, "rapidkoi://notes.dafifi.net")
+ * Whether app `path` is being upgraded or reloaded: one of its windows is
+ * loading, or asking about a changed key, with its running page kept.
  */
 fun upgrading(m: Model, path: string): bool = m.tabs.any(fun(t: Tab) = same_app(
     t.page.path,
@@ -32,18 +27,15 @@ fun upgrading(m: Model, path: string): bool = m.tabs.any(fun(t: Tab) = same_app(
 });
 
 /**
- * Puts an upgrade's or reload's new page in tab `id`, all or nothing:
- * running, the pages it replaces close and every other window of the app
- * moves onto it (`follow`); stopped or refused, the tab gets its running
- * page back and the notice says why. A changed key asks first, the
- * running page kept. With nothing kept, the page simply goes in.
+ * Puts an upgrade's or reload's new page in tab `id`, all or nothing. If
+ * it runs, the pages it replaces close and every other window of the app
+ * moves onto it (`follow`). If it stopped or was refused, the tab gets its
+ * running page back and the notice says why. A changed key asks you first,
+ * with the running page kept. With nothing kept, the page simply goes in.
  *
  * @param kept the pages the new one replaces (`Pending.kept`)
  * @param notice what the new page's own start said
- * @returns the window, and its notice
- *
- * Example:
- *     landed(m, id, [running], page, None)
+ * @returns the window, and the notice to show
  */
 fun landed(
     m: Model,
@@ -60,7 +52,8 @@ fun landed(
         Refused(why) => Some(why),
         _ => None,
     };
-    // Only a running window is worth keeping: a stopped one shows the new failure.
+    // Only a running window is worth going back to. If it had stopped, the
+    // new failure is shown instead.
     let was_running = match kept[0].screen {
         Running(_, _, _) => true,
         _ => false,
@@ -80,7 +73,7 @@ fun landed(
     for k of kept {
         close_page(k);
     }
-    // A new version runs: the tab's old notice goes (PRP-051).
+    // A new version runs, so the tab's old notice, about the old one, goes.
     let (moved, over) = follow(tab_loaded(with_tab(m, id, fun(_: AppPage) = page), id), id);
     (moved, if over && notice.is_none() { Some(started_over(page.name)) } else { notice })
 }
@@ -89,13 +82,11 @@ fun landed(
  * Moves every other window of tab `id`'s app onto the program tab `id`
  * now runs, each keeping its state, instance, name and fields; one whose
  * state's shape changed starts fresh. Windows still loading take the
- * running program when they arrive (`adopted`); one asking about a
- * changed key, or another publisher's (a separate app), stays.
+ * running program when they arrive (`adopted`). A window asking about a
+ * changed key stays as it is, and so does another publisher's, which is a
+ * separate app.
  *
  * @returns the window, and whether any window's state started over
- *
- * Example:
- *     follow(m, id)
  */
 fun follow(m: Model, id: i64): (Model, bool) {
     let mut p: Option<AppPage> = None;
@@ -129,8 +120,8 @@ fun follow(m: Model, id: i64): (Model, bool) {
 }
 
 /**
- * Window `old` started on `now`'s program: its state carried when its
- * shape matches, else fresh.
+ * Starts window `old` again on `now`'s program, carrying its state when
+ * the state's shape matches and starting fresh otherwise.
  *
  * @returns the page, and whether a state had to be dropped
  */
@@ -146,7 +137,7 @@ fun moved_onto(now: AppPage, old: AppPage): (AppPage, bool) {
         title: None,
         load: 0,
         in_flight: 0,
-        // A fresh start names no fields until the app says.
+        // A fresh start names no fields until the app gives it a link.
         link: if carried { old.link } else { [] },
         fields: [],
         ..now,
@@ -158,13 +149,11 @@ fun moved_onto(now: AppPage, old: AppPage): (AppPage, bool) {
 }
 
 /**
- * A page just loaded for tab `id` with nothing to replace (a link's new
- * window, a restored one): when another window of its app runs, the
- * version that runs, started fresh with `fields`, in place of the one
- * loaded. A newer one loaded is then offered by the check that follows.
- *
- * Example:
- *     adopted(m, id, fresh, [("count", "3")])
+ * Returns the page to put in tab `id` after one loaded there with nothing
+ * to replace, such as a link's new window or a restored one. When another
+ * window of its app is running, that version is started fresh with
+ * `fields` in place of the one loaded; a newer version just loaded is then
+ * offered by the check that follows.
  */
 fun adopted(m: Model, id: i64, fresh: AppPage, fields: (string, string)[]): AppPage {
     for t of m.tabs {

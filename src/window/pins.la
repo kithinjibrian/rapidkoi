@@ -1,11 +1,10 @@
 /**
- * Pins and Forget (moved unchanged from `window.la`, PRP-035, for its
- * size): pinning and unpinning the current app, whether an app is pinned,
- * and forgetting the current app. Each acts on one app: at an address
- * with several, the one with that first key (PRP-049).
+ * Pins and Forget: pinning and unpinning the current app, whether an app
+ * is pinned, forgetting an app, and its Show in Recent switch. Each acts on
+ * one app: at an address with several, the one with that first key.
  *
- * Depends on: std.crypto, window.window, window.tabs
- * Used by: shell, ui.addressbox
+ * Removing a forgotten app's saved state is `data.saving`, and its
+ * database and kept copy are removed by whoever asked to forget it.
  */
 import std.crypto { equal };
 import window.window { Model, page_of, close };
@@ -18,11 +17,9 @@ import people.people { with_shown_in_recent };
 
 /**
  * Forgets the current app: closes its tab, unpins it, drops its recent
- * places (PRP-062), notifications (PRP-065) and its entry in your apps (PRP-067), and closes the panel. `saving` then saves both; the app's trusted key stays,
- * so a swapped key still asks first (PRP-007).
- *
- * Example:
- *     forget(m)
+ * places, notifications, widgets and its entry in your apps, and closes the
+ * panel. The app's trusted key stays, so if its key is ever swapped, you're
+ * still asked first.
  */
 fun forget(m: Model): Model = match (m.current, page_of(m)) {
     (Some(id), App(a)) => forget_of(close(m, id), a),
@@ -30,35 +27,25 @@ fun forget(m: Model): Model = match (m.current, page_of(m)) {
 };
 
 /**
- * Forgets app page `a`'s pin, places, notifications and place in your apps,
- * open or not (PRP-072: App info); its tabs are the caller's.
- *
- * Example:
- *     forget_of(m, info.page)
+ * Forgets app page `a`'s pin, places, notifications, widgets and place in
+ * your apps, whether it's open or not, and closes the panel and any
+ * question. Closing its tabs is the caller's.
  */
 fun forget_of(m: Model, a: AppPage): Model = Model {
     pinned: m.pinned.filter(fun(p: Pin) = !pins_app(p, a.path, origin_of(a))),
-    // Its places go too (PRP-062).
     recent: forget_app(m.recent, a.path, origin_of(a)),
-    // And its notifications (PRP-065).
     notifications: forget_notifications(m.notifications, a.path, origin_of(a)),
-    // And its widgets (PRP-073).
     widgets: forget_widgets(m.widgets, a.path, origin_of(a)),
-    // And it's no longer one of your apps (PRP-067).
     apps: forgotten(m.apps, a.path, origin_of(a)),
     panel: None,
     confirm: None,
     ..m,
 };
 
-/**
- * Pins the current app, or unpins it if it's pinned (☆ in the bar).
- *
- * Example:
- *     toggle_pin(m)
- */
+/** Pins the current app, or unpins it if it's pinned (☆ in the bar). */
 fun toggle_pin(m: Model): Model = match page_of(m) {
-    // All apps is the dock's own button, never pinned (PRP-067).
+    // All apps already has its own button at the end of the dock, so a pin
+    // would show it twice.
     App(a) if a.path == "builtin:allapps" => m,
     App(a) if is_pinned(m, a.path, origin_of(a)) => Model {
         pinned: m.pinned.filter(fun(p: Pin) = !pins_app(p, a.path, origin_of(a))),
@@ -67,12 +54,7 @@ fun toggle_pin(m: Model): Model = match page_of(m) {
     _ => pin(m),
 };
 
-/**
- * Pins the current app, unless it's pinned already.
- *
- * Example:
- *     pin(m)
- */
+/** Pins the current app, unless it's pinned already. */
 fun pin(m: Model): Model = match page_of(m) {
     App(a) if !is_pinned(m, a.path, origin_of(a)) => {
         let mut more = m.pinned;
@@ -82,22 +64,14 @@ fun pin(m: Model): Model = match page_of(m) {
     _ => m,
 };
 
-/**
- * Says whether the app at `path` with first key `origin` is pinned.
- *
- * Example:
- *     is_pinned(m, "counter.wasm", None)
- */
+/** Says whether the app at `path` with first key `origin` is pinned. */
 fun is_pinned(m: Model, path: string, origin: Option<u8[]>): bool = m.pinned.any(
     fun(p: Pin) = pins_app(p, path, origin),
 );
 
 /**
- * Whether pin `p` is the app at `path` with first key `origin`: a pin
- * made before PRP-049, which names no key, is any app at its address.
- *
- * Example:
- *     pins_app(pin, "rapidkoi://notes.dafifi.net", Some(origin))
+ * Whether pin `p` is the app at `path` with first key `origin`. A pin that
+ * names no key, or no `origin`, matches any app at the address.
  */
 fun pins_app(p: Pin, path: string, origin: Option<u8[]>): bool = p.path == path && match (
     p.origin,
@@ -107,15 +81,13 @@ fun pins_app(p: Pin, path: string, origin: Option<u8[]>): bool = p.path == path 
     _ => true,
 };
 
-/** A page's app's first key, when it's signed (PRP-049). */
+/** A page's app's first key, when it's signed. */
 fun origin_of(a: AppPage): Option<u8[]> = a.trust.map(fun(t) = t.origin);
 
 /**
- * Turns "Show in Recent" on or off for an app (PRP-062): off, the places of
- * the app in front go at once, and none are kept until it's on again.
- *
- * Example:
- *     shown_in_recent(m, "notes.dafifi.net", false)
+ * Turns "Show in Recent" on or off for the app with this key. Turned off,
+ * the places of the app in front go at once, and none are kept until it's
+ * on again.
  */
 fun shown_in_recent(m: Model, key: string, on: bool): Model {
     let switched = with_shown_in_recent(m.people, key, on);

@@ -1,13 +1,11 @@
 /**
- * Recording recent places and your apps (PRP-067) as windows move (PRP-062), pure: given the window
- * before and after a message, the open windows it moved through. A window's
- * place is recorded when it first runs, when its address or title changes,
- * and when it leaves the front. Closing a window or replacing its app
- * records it where that happens (`window.window`, `window.navigate`,
- * `window.choosing`), so Forget can drop what it closes.
+ * Records recent places and your apps as windows move. Given the model
+ * before and after a message, it records the places the open windows moved
+ * through. A window's place is recorded when it first runs, when its
+ * address or title changes, and when it leaves the front. Pure.
  *
- * Depends on: window.window, window.tabs, window.recent, window.yourapps
- * Used by: data.saving
+ * Doesn't record a window that closes or whose app is replaced: that is
+ * done where it happens, so Forget can drop what it closes.
  */
 import window.window { Model };
 import window.tabs { Tab };
@@ -17,9 +15,6 @@ import window.yourapps { opened, app_of };
 /**
  * Returns `after` with the places its open windows moved through recorded,
  * the window in front last, so it's the newest.
- *
- * Example:
- *     noted(before, after)
  */
 fun noted(before: Model, after: Model): Model {
     let now = if after.now > before.now { after.now } else { before.now };
@@ -31,8 +26,8 @@ fun noted(before: Model, after: Model): Model {
     for t of ordered {
         if moved(before, after, t) {
             r = remember(r, after.people, t.page, now);
-            // One of your apps once it runs (PRP-067), Show in Recent or not: that
-            // switch is about places, not whether you have the app.
+            // An app becomes one of yours once it runs, whether or not Show in
+            // Recent is on: that switch is about places, not which apps you have.
             if running(t) {
                 a = opened(a, app_of(t.page, now));
             }
