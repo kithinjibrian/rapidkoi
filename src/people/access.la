@@ -11,6 +11,7 @@ import window.notices { for_tab, more_servers };
 import window.actions { Msg };
 import window.tabs { AppPage, Page };
 import window.window { Model, page_of, settings_page };
+import window.info { InfoPage };
 import people.people { Person, person, with_person, known, with_setting, app_key };
 import bundles.permissions { Setting, parse };
 import net.requests { allowed };
@@ -72,38 +73,40 @@ fun on_access(m: Model, server: string): Model = match settings_page(m) {
 };
 
 /**
- * Clears "New" for the app whose Access page was just left: the app in
- * front before the message.
+ * Clears "New" for the app whose servers page was just left, on the ⚙
+ * card or in App info.
  *
  * @param before the model before the message
  * @param after the model after it
  */
 fun looked(before: Model, after: Model): Model {
-    let was = match before.panel {
-        Some(Access) => true,
-        _ => false,
+    let was = servers_shown(before);
+    let still = servers_shown(after);
+    let left = match (was, still) {
+        (Some(a), Some(b)) if a.path == b.path && a.trust.map(fun(t) = t.origin) == b.trust.map(
+            fun(t) = t.origin,
+        ) => None,
+        (Some(a), _) => Some(a),
+        _ => None,
     };
-    let still = match after.panel {
-        Some(Access) => true,
-        _ => false,
-    };
-    if !was || still {
-        return after;
-    }
-    match page_of(before) {
-        App(p) => match p.trust {
-            Some(t) => {
-                let x = person(after.people, t.host, t.origin);
-                if x.fresh.len == 0 {
-                    return after;
-                }
-                Model { people: with_person(after.people, Person { fresh: [], ..x }), ..after }
+    match left.and_then(fun(p: AppPage) = p.trust) {
+        Some(t) => {
+            let x = person(after.people, t.host, t.origin);
+            if x.fresh.len == 0 {
+                return after;
             }
-            None => after,
-        },
-        _ => after,
+            Model { people: with_person(after.people, Person { fresh: [], ..x }), ..after }
+        }
+        None => after,
     }
 }
+
+/** The app whose servers page is showing: the ⚙ card's Servers, else App info's. */
+fun servers_shown(m: Model): Option<AppPage> = match (m.panel, m.info) {
+    (Some(Access), _) => settings_page(m),
+    (_, Some(i)) if i.at == InfoPage.Servers => Some(i.page),
+    _ => None,
+};
 
 /**
  * Notes the servers each signed app in a tab declares. On its first open

@@ -10,7 +10,8 @@
  * Doesn't decide which file a handle names: that's `window.handles`.
  */
 import std.fs;
-import std.crypto { sha256 };
+import std.crypto { sha256, random_bytes };
+import trust.keys { hex };
 import data.databases { Call, Queried, call };
 import guest.effectkinds { BatchStep, BlobRead };
 import guest.limits { MAX_BLOB };
@@ -74,16 +75,28 @@ fun save_back(db: string, path: string, handle: string, key: string, expected: u
     };
     // A file that is gone, too big to read, or different was changed by
     // something else, so saving over it would lose that change.
-    match whole(path) {
-        Ok(now) if sha256(now) == expected => {}
-        _ => {
-            return Filed.Failed(CHANGED);
-        }
+    if !unchanged(path, expected) {
+        return Filed.Failed(CHANGED);
     }
-    match write_safely(path, bytes) {
+    match write_safely(path, bytes, Some(expected)) {
         Ok(()) => Filed.Saved(handle, bytes.len, sha256(bytes)),
-        Err(_) => Filed.Failed(CANT_SAVE),
+        Err(Changed) => Filed.Failed(CHANGED),
+        Err(Disk(_)) => Filed.Failed(CANT_SAVE),
     }
+}
+
+/** Says whether the file at `path` is still there and still hashes to `expected`. */
+fun unchanged(path: string, expected: u8[]): bool = match whole(path) {
+    Ok(now) => sha256(now) == expected,
+    Err(_) => false,
+};
+
+/** Why `write_safely` didn't write. */
+enum Unwritten {
+    /** The file changed while the new bytes were being written. */
+    Changed,
+    /** The disk refused: the system's message. */
+    Disk(string),
 }
 
 /**
@@ -99,7 +112,7 @@ fun save_new(db: string, path: string, key: string): Filed {
             return Filed.Failed(why);
         }
     };
-    match write_safely(path, bytes) {
+    match write_safely(path, bytes, None) {
         Ok(()) => Filed.SavedAs(name_of(path), bytes.len, path, sha256(bytes)),
         Err(_) => Filed.Failed(CANT_SAVE),
     }
@@ -140,19 +153,39 @@ fun blob_of(db: string, key: string): Result<u8[], string> {
  * Writes `bytes` to `path` so a crash leaves the old file or the new one:
  * a temporary file beside it, synced, renamed over it, the folder synced.
  * The new file takes the folder's default permissions.
+ *
+ * @param expected the hash the file must still have just before the
+ *     rename, or `None` to replace whatever is there
+ * @returns `Err(Changed)` when the file no longer has `expected`, with
+ *     nothing written; `Err(Disk)` when the disk refused
  */
-fun write_safely(path: string, bytes: u8[]): Result<(), string> {
+fun write_safely(path: string, bytes: u8[], expected: Option<u8[]>): Result<(), Unwritten> {
     let name = name_of(path);
     let folder = if path.len > name.len { path.slice(0, path.len - name.len - 1) } else { "." };
     let dir = if folder == "" { "/" } else { folder };
-    let tmp = "{dir}/.{name}.rapidkoi-saving";
-    let done = write_bytes(tmp, bytes).map(fun(_: i64) = ()).and_then(
-        fun(_) = fs.sync(tmp),
-    ).and_then(fun(_) = fs.rename(tmp, path));
+    // A random name, so the temporary file is never one already there, left
+    // by a crash or put there to be renamed over the person's file.
+    let suffix = random_bytes(8).map_err(fun(e) = Unwritten.Disk(e.message()))?;
+    let tmp = "{dir}/.{name}.{hex(suffix)}.rapidkoi-saving";
+    if fs.exists(tmp) {
+        return Err(Unwritten.Disk("{tmp} already exists"));
+    }
+    let written = write_bytes(tmp, bytes).map(fun(_: i64) = ()).and_then(fun(_) = fs.sync(tmp));
+    // Writing a big file takes a while, so the file is looked at again just
+    // before it's replaced: a change made meanwhile isn't saved over. A
+    // change in the moment between this look and the rename can still be
+    // lost; nothing short of the editors agreeing on a lock prevents that.
+    let done: Result<(), Unwritten> = match written {
+        Err(e) => Err(Unwritten.Disk(e)),
+        Ok(()) => match expected {
+            Some(h) if !unchanged(path, h) => Err(Unwritten.Changed),
+            _ => fs.rename(tmp, path).map_err(Unwritten.Disk),
+        },
+    };
     if let Err(e) = done {
         // Never leave a half-written temporary file in the person's folder.
         let _ = fs.remove_file(tmp);
         return Err(e);
     }
-    fs.sync(dir)
+    fs.sync(dir).map_err(Unwritten.Disk)
 }

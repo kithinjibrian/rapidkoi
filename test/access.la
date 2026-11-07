@@ -1,7 +1,7 @@
 // What an app can reach: its servers, a switch for each, "new" after an
 // update adds one, and the one-time notice. Checked on the model through
 // `access_of`, not on the drawn page. Writes only under test/tmp/.
-import rapidkoi.shell { update };
+import rapidkoi.shell { start, update };
 import rapidkoi.window.window as windows { Model, with_pages };
 import rapidkoi.people.access { Access, access_of };
 import rapidkoi.data.restoring { restore };
@@ -9,7 +9,10 @@ import rapidkoi.window.actions { Msg, PanelPage };
 import rapidkoi.window.tabs { AppPage, Tab, open_module };
 import rapidkoi.bundles.bundle { Manifest };
 import rapidkoi.trust.verify { Trust, Standing };
-import rapidkoi.people.people { person };
+import rapidkoi.people.people { Person, person, with_person };
+import rapidkoi.window.info { Info, InfoPage };
+import rapidkoi.window.yourapps { App };
+import rapidkoi.data.remembered { Face };
 import rapidkoi.data.store { Store, store_at };
 import std.fs;
 import wasmtime { Engine, Module };
@@ -169,4 +172,46 @@ fun an_unsigned_app_reaches_only_this_computer() {
     let none = facts(window(s, notes("notes.rkb", [], false)));
     assert_eq((none.own, none.servers.len), (None, 0));
     clean(s.dir);
+}
+
+/** `m` with App info shown on `p` at `at`, and api.acme.com marked "New" for it. */
+fun info_on(m: Model, p: AppPage, at: InfoPage): Model {
+    let x = person(m.people, HOST, [3; 32]);
+    let face = Face { path: p.path, name: p.name, icon: None, colour: None };
+    let app = App {
+        path: p.path,
+        origin: Some([3; 32]),
+        host: Some(HOST),
+        face: face,
+        first: 0,
+        last: 0,
+    };
+    Model {
+        info: Some(Info { app: app, page: p, ready: true, at: at }),
+        people: with_person(m.people, Person {
+            seen: ["api.acme.com"],
+            fresh: ["api.acme.com"],
+            ..x,
+        }),
+        ..m,
+    }
+}
+
+@test
+fun leaving_app_info_s_servers_clears_new_for_its_app() {
+    // Notes isn't open: App info shows it over All apps.
+    let (started, _) = start(["./main"], None);
+    let m = step(started, Msg.OpenAllApps);
+    let notes_page = notes("rapidkoi://notes.acme.com", ["api.acme.com"], true);
+    let left = step(info_on(m, notes_page, InfoPage.Servers), Msg.InfoGo(InfoPage.Main));
+    assert_eq(left.info.is_some(), true);
+    assert_eq(person(left.people, HOST, [3; 32]).fresh.len, 0);
+    // The ⚙ card's Servers over App info is App info's app's too.
+    let over = step(
+        step(info_on(m, notes_page, InfoPage.Main), Msg.TogglePanel),
+        Msg.PanelGo(PanelPage.Access),
+    );
+    let back = step(over, Msg.PanelGo(PanelPage.Main));
+    assert_eq(back.info.is_some(), true);
+    assert_eq(person(back.people, HOST, [3; 32]).fresh.len, 0);
 }

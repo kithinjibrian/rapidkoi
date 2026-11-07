@@ -2,7 +2,7 @@
 // name is the only part of its path an app gets, and a failed save writes
 // nothing. Files go under /tmp, where a database's many syncs to disk cost
 // little.
-import rapidkoi.data.files { Filed, open_into, save_new, name_of };
+import rapidkoi.data.files { Filed, open_into, save_new, save_back, name_of };
 import rapidkoi.data.databases { path_for, clear };
 import rapidkoi.data.store { store_at };
 import rapidkoi.window.tabs { failed_page };
@@ -57,4 +57,23 @@ fun saving_a_missing_blob_says_so_and_writes_nothing() {
         "This app has no blob with that key",
     );
     assert_eq(fs.exists("{at}/out.txt"), false);
+}
+
+@test
+fun a_save_leaves_a_file_beside_it_alone() {
+    // A file already where a save writes on its way, left by a crash or put
+    // there by someone else, is never written through or renamed over yours.
+    let at = folder("beside");
+    let path = "{at}/notes.txt";
+    write_bytes(path, [1, 2, 3]).unwrap();
+    write_bytes("{at}/.notes.txt.rapidkoi-saving", [9]).unwrap();
+    let d = db("beside");
+    let hash = match open_into(d, path, "note", true) {
+        Opened(_, _, _, _, h, _) => h,
+        _ => panic("not opened"),
+    };
+    assert_eq(why(save_back(d, path, "h", "note", hash)), "");
+    assert_eq(read_bytes("{at}/.notes.txt.rapidkoi-saving").unwrap(), [9]);
+    assert_eq(read_bytes(path).unwrap(), [1, 2, 3]);
+    fs.remove_file("{at}/.notes.txt.rapidkoi-saving").unwrap();
 }
