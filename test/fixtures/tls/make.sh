@@ -1,7 +1,8 @@
 #!/bin/sh
-# Makes the TLS fixtures for Rapidkoi's tests (PRP-009). Test-only: a
-# throwaway CA that only the tests trust, through fetching.Network. Run from
-# this folder: sh make.sh. Regenerating replaces every file, the CA too.
+# Makes the TLS fixtures for Rapidkoi's tests: a throwaway certificate
+# authority that only the tests trust, through `dialing.Network`, and the
+# certificates it signs. Run from this folder: sh make.sh. Regenerating
+# replaces every file, the authority too.
 set -eu
 days=36500
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \

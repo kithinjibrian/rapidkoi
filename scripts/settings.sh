@@ -1,12 +1,12 @@
 #!/bin/sh
-# Builds Rapidkoi's Settings app (guest/rust/settings) and packs it,
-# unsigned, into assets/apps/settings.rkb (PRP-038, PRP-075), declaring the
-# built-in permissions it needs: only a bundle built into ./main may hold
-# them. Run from the repository's root, after `lughac build -O 2 src/main.la -o
-# main`. The .rkb is committed, so building ./main never needs cargo.
-# Rebuild ./main after: it embeds the bundle. Its icon (every app has one,
-# PRP-060) is guest/rust/settings/icon.svg. Rapidkoi's version, from
-# lugha.toml, is built into About and given to the bundle.
+# Builds Rapidkoi's Settings (guest/rust/settings) and packs it, unsigned, into
+# assets/apps/settings.rkb. It declares built-in permissions, which only a
+# bundle compiled into ./main may hold. Run from the repository's root, after
+# `lughac build -O 2 src/main.la -o main`, then rebuild ./main, which embeds the
+# bundle. The .rkb is committed, so building ./main never needs cargo.
+# Rapidkoi's version, from lugha.toml, is shown in About and is the bundle's
+# version. The icon is guest/rust/settings/icon.svg, since Rapidkoi refuses an
+# app without one.
 set -eu
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' lugha.toml | head -n 1)
 a=guest/rust/settings/assets
