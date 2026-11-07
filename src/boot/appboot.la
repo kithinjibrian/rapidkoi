@@ -1,22 +1,19 @@
 /**
- * An app's start as one pipeline (PRP-069, DECISION-096), however it was
- * opened:
+ * An app's start as one pipeline, however it was opened:
  *
- *   1. Source    its bytes: built into ./main, a local file, or what a
+ *   1. Source    its bytes: built into Rapidkoi, a local file, or what a
  *                site's background load fetched (`net.loads`)
  *   2. Checked   every rule, before anything is compiled: its contract,
- *                Rapidkoi's own controls, built-in permissions only from
- *                ./main, a site's signature and key (`bundles.loader`)
+ *                Rapidkoi's own controls, built-in permissions only for
+ *                apps built into Rapidkoi, a site's signature and key
+ *                (`bundles.loader`)
  *   3. Compiled  through the modules kept for the run (`guest.modules`)
  *   4. Started   its page: instantiated, `on_init` (or its saved state),
  *                `on_open` (`window.tabs`, `guest.running`)
  *
  * What it asks when it starts is Settle's to answer (`boot.settle`), as
- * after any message. Another window, Restart and restoring a window
+ * after any message. A new instance, a restart and restoring a window
  * re-enter at Started with the page's own program.
- *
- * Depends on: wasmtime, bundles.loader, net.fetching, trust.verify, guest.modules, window.tabs
- * Used by: window.navigate, window.choosing, window.restarts, net.loads
  */
 import wasmtime { Engine };
 import bundles.loader {
@@ -36,7 +33,7 @@ import window.tabs { AppPage, from_loaded, refused };
 
 /** Where an app's bytes come from: stage 1. */
 enum Source {
-    /** Built into ./main: its file's name and its bytes; the only bytes that may hold built-in permissions. */
+    /** Built into Rapidkoi: its file's name and its bytes; the only bytes that may hold built-in permissions. */
     BuiltIn(string, u8[]),
     /** A local file, or a local development address. */
     File(string),
@@ -44,13 +41,7 @@ enum Source {
     Fetched(Fetched),
 }
 
-/**
- * Stages 1 and 2: the app's bytes from its source, every rule checked,
- * nothing compiled.
- *
- * Example:
- *     checked(m.ring, Source.File("counter.rkb"))?
- */
+/** Stages 1 and 2: the app's bytes from its source, every rule checked, nothing compiled. */
 fun checked(ring: Keyring, s: Source): Result<Checked, Refusal> = match s {
     BuiltIn(file, bytes) => checked_bytes(ring, file, bytes, Origin.BuiltIn),
     File(path) => checked_file(ring, path),
@@ -62,11 +53,9 @@ fun checked(ring: Keyring, s: Source): Result<Checked, Refusal> = match s {
  * the run, ready to start.
  *
  * @param held the modules kept; what's compiled is kept there
- * @param now when, for which module goes first past the cap
- * @returns the app; or why not, nothing compiled when a check failed
- *
- * Example:
- *     loaded(held, m.engine, m.now, m.ring, Source.Fetched(f))
+ * @param now the time in milliseconds, which decides which kept module is
+ *     dropped first when there are too many
+ * @returns the app, or why not; nothing is compiled when a check failed
  */
 fun loaded(
     held: Ref<Modules>,
@@ -76,12 +65,7 @@ fun loaded(
     s: Source,
 ): Result<Loaded, Refusal> = compiled_with(checked(ring, s)?, maker(held, engine, now));
 
-/**
- * Stage 4: the app's page, started at `path` with the link's fields.
- *
- * Example:
- *     started(m.engine, app, "rapidkoi://notes.dafifi.net", link)
- */
+/** Stage 4: the app's page, started at `path` with the link's fields. */
 fun started(
     engine: Engine,
     l: Loaded,
@@ -91,12 +75,9 @@ fun started(
 
 /**
  * The whole pipeline for a local file the person chose (a `.rkb` bundle or
- * a `.wasm`) or a local development address: running, or stopped with the
- * reason (no Restart when it couldn't be read or compiled), refused, or
- * asking about a changed key.
- *
- * Example:
- *     opened(held, m.engine, m.now, m.ring, "counter.wasm")
+ * a `.wasm`) or a local development address. The page is running, stopped
+ * with the reason (with no Restart when it couldn't be read or compiled),
+ * refused, or asking about a changed key.
  */
 fun opened(
     held: Ref<Modules>,
@@ -108,10 +89,7 @@ fun opened(
 
 /**
  * The pipeline for a local file at a place in it: started with its link's
- * fields set, as a site's link starts (PRP-036).
- *
- * Example:
- *     opened_at(held, m.engine, m.now, m.ring, "counter.rkb", [("count", "2")])
+ * fields set, as a site's link starts.
  */
 fun opened_at(
     held: Ref<Modules>,

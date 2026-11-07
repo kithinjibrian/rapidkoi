@@ -1,45 +1,35 @@
 /**
- * Backup words (PRP-076, DECISION-101): the 16-byte master secret as 12
- * of BIP-39's English words and back. The secret's 128 bits and the first
- * 4 bits of its SHA-256 (the checksum, which catches a mistyped word) make
- * 132 bits, read in 12 groups of 11, each a word's place in the list. Pure:
+ * Backup words: the 16-byte master secret as 12 words from BIP-39's
+ * English list, and back. The secret's 128 bits and the first 4 bits of
+ * its SHA-256 make 132 bits, read as 12 groups of 11, each a word's place
+ * in the list. Those 4 checksum bits catch most mistyped words. Pure:
  * nothing here saves, logs or shows a word.
  *
- * Depends on: std.crypto
- * Used by: people.identity, window.backup
+ * Doesn't keep the secret: that's `people.identity`.
  */
 import std.crypto { sha256 };
 
-/** How many words; how many bytes of secret they are. */
+/** How many backup words there are. */
 const WORD_COUNT: i64 = 12;
+/** The secret's size in bytes: the 128 bits that 12 words hold besides the checksum. */
 const SECRET_BYTES: i64 = 16;
 
-/** Why typed words aren't a secret: each shown as "These words aren't right". */
+/** Why typed words aren't a secret. The window shows each the same way: "These words aren't right". */
 enum WordsError {
     /** Not 12 words. */
     Count,
-    /** The word at this place (from 0) isn't in the list. */
+    /** The word at this place, counting from 0, isn't in the list. */
     NotAWord(i64),
-    /** Every word is in the list, but they don't add up: one is wrong. */
+    /** Every word is in the list, but the checksum doesn't match, so at least one is wrong. */
     Checksum,
 }
 
-/**
- * BIP-39's English list: 2,048 words, sorted (`assets/words/`, MIT).
- *
- * Example:
- *     list()[0]
- */
+/** BIP-39's English list: 2,048 words, sorted. */
 fun list(): string[] = include_str("../../assets/words/english.txt").lines();
 
-/**
- * Returns the 12 words a 16-byte secret is.
- *
- * Example:
- *     words_of(m.secret).join(" ")
- */
+/** Returns the 12 words for a 16-byte secret. Panics on a secret of any other size. */
 fun words_of(secret: u8[]): string[] {
-    // The identity file holds exactly 16 bytes (`people.identity`): anything else is a bug.
+    // `people.identity` only ever holds a 16-byte secret, so any other size is a bug.
     if secret.len != SECRET_BYTES {
         panic("a backup-words secret is {SECRET_BYTES} bytes, not {secret.len}");
     }
@@ -57,12 +47,12 @@ fun words_of(secret: u8[]): string[] {
 }
 
 /**
- * Returns the secret 12 typed words are: any case, spaces around each trimmed.
+ * Returns the secret 12 typed words stand for. Case doesn't matter, and
+ * spaces around each word are trimmed.
  *
- * @returns the 16 bytes; `Err(Count)`, `Err(NotAWord(place))` or `Err(Checksum)`
- *
- * Example:
- *     secret_of(typed)?
+ * @returns the 16 bytes; `Err(Count)` when there aren't 12 words,
+ *     `Err(NotAWord(place))` for the first word not in the list, and
+ *     `Err(Checksum)` when the checksum doesn't match
  */
 fun secret_of(typed: string[]): Result<u8[], WordsError> {
     if typed.len != WORD_COUNT {
@@ -101,12 +91,7 @@ fun secret_of(typed: string[]): Result<u8[], WordsError> {
     Ok(secret)
 }
 
-/**
- * Whether a typed word is this word: any case, spaces around it trimmed.
- *
- * Example:
- *     same_word(words[2], typed)
- */
+/** Whether a typed word is this word, in any case and with spaces around it trimmed. */
 fun same_word(word: string, typed: string): bool = plain(typed) == word;
 
 /** A typed word as the list holds them: trimmed, lower case. */
@@ -139,7 +124,8 @@ fun bits_of(secret: u8[], sum: i64): i64[] {
     bits
 }
 
-/** A word's place in the sorted list, by halving. */
+/** A word's place in the sorted list, found by binary search. */
+
 fun place_of(words: string[], word: string): Option<i64> {
     let (mut lo, mut hi) = (0, words.len - 1);
     while lo <= hi {
