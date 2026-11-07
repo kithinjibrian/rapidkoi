@@ -9,6 +9,9 @@ Never deleted. Older entries are never modified.
 ## [Unreleased]
 
 ### Fixed
+- `[publish] key` in `rapidkoi.toml` is read from the project's folder when it's relative, as every other path is. It was read from wherever the command ran, and `keygen`'s check that the key is outside the project never saw a relative path inside it, so `key = "keys/app.key"` put the secret key in the project.
+- `keygen` writes the key through a temporary file with a random name, so a file already beside the key's path is never written through or renamed into place. A key written at the same path at the same moment can still be replaced: `std.fs` has no rename that refuses to (DECISION-103).
+- An app's blobs are written owner-only from the start, as Rapidkoi's other files are.
 - Forget reads who you are from the identity file when the window couldn't at start, so a forgotten app still gets a new key when reopened; it got its very first key back. If the file can't be read, a notice says so.
 - A single SQL statement that deletes a row owning blobs now tells the app's other windows the blobs changed, so their `blob:` pictures reload; they kept showing the deleted pictures.
 - With Recent already full (100 places), the old left-off file's place was added as a 101st, and the recent file was then refused as listing more than 100. A full list now takes nothing from it.
