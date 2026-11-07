@@ -11,7 +11,7 @@ import rapidkoi.trust.verify { Trust, Standing };
 import rapidkoi.people.people { person, with_looks, looks_of };
 import rapidkoi.people.identity { master, public_key, user_label };
 import rapidkoi.guest.events { Happened, event_for };
-import rapidkoi.data.store { Store, store_at };
+import rapidkoi.data.store { Store, store_at, save };
 import cbor { Value, Entry, encode };
 import std.fs;
 import rapidkoi.data.databases { path_for };
@@ -152,6 +152,24 @@ fun a_failed_removal_still_forgets_who_you_were() {
         state_of(notes(s).tabs[0].page).map(event_in),
         Some(answer(t("me"), Value.Bytes(key(s, 1)))),
     );
+    clean(s.dir);
+}
+
+@test
+fun forget_reads_who_you_are_when_the_window_hasn_t() {
+    let s = folder("unread");
+    // The window hasn't read the identity file, as after it failed to at start.
+    let m = Model { master: None, notice: None, ..notes(s) };
+    step(step(m, Msg.Ask(Confirm.Forget(m.current.unwrap()))), Msg.Forget);
+    assert_eq(
+        state_of(notes(s).tabs[0].page).map(event_in),
+        Some(answer(t("me"), Value.Bytes(key(s, 1)))),
+    );
+    // An identity file that can't be read is said, never passed over.
+    let broken = Model { master: None, notice: None, ..notes(s) };
+    save(s, "identity", [1, 2, 3]).unwrap();
+    let gone = step(step(broken, Msg.Ask(Confirm.Forget(broken.current.unwrap()))), Msg.Forget);
+    assert_eq(gone.notice.map(fun(n) = n.short), Some("Rapidkoi couldn't read your identity"));
     clean(s.dir);
 }
 

@@ -9,6 +9,7 @@ Never deleted. Older entries are never modified.
 ## [Unreleased]
 
 ### Fixed
+- Forget reads who you are from the identity file when the window couldn't at start, so a forgotten app still gets a new key when reopened; it got its very first key back. If the file can't be read, a notice says so.
 - A single SQL statement that deletes a row owning blobs now tells the app's other windows the blobs changed, so their `blob:` pictures reload; they kept showing the deleted pictures.
 - With Recent already full (100 places), the old left-off file's place was added as a 101st, and the recent file was then refused as listing more than 100. A full list now takes nothing from it.
 - A site index with no sequence number, or one that isn't a whole number, is refused as unreadable, saying so. It was read as -1 and refused as "an older index than one already seen", even on first use.
