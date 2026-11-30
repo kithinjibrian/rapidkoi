@@ -456,13 +456,15 @@ Its first use is sync: what earlier entries call "the relay" (DECISION-068 to 07
 
 ### DECISION-108 — A use of freed memory in `account.generation_for` (lughac)
 
-**Status:** deferred (a lughac bug to report; not worked around)
+**Status:** deferred: fixed in lughac on its branch `fix-held-argument` (2026-11-30), waiting for it to be merged and installed
 **Raised:** 2026-11-30, the first run of the ported suite on lughac 0.18.25: `test/people.la`'s `forgetting_an_app_keeps_its_next_generation` panics every time with "use of freed memory (reference counting)"
 **Revisit when:** lughac fixes it; then that test passes unchanged.
 
 **Question:** `generation_for(p, m, host, origin)` is `key_generation(p.forgotten, m, host, origin, person(p, host, origin).generation)`, and `person` returns its `for x of p.apps` loop variable. Called with a `People` holding the person, it panics. Each part alone passes, and the same expression written inline in a test passes too, so it fails only when `p` arrives as `generation_for`'s parameter: likely lughac's ownership of kept parameters (the `$own` instances). Pure code: no capabilities, tasks or C. A standalone program of the same shape didn't reproduce it in a few tries, so the reproduction is the test: `lughac test test/people.la --filter forgetting_an_app_keeps`.
 
-**Meanwhile:** not worked around. One test fails; the code is unchanged, waiting for the owner to report it to lugha (or have it fixed there).
+**Cause, found in lugha:** `generation_for` passes `origin` to `key_generation` (which keeps it, through `tag_of`'s CBOR value) and, in a later argument, to `person` (which keeps it too). lughac took the later `origin` as its last use and handed it to `person`, which let go of it before `key_generation`, holding the earlier one, ran. The fix: a local an earlier argument or operand holds is never handed over by a later one (`tests/programs/runtime/handing_over/held_by_an_earlier_argument.la`).
+
+**Meanwhile:** not worked around. One test fails until the fixed lughac is installed; with it, `test/people.la` passes (checked with the branch's build).
 
 ---
 
