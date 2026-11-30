@@ -16,7 +16,8 @@ android {
         // core can be linked later without raising it.
         minSdk = 29
         targetSdk = 36
-        versionCode = 1
+        // Each bundle uploaded to Google Play needs a higher version code than the last.
+        versionCode = 2
         versionName = "0.1.0"
     }
 
