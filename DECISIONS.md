@@ -430,14 +430,16 @@ Its first use is sync: what earlier entries call "the relay" (DECISION-068 to 07
 
 ## OPEN — Requires human input before implementation
 
-### DECISION-104 — kivuli 0.69's own lugha.toml is refused as a dependency (kivuli)
+### DECISION-104 — A library depending on a C package can't be both tested and used (lughac)
 
 **Status:** open (blocks the port to Lugha v18)
 **Raised:** 2026-11-30, porting to lughac 0.18.25: `lughac check src/main.la` with kivuli 0.69
 
-**Question:** kivuli 0.69.0's `lugha.toml` grants its own dependency `gtk = { …, allow = ["ffi"] }`. As a dependency, that line is E0321 ("only the program's lugha.toml grants permissions"), so no program can use kivuli 0.69. The fix is in kivuli: drop `allow` from its manifest and tag 0.69.1. Rapidkoi then grants `ffi` on its own `kivuli` entry, which covers `gtk` (E0333's help).
+**Question:** kivuli 0.69.0's `lugha.toml` grants its dependency `gtk = { …, allow = ["ffi"] }`. When kivuli is the program (its own tests), that grant is required: without it, E0333. When kivuli is a dependency, lughac refuses the same line with E0321 ("only the program's lugha.toml grants permissions", `src/modules/packages.rs`), so no program can use kivuli 0.69. Checked in a scratch copy: kivuli without the line fails its own tests with E0333. Any library over a C package is caught the same way, so the fix is in lughac, not kivuli.
 
-**Meanwhile:** not worked around. The port stops until kivuli is fixed.
+**Recommended (Claude):** lughac ignores a dependency's `allow` instead of refusing it. Only the program's manifest grants, as now, so nothing becomes trusted that the program didn't grant; kivuli 0.69.0 then works unchanged, and Rapidkoi grants `ffi` on its `kivuli` entry (covering `gtk`), `wasmtime` and `sqlite`.
+
+**Meanwhile:** not worked around. The port stops until lughac is fixed.
 
 ---
 
