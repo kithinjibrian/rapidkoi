@@ -1,0 +1,224 @@
+/**
+ * An app's calls to its database: each `sql`, `sql_batch`, `blob_get` or
+ * `blob_list` ask runs in a `Cmd.task`, never in `update`; its result is
+ * answered to the app when it arrives; and the app's other windows are
+ * told which tables a write changed. An app's writes run one at a time,
+ * across all its windows, because a write's blob files and the sweep after
+ * it must not race another write. Reads run beside them. Works the way
+ * `net.requests` does for the network.
+ *
+ * Doesn't run the calls itself: that's `data.databases`.
+ */
+import kivuli { Cmd };
+import cbor { Value };
+import core.guest.effectkinds { BatchStep };
+import core.guest.pictures { blob_of };
+import window.downloaded { Kept };
+import core.data.store { Store };
+import data.databases { Call, Queried, name_in, db_in, call };
+import window.window { Model, app, with_tab };
+import window.tabs { AppPage, Tab, handle, data_changed };
+import window.actions { Msg };
+import core.guest.contract { reply };
+import core.guest.limits { MAX_IN_FLIGHT };
+import core.net.network { Reply };
+import ui.render;
+
+/**
+ * Asks for one call to the database of the app in tab `id`, or refuses
+ * one asked by the new tab (`None`), which keeps no data.
+ *
+ * @returns as `ask`
+ */
+fun ask_in(
+    m: Model,
+    tab: Option<i64>,
+    msg: Value,
+    c: Call,
+): (Model, Option<Value>, Cmd<Msg>) = match tab {
+    .Some(id) => ask(m, id, msg, c),
+    .None => (m, Some(reply(Reply.Failed("The new tab keeps no data"))), Cmd.none()),
+};
+
+/**
+ * Asks for one call to the database of the app in tab `id`: refused at
+ * once with the sentence the app gets, or counted in flight and returned
+ * as a task. A write asked while another of the app's writes runs waits
+ * its turn, which `wrote` starts. Nothing happens when the tab holds no app.
+ *
+ * @returns the model; the answer to give now, if refused; the task
+ */
+fun ask(m: Model, id: i64, msg: Value, c: Call): (Model, Option<Value>, Cmd<Msg>) {
+    let p = match app(m, id) {
+        .Some(p) => p,
+        .None => {
+            return (m, None, Cmd.none());
+        }
+    };
+    let nothing: Cmd<Msg> = Cmd.none();
+    let refuse = fun(why: string) = (m, Some(reply(Reply.Failed(why))), nothing);
+    let (s, path) = match db_in(m.store, p) {
+        .Some(found) => found,
+        .None => {
+            return refuse("This app can't keep data here");
+        }
+    };
+    let fs = m.world.fs;
+    if p.in_flight >= MAX_IN_FLIGHT {
+        return refuse("This app asked for too much at once");
+    }
+    let load = p.load;
+    let counted = with_tab(
+        m,
+        id,
+        fun(page: AppPage) = AppPage { in_flight: page.in_flight + 1, ..page },
+    );
+    match c {
+        .Write(steps) => {
+            let mut writing = counted.writing;
+            if let .Some(queue) = writing.get(path) {
+                let mut longer = queue;
+                longer.push((id, load, msg, steps));
+                writing[path] = longer;
+                return (Model { writing: writing, ..counted }, None, Cmd.none());
+            }
+            writing[path] = [];
+            (
+                Model { writing: writing, ..counted },
+                None,
+                writing_task(fs, s, path, id, load, msg, steps),
+            )
+        }
+        // The task captures only plain data, the folder, the database's
+        // name and the call, never the model.
+        _ => (
+            counted,
+            None,
+            Cmd.task<Queried>(
+                fun(): Queried = call(fs, s, path, c),
+                fun(got: Queried) = Msg.Queried(id, load, msg, got),
+            ),
+        ),
+    }
+}
+
+/** Makes every window of the app whose database is at `db` read its `blob:` pictures again, after its blobs changed. */
+fun refreshed(m: Model, db: string): Model {
+    let mut at = m;
+    for t of m.tabs {
+        if name_in(m.store, t.page) == Some(db) {
+            at = with_tab(at, t.id, unpictured);
+        }
+    }
+    at
+}
+
+/** A page without its kept `blob:` pictures, so the next check reads them again. */
+fun unpictured(page: AppPage): AppPage = AppPage {
+    pictures: page.pictures.filter(fun(e: (string, Kept)) = blob_of(e.0).is_none()),
+    ..page,
+};
+
+/**
+ * Takes a write's result as `arrive` does, then starts the next write
+ * waiting on the same database, skipping any whose tab closed or loaded
+ * again since.
+ *
+ * @returns the model, and the next write's task (none when nothing waits)
+ */
+fun wrote(m: Model, path: string, id: i64, load: i64, msg: Value, got: Queried): (Model, Cmd<Msg>) {
+    let after = arrive(m, id, load, msg, got);
+    let mut writing = after.writing;
+    let mut queue = writing.get(path).unwrap_or([]);
+    while queue.len > 0 {
+        let (next_id, next_load, next_msg, steps) = queue[0];
+        let mut rest: (i64, i64, Value, BatchStep[])[] = [];
+        for i in 1..queue.len {
+            rest.push(queue[i]);
+        }
+        queue = rest;
+        let live = match app(after, next_id) {
+            .Some(p) => p.load == next_load,
+            .None => false,
+        };
+        // A write was queued only with a data folder, so there is one.
+        if let (true, .Some(s)) = (live, after.store) {
+            writing[path] = queue;
+            return (
+                Model { writing: writing, ..after },
+                writing_task(after.world.fs, s, path, next_id, next_load, next_msg, steps),
+            );
+        }
+    }
+    writing.remove(path);
+    (Model { writing: writing, ..after }, Cmd.none())
+}
+
+/** A write's task, answered with `Wrote` so the next write there can start. */
+fun writing_task(
+    fs: Fs,
+    s: Store,
+    path: string,
+    id: i64,
+    load: i64,
+    msg: Value,
+    steps: BatchStep[],
+): Cmd<Msg> = Cmd.task<Queried>(
+    fun(): Queried = call(fs, s, path, Call.Write(steps)),
+    fun(got: Queried) = Msg.Wrote(path, id, load, msg, got),
+);
+
+/**
+ * Takes a call's result. It is dropped when its tab closed or loaded again
+ * since; otherwise it is answered to the app (`on_answer`, or `on_fail`
+ * with the sentence). When it changed tables, each other window of the
+ * same app is told (`on_change` with the tables), and when it changed
+ * blobs, every window of the app reads its `blob:` pictures again.
+ */
+fun arrive(m: Model, id: i64, load: i64, msg: Value, got: Queried): Model {
+    let p = match app(m, id) {
+        .Some(p) if p.load == load => p,
+        _ => {
+            return m;
+        }
+    };
+    let (answer, tables) = match got {
+        .Answer(v, ts) => (v, ts),
+        .Failed(why) => (reply(Reply.Failed(why)), []),
+    };
+    let answered = with_tab(m, id, fun(page: AppPage) {
+        let less = AppPage {
+            in_flight: if page.in_flight > 0 { page.in_flight - 1 } else { 0 },
+            ..page,
+        };
+        handle(less, render.Msg.Answer(msg, answer))
+    });
+    if tables.len == 0 {
+        return answered;
+    }
+    let mine = match name_in(answered.store, p) {
+        .Some(at) => at,
+        .None => {
+            return answered;
+        }
+    };
+    // A write that changed blobs names Rapidkoi's own table among those it
+    // changed. Apps hear only of their own tables.
+    let blobs = tables.any(fun(t: string) = t == "rapidkoi_blobs");
+    let theirs = tables.filter(fun(t: string) = t != "rapidkoi_blobs");
+    // Windows sharing the database are the same app, so only they hear of it.
+    let mut told = answered;
+    for t of answered.tabs {
+        let same = name_in(answered.store, t.page) == Some(mine);
+        if !same {
+            continue;
+        }
+        if blobs {
+            told = with_tab(told, t.id, unpictured);
+        }
+        if t.id != id && theirs.len > 0 {
+            told = with_tab(told, t.id, fun(page: AppPage) = data_changed(page, theirs));
+        }
+    }
+    told
+}

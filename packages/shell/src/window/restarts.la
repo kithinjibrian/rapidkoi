@@ -1,0 +1,95 @@
+/**
+ * Starting an app page again: from a saved state, and loading a local file
+ * again for ⟳ Reload, continuing with its state when it still fits.
+ *
+ * Reloading an app from an address happens in the background, in `net.loads`.
+ */
+import wasmtime { Engine };
+import boot.appboot { Source, loaded };
+import core.guest.modules { Modules };
+import core.trust.verify { Keyring };
+import core.net.dialing { Network };
+import guest.running { start };
+import window.tabs {
+    AppPage,
+    Screen,
+    Program,
+    ran,
+    close_page,
+    state_version_of,
+    refused,
+    failed,
+    open_program,
+    from_loaded,
+};
+
+/**
+ * Starts a page again from a saved state, when the state's version is the
+ * page's: a reloaded page continuing, or a restored window picking up where
+ * it was.
+ *
+ * @returns the page, and whether the saved state had to be dropped
+ *     because its version changed (the page is then left as it was)
+ */
+fun with_saved(p: AppPage, state: u8[], version: i64): (AppPage, bool) = match p.program {
+    .Some(prog) if state_version_of(p) == version => {
+        close_page(p);
+        // Saved state skips init, so no fields are passed and the page
+        // keeps the ones its address already named.
+        (ran(p, start(prog, Some(state), [])), false)
+    }
+    .Some(_) => (p, true),
+    .None => (p, false),
+};
+
+/**
+ * Loads an app again from its local file and starts it with `saved` state
+ * when the new build's state version matches; otherwise it starts fresh.
+ * ⟳ Reload uses it for local files.
+ *
+ * @param held the modules kept for the run, so an unchanged file compiles
+ *     nothing
+ * @param now the time now, for the modules kept
+ * @param ring the keys trusted now
+ * @param path the page's file
+ * @param saved the running page's state and state version, if it had one
+ * @param link the fields the running page's address named, kept with its state
+ * @returns the page, and whether a saved state had to be dropped because
+ *     its version changed
+ */
+fun load_again(
+    held: Ref<Modules>,
+    engine: Engine,
+    now: i64,
+    fs: Fs,
+    reach: Network,
+    ring: Keyring,
+    path: string,
+    saved: Option<(u8[], i64)>,
+    link: string[],
+): (AppPage, bool) = match loaded(held, engine, now, ring, Source.File(path, fs, reach)) {
+    .Err(r) => (refused(r, path), false),
+    .Ok(l) => {
+        // `tabs.from_loaded` sets the manifest before the first screen,
+        // because what an app may place depends on what it declared.
+        let fresh = from_loaded(engine, l, path, []);
+        let now = state_version_of(fresh);
+        match saved {
+            .Some((state, version)) if version == now => {
+                close_page(fresh);
+                let program = Program { engine: engine, module: l.module, assets: l.assets };
+                // Continuing with its state, the page keeps the fields its
+                // address named before the reload.
+                (
+                    ran(
+                        AppPage { program: Some(program), link: link, ..fresh },
+                        start(program, Some(state), []),
+                    ),
+                    false,
+                )
+            }
+            .Some(_) => (fresh, true),
+            .None => (fresh, false),
+        }
+    }
+};

@@ -1,0 +1,220 @@
+// Loading from a development server, over a real local socket: a server
+// in a task, a client in the test. Each test has its own port (tests run in
+// parallel processes) and writes only in its own folder.
+import core.bundles.loader { Loaded, Refusal, load, fetch, why, runs_here };
+import core.trust.verify { keyring, Keyring };
+import core.net.address { parse };
+import core.net.dialing { Network };
+import tools.commands.serve { handle };
+import core.bundles.bundle { Bundle, Manifest, write };
+import rapidkoi.shell { update };
+import rapidkoi.window.window { Model, with_pages };
+import rapidkoi.window.navigate { reload };
+import rapidkoi.window.tabs { AppPage };
+import rapidkoi.boot.appboot { opened };
+import core.guest.modules { no_modules };
+import std.http { Request };
+import wasmtime { Engine };
+import std.task { sleep };
+import testkit { png, TestFs };
+import support { settle, stand_in, world_in, reached };
+
+/** Writes a bundle of `version` to `{tag}.rkb` in the test's folder and gives its name. */
+fun bundle_file(dir: Dir, tag: string, version: string): string {
+    let p = "{tag}.rkb";
+    let m = Manifest {
+        contract: 11,
+        name: "Served",
+        version: version,
+        description: None,
+        state_version: 1,
+        icon: Some("icon.png"),
+        banners: [],
+        servers: [],
+        permissions: [],
+        controls: None,
+        primary_color: None,
+        widgets: [],
+    };
+    dir.write_bytes(
+        p,
+        write(Bundle {
+            manifest: m,
+            module: [0, 97, 115, 109, 1, 0, 0, 0],
+            assets: [("icon.png", png(128, 128))],
+        }).unwrap(),
+    ).unwrap();
+    p
+}
+
+fun version_of(m: Model): string {
+    for tab of m.tabs {
+        if let .Some(man) = tab.page.manifest {
+            return man.version;
+        }
+    }
+    "none"
+}
+
+/** Loads `path` through the whole loader, reading files in `dir` and fetching through `reach`. */
+fun loading(dir: Dir, reach: Network, path: string): Result<Loaded, Refusal> = load(
+    Engine.new(),
+    TestFs { root: dir },
+    reach,
+    keyring(),
+    path,
+);
+
+@test
+fun a_bundle_loads_from_a_development_server(dir: Dir, net: Net, clock: Clock) {
+    let file = bundle_file(dir, "loader-ok", "1.0.0");
+    let fs = TestFs { root: dir };
+    let r = scope s {
+        let server = s.spawn(http.serve(
+            net,
+            "127.0.0.1:18731",
+            fun(q: Request) = handle(fs, None, file, 18731, q),
+        ));
+        sleep(100);
+        match loading(dir, reached(net, clock), "rapidkoi://localhost:18731/some/route") {
+            .Ok(l) => assert_eq(l.name, "Served"),
+            .Err(e) => panic("expected a bundle, got: {why(e)}"),
+        }
+        server.cancel("done");
+    };
+    r.unwrap();
+}
+
+@test
+fun an_http_address_to_the_bundle_loads_too(dir: Dir, net: Net, clock: Clock) {
+    let file = bundle_file(dir, "loader-http", "1.0.0");
+    let fs = TestFs { root: dir };
+    let r = scope s {
+        let server = s.spawn(http.serve(
+            net,
+            "127.0.0.1:18732",
+            fun(q: Request) = handle(fs, None, file, 18732, q),
+        ));
+        sleep(100);
+        assert_eq(
+            loading(
+                dir,
+                reached(net, clock),
+                "http://127.0.0.1:18732/.well-known/rapidkoi/app.rkb",
+            ).is_ok(),
+            true,
+        );
+        server.cancel("done");
+    };
+    r.unwrap();
+}
+
+@test
+fun failures_are_plain(dir: Dir, net: Net, clock: Clock) {
+    let file = bundle_file(dir, "loader-404", "1.0.0");
+    let fs = TestFs { root: dir };
+    let r = scope s {
+        let server = s.spawn(http.serve(
+            net,
+            "127.0.0.1:18733",
+            fun(q: Request) = handle(fs, None, file, 18733, q),
+        ));
+        sleep(100);
+        assert_eq(
+            fetch(net, parse("http://localhost:18733/nothing.rkb").unwrap()),
+            Err("The development server answered 404"),
+        );
+        server.cancel("done");
+    };
+    r.unwrap();
+    // Nothing listens on 18739.
+    let gone = fetch(net, parse("rapidkoi://localhost:18739").unwrap());
+    assert_eq(
+        gone.map_err(fun(e: string) = e.starts_with("Couldn't reach rapidkoi://localhost:18739")),
+        Err(true),
+    );
+    // Refused before any connection: remote apps are HTTPS only.
+    match loading(dir, reached(net, clock), "http://example.com/a.rkb") {
+        .Err(e) => assert_eq(why(e), "Remote apps open over HTTPS only: rapidkoi://example.com"),
+        .Ok(_) => panic("expected a refusal"),
+    }
+}
+
+@test
+fun a_response_too_large_is_refused(net: Net) {
+    // 33 MB of zeros, served raw: std.http stops reading past MAX_BUNDLE.
+    let r = scope s {
+        let server = s.spawn(http.serve(
+            net,
+            "127.0.0.1:18734",
+            fun(_: Request) = http.bytes(200, [0; 33 * 1024 * 1024]),
+        ));
+        sleep(100);
+        assert_eq(
+            fetch(net, parse("rapidkoi://localhost:18734").unwrap()).map_err(
+                fun(e: string) = e.contains("too large"),
+            ),
+            Err(true),
+        );
+        server.cancel("done");
+    };
+    r.unwrap();
+}
+
+@test
+fun reload_fetches_the_new_build(dir: Dir, net: Net, clock: Clock, entropy: Entropy) {
+    let file = bundle_file(dir, "loader-reload", "1.0.0");
+    let fs = TestFs { root: dir };
+    let r = scope s {
+        let server = s.spawn(http.serve(
+            net,
+            "127.0.0.1:18735",
+            fun(q: Request) = handle(fs, None, file, 18735, q),
+        ));
+        sleep(100);
+        let engine = Engine.new();
+        let reach = reached(net, clock);
+        let page = open_path(engine, dir, reach, keyring(), "rapidkoi://localhost:18735");
+        let m = Model {
+            network: reach,
+            ..with_pages(world_in(dir, net, clock, entropy), engine, [page]),
+        };
+        assert_eq(version_of(m), "1.0.0");
+        bundle_file(dir, "loader-reload", "1.1.0");
+        let (again, cmd) = reload(m);
+        assert_eq(version_of(settle(again, cmd, update)), "1.1.0");
+        server.cancel("done");
+    };
+    r.unwrap();
+}
+
+@test
+fun only_this_contract_s_apps_run_here() {
+    // A kept copy built for an older contract is passed over for its site.
+    let m = Manifest {
+        contract: 11,
+        name: "Notes",
+        version: "0.3.0",
+        description: None,
+        state_version: 1,
+        icon: Some("icon.png"),
+        banners: [],
+        servers: [],
+        permissions: [],
+        controls: None,
+        primary_color: None,
+        widgets: [],
+    };
+    assert_eq(runs_here(m), true);
+    assert_eq(runs_here(Manifest { contract: 10, ..m }), false);
+    assert_eq(runs_here(Manifest { contract: 12, ..m }), false);
+}
+
+/** A local app opened through the whole pipeline, with no compiled module kept between calls. */
+fun open_path(
+    engine: Engine,
+    dir: Dir,
+    reach: Network,
+    ring: Keyring,
+    path: string,
+): AppPage = opened(Ref.new(no_modules()), engine, 0, TestFs { root: dir }, reach, ring, path);

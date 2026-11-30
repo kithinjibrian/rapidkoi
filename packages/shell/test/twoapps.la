@@ -1,0 +1,88 @@
+/**
+ * Helpers for tests of two apps at one address: Alice's
+ * Counting at a local site, the site handed to a new key, and Bob's app
+ * opened beside hers. The caller serves the site (`sites.with_site`). Holds
+ * no tests itself.
+ */
+import rapidkoi.ui.layout { view };
+import rapidkoi.window.actions { Msg };
+import rapidkoi.window.window { Model };
+import rapidkoi.window.tabs { AppPage, Cached };
+import tools.commands.publish { make_key, publish_site };
+import kivuli.testing { click };
+import sites { Lab, desk_of, emptied, folder, started, step };
+
+/** The tab running app `name`. */
+fun tab_of(m: Model, name: string): AppPage = m.tabs.iter().find(
+    fun(t) = t.page.name == name,
+).expect("a tab with that app").page;
+
+/** Whether the page's kept copy knows its site moved on to a new key. */
+fun moved(p: AppPage): bool = p.cached.and_then(fun(c: Cached) = c.moved).is_some();
+
+/** The window with tab `name` in front. */
+fun on(m: Model, name: string): Model {
+    let id = m.tabs.iter().find(fun(t) = t.page.name == name).expect("a tab with that app").id;
+    step(m, Msg.Select(id))
+}
+
+/** Presses Add `n` times. */
+fun added(m: Model, n: i64): Model {
+    let mut at = m;
+    for _ of range(0, n) {
+        at = step(at, click(view(at), "Add").unwrap());
+    }
+    at
+}
+
+/**
+ * The site for PORT signed from now on by a new key, Alice's kept beside it
+ * as `site-PORT.alice`. The site's folder stays, since it is being served.
+ */
+fun handed_over(l: Lab, port: i64) {
+    l.dir.rename("site-{port}.key", "site-{port}.alice").unwrap();
+    emptied(l.dir, "site-{port}/site");
+    make_key(desk_of(l), "{l.at}/site-{port}").unwrap();
+    publish_site(desk_of(l), "{l.at}/site-{port}").unwrap();
+}
+
+/**
+ * Opens Counting at localhost:`port`, served by the caller, twice, the
+ * second time from its kept copy, and counts to 1; then hands the site to a
+ * new key and checks for updates, which finds the move.
+ */
+fun moved_on(l: Lab, port: i64, name: string): Model {
+    let s = folder(l, name);
+    started(l, s, ["./main", "rapidkoi://localhost:{port}"]);
+    let m = added(started(l, s, ["./main", "rapidkoi://localhost:{port}"]), 1);
+    handed_over(l, port);
+    step(m, Msg.CheckForUpdates(0))
+}
+
+/** Both apps open: Alice's Counting (back from its recent place) and "Bob's Notes", Bob's in front. */
+fun both(l: Lab, port: i64, name: string): Model {
+    let m = moved_on(l, port, name);
+    let named = step(step(m, Msg.SeparateMoved), Msg.NameSeparate("Bob's Notes"));
+    // Bob's app opens in place of Alice's; her app's recent place brings it back beside it.
+    let bobs = step(named, Msg.ConfirmSeparate);
+    let back = step(bobs, back_to(bobs, "Counting"));
+    on(back, "Bob's Notes")
+}
+
+/** The first key of the app the page runs; `None` when it is unsigned. */
+fun origin_of(p: AppPage): Option<u8[]> = p.trust.map(fun(t) = t.origin);
+
+/** The name of the app in front. */
+fun page_name(m: Model): string = m.tabs.iter().find(fun(t) = Some(t.id) == m.current).expect(
+    "a tab in front",
+).page.name;
+
+/** The message opening the newest recent place of the app called `name`; panics when it has none. */
+fun back_to(m: Model, name: string): Msg {
+    for p of m.recent.places {
+        if p.name == name {
+            return Msg.OpenPlace(p.address, p.origin);
+        }
+    }
+    panic("no recent place for {name}")
+}

@@ -1,0 +1,353 @@
+/**
+ * The types of a decoded screen: the node tree, its looks and roles, and why
+ * a description was refused. Data only.
+ *
+ * Doesn't read bytes into them (that's `guest.contract` and `guest.tree`) or
+ * read props (`guest.props`). An app's asks and a result's shape are
+ * `guest.effectkinds`.
+ */
+import cbor { Value, DecodeError };
+
+/** What one of Rapidkoi's own buttons means; its look comes from the theme (`themes.button`). */
+public enum ButtonLook {
+    /** An ordinary action (no `style`, or `"normal"`). */
+    Normal,
+    /** The one main action in a view (`"primary"`). */
+    Primary,
+    /** Deletes or discards (`"danger"`). */
+    Danger,
+    /** Low emphasis (`"subtle"`). */
+    Subtle,
+}
+
+/** One decoded node. Its messages stay CBOR values that Rapidkoi never looks inside. */
+public enum Node {
+    /** A kind Rapidkoi doesn't know, shown as a placeholder. */
+    Unsupported(string),
+    /**
+     * A box: its look, what it is, the message a press sends, what a
+     * right-click does, and its children.
+     */
+    Boxed(Look, Facts, Option<Value>, Option<Context>, Self[]),
+    /** A text, its look and what it is. */
+    Words(string, Look, Facts),
+    /** A text made of parts that Rapidkoi fills in before drawing it; never drawn as it is. */
+    Parts(Part[], Look, Facts),
+    /** A typing box. */
+    Field(Typing, Look),
+    /** A slider. */
+    Slider(Sliding, Look),
+    /** A picture, and its look. */
+    Pictured(Picture, Look),
+    /**
+     * Where Rapidkoi draws something of its own into a built-in app's
+     * screen, by name: `widgets` is where the new tab's cards go.
+     */
+    Slot(string),
+    /**
+     * A box in a widget's card that opens its app at a place: its number
+     * among the card's places in reading order (`guest.cards` numbers them),
+     * the place's fields, and the box.
+     */
+    Place(i64, (string, string)[], Self),
+} with Eq
+
+/**
+ * What a right-click on a box does: send the app a message (`on_context`),
+ * or open a menu that Rapidkoi draws (`menu`). A box has one or the other,
+ * because kivuli answers a right-click only once.
+ */
+public enum Context {
+    Message(Value),
+    Menu(Choice[]),
+} with Eq
+
+/** One entry of a box's menu. */
+public enum Choice {
+    /** Its label, the message picking it sends, and whether it's disabled. */
+    Item(string, Value, bool),
+    Separator,
+} with Eq
+
+/** One part of a text: plain words, or a value only Rapidkoi knows. */
+public enum Part {
+    /** Words as the app wrote them. */
+    Plain(string),
+    /** The person's name for this app: first or last. */
+    Name(Which),
+    /** A moment, in milliseconds since 1970-01-01 00:00 UTC, and how to show it. */
+    Time(i64, Show),
+} with Eq
+
+/** Which part of the person's name. */
+public enum Which {
+    First,
+    Last,
+} with Eq
+
+/** How a moment is shown, in the person's time zone. */
+public enum Show {
+    /** "14:32". */
+    Time,
+    /** "Thu 31 Oct". */
+    Date,
+    /** "Thu 31 Oct, 14:32". */
+    DateTime,
+    /** "5 minutes ago", "yesterday", "in 3 hours". */
+    Relative,
+    /** "Thursday". */
+    Weekday,
+} with Eq
+
+/** A picture in a screen: where it's from, and what Rapidkoi has of it. */
+public struct Picture {
+    /** `asset:NAME` from the app's bundle, or an http(s) address, as the app gave it. */
+    public source: string,
+    public fit: Fitting,
+    /** The colour a one-colour SVG from the bundle is drawn in. */
+    public colour: Option<Colour>,
+    /** What it shows, for screen readers and tests. */
+    public label: Option<string>,
+    /** The message `on_message` carries once it's shown. */
+    public on_load: Option<Value>,
+    /** The message `on_fail` carries when it can't be. */
+    public on_fail: Option<Value>,
+    /** What Rapidkoi has of it, filled in just before it's drawn. */
+    public shown: Shown,
+} with Eq
+
+/** How a picture fills its box. */
+public enum Fitting {
+    /** All of it, inside the box: the default. */
+    Contain,
+    /** The whole box, cropped. */
+    Cover,
+} with Eq
+
+/** What Rapidkoi has of a picture. */
+public enum Shown {
+    /** Nothing yet: its box stays empty. */
+    Waiting,
+    /** Its bytes, checked. */
+    Ready(u8[]),
+    /** It can't be shown: Rapidkoi's broken-picture mark. */
+    Broken,
+} with Eq
+
+/** A typing box. */
+public struct Typing {
+    /** The text in it. */
+    public value: string,
+    /** What it shows while empty. */
+    public placeholder: string,
+    /** What it's for, as the app names it: what screen readers hear. */
+    public label: Option<string>,
+    /** 1 for one line; 2 to 20 for a box of several lines. */
+    public lines: i64,
+    /** The message each edit sends (`None`: disabled). */
+    public on_change: Option<Value>,
+    /** The message Enter sends, on one line. */
+    public on_submit: Option<Value>,
+} with Eq
+
+/**
+ * A slider: its range, its value within it, a step of at least 1, its label,
+ * and the message a change sends (`None` when it's disabled).
+ */
+public struct Sliding {
+    public min: i64,
+    public max: i64,
+    public value: i64,
+    public step: i64,
+    public label: string,
+    public on_change: Option<Value>,
+} with Eq
+
+/** Which way a box lays out its children. */
+public enum Direction {
+    /** Top to bottom: the default. */
+    Column,
+    /** Left to right. */
+    Row,
+    /** On top of each other: the first is the base, and the rest are drawn over it. */
+    Layers,
+    /** Side by side, starting a new line when one is full. */
+    Wrap,
+    /** Side by side, as many as fit; the rest are hidden, from the end. */
+    Fit,
+} with Eq
+
+/** Where a layer sits on its base; start and end follow the text's direction. */
+public enum Spot {
+    TopStart,
+    Top,
+    TopEnd,
+    Start,
+    Center,
+    End,
+    BottomStart,
+    Bottom,
+    BottomEnd,
+    /** Covering the whole base: a layer without a place. */
+    Fill,
+} with Eq
+
+/** A gradient in an app's style, drawn over its background colour. */
+public enum Blend {
+    /** Along an angle in degrees, 0 to 359 (0 is up, 90 is right), through its stops. */
+    Linear(i64, ColourStop[]),
+    /**
+     * Out from an ellipse's centre: its x and y as fractions of the box
+     * (−1 to 2), then its radii across and down (above 0, at most 4).
+     */
+    Ellipse(f64, f64, f64, f64, ColourStop[]),
+} with Eq
+
+/** One colour of a gradient, at its place along it: 0 the start, 1 the end. */
+public struct ColourStop {
+    public colour: Colour,
+    public at: f64,
+} with Eq
+
+/** Where a node sits across its parent. */
+public enum Place {
+    /** At the start. */
+    Start,
+    /** In the middle. */
+    Center,
+    /** At the end. */
+    End,
+    /** Across the whole width (in a column) or height (in a row). */
+    Stretch,
+} with Eq
+
+/** A colour in an app's style: Rapidkoi's name, the app's own, or a mix of two. */
+public enum Colour {
+    /** One of Rapidkoi's names (`accent`, `text`…): its value is never given to the app. */
+    Named(string),
+    /** Red, green, blue and alpha, each 0 to 255. */
+    Raw(i64, i64, i64, i64),
+    /** The first colour moved towards the second by 0 to 1. */
+    Mix(Self, Self, f64),
+} with Eq
+
+/** A length in an app's style: one of Rapidkoi's names (`md`, `small`…) or pixels. */
+public enum Measure {
+    /** A token's name. */
+    Named(string),
+    /** Pixels. */
+    Px(i64),
+} with Eq
+
+/** A text size: one of Rapidkoi's (`title`…), points, or a multiple of the body size. */
+public enum TextSize {
+    /** `title`, `heading`, `body` or `small`. */
+    Named(string),
+    /** Points. */
+    Pt(i64),
+    /** Times the body size. */
+    Rem(f64),
+} with Eq
+
+/** A node's style, checked: everything optional, as the app gave it. */
+public struct Look {
+    public direction: Direction,
+    public gap: Option<Measure>,
+    /** Vertical and horizontal. */
+    public padding: Option<(Measure, Measure)>,
+    public align: Option<Place>,
+    public grow: bool,
+    public width: Option<i64>,
+    public height: Option<i64>,
+    public min_width: Option<i64>,
+    public max_width: Option<i64>,
+    public min_height: Option<i64>,
+    public max_height: Option<i64>,
+    public background: Option<Colour>,
+    /** Drawn over the background colour; only on a box's own look. */
+    public gradient: Option<Blend>,
+    public color: Option<Colour>,
+    /** Its width and colour. */
+    public border: Option<(i64, Colour)>,
+    public corner: Option<Measure>,
+    /** Its width and colour. */
+    public outline: Option<(i64, Colour)>,
+    /** `none`, `sm`, `md` or `lg`. */
+    public shadow: Option<string>,
+    public opacity: Option<f64>,
+    public size: Option<TextSize>,
+    /** `normal`, `medium` or `bold`. */
+    public weight: Option<string>,
+    /** `body`, `mono`, `serif` or `sans`. */
+    public font: Option<string>,
+    public italic: bool,
+    /** Keeps a text to one line, cut with "…", instead of wrapping it to its box. */
+    public truncate: bool,
+    /** Which way the box scrolls: it shows what fits and scrolls the rest. */
+    public scroll: Option<Axis>,
+    /** Where it sits on its base, in a layers box. */
+    public place: Option<Spot>,
+    /** In a wrap: every child as wide as the widest. */
+    public equal: bool,
+    /** In a wrap: at most this many on a line, 1 to 32. */
+    public per_line: Option<i64>,
+    /** Looks for `hover`, `pressed`, `focus`, `disabled` and `checked`; none of these has states of its own. */
+    public states: (string, Self)[],
+} with Eq
+
+/** Which way a box scrolls. */
+public enum Axis {
+    /** Up and down. */
+    Vertical,
+    /** Side to side. */
+    Horizontal,
+    /** Both ways. */
+    Both,
+} with Eq
+
+/** What a node is, by AccessKit's names. */
+public enum Role {
+    Button,
+    Checkbox,
+    Switch,
+    Tab,
+    TabList,
+    Heading,
+    List,
+    ListItem,
+    Group,
+    Separator,
+} with Eq
+
+/** What a node is, and its state: what keyboards and screen readers need. */
+public struct Facts {
+    public role: Option<Role>,
+    /** A checkbox's or switch's. */
+    public checked: Option<bool>,
+    /** A tab's or list item's. */
+    public selected: Option<bool>,
+    public disabled: bool,
+    /** What a screen reader says, when the text isn't enough. */
+    public label: Option<string>,
+} with Eq
+
+/** A decoded screen: its tree, and the title its root carries (optional). */
+public struct Described {
+    /** The root node. */
+    public root: Node,
+    /** The screen's title, from the root's `props.title`. */
+    public title: Option<string>,
+}
+
+/** Why a description or result was refused. */
+public enum ContractError {
+    /** The bytes aren't CBOR that Rapidkoi accepts, or they pass a decoder limit. */
+    Decode(DecodeError),
+    /** What was too long, and its length in bytes. */
+    TooLong(string, i64),
+    /** Where in the tree (`root > column > button[1]`), and what's wrong. */
+    Invalid(string, string),
+} with Eq
+
+/** A contract error at `path`. */
+fun invalid(path: string, problem: string): ContractError = ContractError.Invalid(path, problem);

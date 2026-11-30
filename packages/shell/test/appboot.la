@@ -1,0 +1,155 @@
+// An app's start as one pipeline: Source, Checked, Compiled, Started. Each
+// kind of app reaches a running page, and each failure ends in a stopped or
+// refused page with its sentence. Every app compiles through the modules
+// kept for the run, so a file opened twice compiles once and a changed one
+// compiles again. No display.
+import rapidkoi.boot.appboot { Source, opened, opened_at, loaded, started };
+import core.guest.modules { Modules, no_modules };
+import rapidkoi.window.tabs { AppPage, Screen, state_of };
+import rapidkoi.window.newtab { BUNDLE };
+import core.bundles.bundle { Bundle, Manifest, write };
+import core.trust.verify { keyring };
+import wasmtime { Engine, wat_to_wasm };
+import testkit { write_counting, echo, png, TestFs };
+import support { newtab_stand_in, stand_in };
+import core.net.dialing { reaching };
+
+fun running(p: AppPage): bool = match p.screen {
+    .Running(_, _, _) => true,
+    _ => false,
+};
+
+fun why_not(p: AppPage): string = match p.screen {
+    .Stopped(r, _) => r,
+    .Refused(r) => r,
+    _ => "running",
+};
+
+/** A bundle at `path` speaking `contract` and declaring `permissions`, its module the echo app. */
+fun bundle_at(dir: Dir, path: string, contract: i64, permissions: string[]): string {
+    let bytes = write(Bundle {
+        manifest: Manifest {
+            contract: contract,
+            name: "Echo",
+            version: "1.0.0",
+            description: None,
+            state_version: 1,
+            icon: Some("icon.png"),
+            banners: [],
+            servers: [],
+            permissions: permissions,
+            controls: None,
+            primary_color: None,
+            widgets: [],
+        },
+        module: wat_to_wasm(echo()).unwrap(),
+        assets: [("icon.png", png(128, 128))],
+    }).unwrap();
+    dir.write_bytes(path, bytes).unwrap();
+    path
+}
+
+/** A local app opened from the test's own folder, with no network. */
+fun open_here(dir: Dir, held: Ref<Modules>, engine: Engine, path: string): AppPage = opened(
+    held,
+    engine,
+    1,
+    TestFs { root: dir },
+    reaching(stand_in().net, stand_in().clock),
+    keyring(),
+    path,
+);
+
+@test
+fun each_kind_of_app_starts(dir: Dir) {
+    let engine = Engine.new();
+    let held = Ref.new(no_modules());
+    // A built-in app.
+    let l = loaded(held, engine, 1, keyring(), Source.BuiltIn("newtab.rkb", BUNDLE)).unwrap();
+    assert(running(started(engine, l, "builtin:newtab", [])));
+    // A local module, and a local bundle.
+    let wasm = "appboot.wasm";
+    write_counting(dir, wasm);
+    assert(running(open_here(dir, held, engine, wasm)));
+    assert(running(open_here(dir, held, engine, bundle_at(dir, "appboot.rkb", 11, []))));
+}
+
+@test
+fun each_failure_ends_as_before(dir: Dir) {
+    let engine = Engine.new();
+    let held = Ref.new(no_modules());
+    // An unreadable file stops with a sentence saying so.
+    assert(
+        why_not(open_here(dir, held, engine, "no/such/app.wasm")).starts_with(
+            "Couldn't read no/such/app.wasm",
+        ),
+    );
+    // Another contract is refused before anything compiles.
+    let older = open_here(dir, held, engine, bundle_at(dir, "appboot-older.rkb", 10, []));
+    assert_eq(running(older), false);
+    // A bundle from outside ./main asking for a built-in permission.
+    let grabby = open_here(
+        dir,
+        held,
+        engine,
+        bundle_at(dir, "appboot-grabby.rkb", 11, ["read_pins"]),
+    );
+    assert(
+        why_not(grabby).starts_with(
+            "This app asks for something only Rapidkoi's own apps can have",
+        ),
+    );
+    // Nothing refused was compiled.
+    assert_eq(held.get().items.len, 0);
+    // A module that won't compile stops the app.
+    dir.write_bytes("appboot-bad.wasm", [0, 1, 2, 3]).unwrap();
+    assert_eq(running(open_here(dir, held, engine, "appboot-bad.wasm")), false);
+}
+
+@test
+fun a_local_file_opens_at_its_place(dir: Dir) {
+    // `counter.rkb?count=3` starts it with count 3, as a site's link does.
+    let engine = Engine.new();
+    let wasm = "appboot-place.wasm";
+    write_counting(dir, wasm);
+    let p = opened_at(
+        Ref.new(no_modules()),
+        engine,
+        1,
+        TestFs { root: dir },
+        reaching(stand_in().net, stand_in().clock),
+        keyring(),
+        wasm,
+        [("count", "3")],
+    );
+    assert(running(p));
+    assert(state_of(p).map(fun(s: u8[]) = s.len > 0).unwrap_or(false));
+    assert_ne(state_of(p), state_of(open_here(dir, Ref.new(no_modules()), engine, wasm)));
+}
+
+@test
+fun a_file_opened_twice_compiles_once(dir: Dir) {
+    let engine = Engine.new();
+    let held = Ref.new(no_modules());
+    let wasm = "appboot-twice.wasm";
+    write_counting(dir, wasm);
+    let _ = open_here(dir, held, engine, wasm);
+    let _ = open_here(dir, held, engine, wasm);
+    assert_eq(held.get().items.len, 1);
+    // Once the file has new bytes, it compiles again.
+    dir.write_bytes(wasm, wat_to_wasm(echo()).unwrap()).unwrap();
+    let _ = open_here(dir, held, engine, wasm);
+    assert_eq(held.get().items.len, 2);
+}
+
+@test
+fun a_built_in_bundle_holds_built_in_permissions(dir: Dir) {
+    // Where a bundle came from is decided by its source, never its manifest,
+    // so the same bytes opened from a file are refused.
+    let engine = Engine.new();
+    let held = Ref.new(no_modules());
+    let bytes = newtab_stand_in(echo());
+    assert(loaded(held, engine, 1, keyring(), Source.BuiltIn("newtab.rkb", bytes)).is_ok());
+    dir.write_bytes("appboot-newtab.rkb", bytes).unwrap();
+    assert_eq(running(open_here(dir, held, engine, "appboot-newtab.rkb")), false);
+}

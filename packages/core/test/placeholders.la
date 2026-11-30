@@ -1,0 +1,109 @@
+// Parts filled in, pure: a text made of parts (your name, a time) becomes
+// words just before drawing; typing boxes are never filled, and
+// braces in plain words are only braces.
+import core.guest.placeholders { fill };
+import core.guest.nodes { Node, Typing, Part, Which, Show };
+import core.guest.styles { plain };
+import core.guest.roles { no_facts };
+import cbor { Value };
+
+/** Thursday 31 October 2024, 11:32 UTC. */
+const T: i64 = 1730374320000;
+
+fun body(s: string): Node = Node.Words(s, plain(), no_facts());
+
+fun parts(ps: Part[]): Node = Node.Parts(ps, plain(), no_facts());
+
+fun boxed(kids: Node[], press: Option<Value>): Node = Node.Boxed(
+    plain(),
+    no_facts(),
+    press,
+    None,
+    kids,
+);
+
+/** UTC+3 for the moment T. */
+fun nairobi(): Map<i64, i64> {
+    let mut m: Map<i64, i64> = Map {};
+    m[T] = 10800;
+    m
+}
+
+fun filled(n: Node, first: string, last: string): Node = fill(
+    n,
+    first,
+    last,
+    nairobi(),
+    T + 5 * 60_000,
+);
+
+@test
+fun names_fill_texts_however_deep() {
+    let hello = parts([
+        Part.Plain("Hello, "),
+        Part.Name(Which.First),
+        Part.Plain(" "),
+        Part.Name(Which.Last),
+        Part.Plain("!"),
+    ]);
+    let tree = boxed(
+        [
+            hello,
+            boxed([parts([Part.Plain("Hi "), Part.Name(Which.First)])], Some(Value.Text("hi"))),
+        ],
+        None,
+    );
+    assert_eq(
+        filled(tree, "Brian", "Kithinji"),
+        boxed(
+            [body("Hello, Brian Kithinji!"), boxed([body("Hi Brian")], Some(Value.Text("hi")))],
+            None,
+        ),
+    );
+}
+
+@test
+fun an_empty_name_fills_nothing() {
+    assert_eq(
+        filled(parts([Part.Plain("Hello, "), Part.Name(Which.First), Part.Plain("!")]), "", ""),
+        body("Hello, !"),
+    );
+}
+
+@test
+fun times_fill_in_the_person_s_zone() {
+    assert_eq(
+        filled(parts([Part.Plain("At "), Part.Time(T, Show.Time)]), "", ""),
+        body("At 14:32"),
+    );
+    assert_eq(
+        filled(parts([Part.Plain("Edited "), Part.Time(T, Show.Relative)]), "", ""),
+        body("Edited 5 minutes ago"),
+    );
+    // A moment with no offset kept is drawn in UTC, and says so.
+    assert_eq(filled(parts([Part.Time(T + 60_000, Show.Time)]), "", ""), body("11:33 UTC"));
+}
+
+@test
+fun braces_are_only_braces_now() {
+    // Plain words are shown as written, even ones that look like the old name tokens.
+    assert_eq(filled(body("Hello, {{FIRST_NAME}}!"), "Brian", ""), body("Hello, {{FIRST_NAME}}!"));
+    // A name that looks like a token is shown as typed.
+    assert_eq(filled(parts([Part.Name(Which.First)]), "{{LAST_NAME}}", "x"), body("{{LAST_NAME}}"));
+}
+
+@test
+fun typing_boxes_are_never_filled() {
+    let field = Node.Field(
+        Typing {
+            value: "{{FIRST_NAME}}",
+            placeholder: "{{LAST_NAME}}",
+            label: None,
+            lines: 1,
+            on_change: Some(Value.Text("typed")),
+            on_submit: None,
+        },
+        plain(),
+    );
+    assert_eq(filled(field, "Brian", "K"), field);
+}

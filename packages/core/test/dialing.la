@@ -1,0 +1,180 @@
+// Connecting to a named server: Rapidkoi looks the name up, checks every
+// address, then connects to one of exactly those addresses. Live sockets on
+// local ports; a test points a name where it wants through `Network.hosts`.
+import core.net.dialing { Network, Dialed, dial, lookup, send_to, try_each };
+import core.net.network { reason };
+import core.net.address { parse };
+import std.http { Request, Response, Limits };
+import std.task { sleep };
+import testkit { LOCALHOST_PEM, LOCALHOST_KEY };
+import support { reached, trusting };
+
+fun bounds(): Limits = Limits { body: 1024, timeout_ms: 3000, ..http.limits() };
+
+fun pointing(net: Net, clock: Clock, name: string, addresses: string[]): Network = Network {
+    hosts: [(name, addresses)],
+    ..reached(net, clock),
+};
+
+/** What a dial refused with, as the app would read it; or what came back. */
+fun outcome(r: Result<Response, Dialed>): string = match r {
+    .Ok(got) => "got {got.status}",
+    .Err(.Refused(e)) => reason(e, "Notes"),
+    .Err(.Failed(why)) => "failed: {why}",
+};
+
+@test
+fun a_lookup_uses_the_test_names_else_the_system(net: Net, clock: Clock) {
+    assert_eq(
+        lookup("api.test", pointing(net, clock, "api.test", ["93.184.215.14"])),
+        Ok(["93.184.215.14"]),
+    );
+    let system = lookup("localhost", reached(net, clock)).unwrap();
+    assert_eq(system.any(fun(a: string) = a == "127.0.0.1" || a == "::1"), true);
+}
+
+@test
+fun a_name_pointing_here_is_refused_and_nothing_is_sent(net: Net, clock: Clock) {
+    // The server tells of each request on a channel: nothing must arrive.
+    let (hit, hits) = Chan<i64>.unbounded();
+    let r = scope s {
+        let server = s.spawn(http.serve(net, "127.0.0.1:18941", fun(_: Request) {
+            let _ = hit.try_send(1);
+            http.text(200, "should never be reached")
+        }));
+        sleep(100);
+        let at = parse("https://api.test:18941").unwrap();
+        let go = fun(reach: Network) = outcome(
+            dial(at, "GET", "https://api.test:18941/", Map<string, string> {}, [], bounds(), reach),
+        );
+        let here = "api.test:18941 points to this computer or your local network, so Rapidkoi won't connect to it";
+        assert_eq(go(pointing(net, clock, "api.test", ["127.0.0.1"])), here);
+        assert_eq(go(pointing(net, clock, "api.test", ["93.184.215.14", "10.0.0.1"])), here);
+        assert_eq(go(pointing(net, clock, "api.test", ["::ffff:127.0.0.1"])), here);
+        assert_eq(go(pointing(net, clock, "api.test", [])), "api.test:18941 has no address");
+        server.cancel("done");
+    };
+    r.unwrap();
+    let reached_server = match hits.try_recv() {
+        .Ready(_) => true,
+        _ => false,
+    };
+    assert_eq(reached_server, false);
+}
+
+@test
+fun a_failed_lookup_is_a_sentence(net: Net, clock: Clock) {
+    let at = parse("https://nothing.invalid").unwrap();
+    let r = outcome(
+        dial(
+            at,
+            "GET",
+            "https://nothing.invalid/",
+            Map<string, string> {},
+            [],
+            bounds(),
+            reached(net, clock),
+        ),
+    );
+    assert_eq(r.starts_with("Couldn't look up nothing.invalid: "), true);
+}
+
+@test
+fun the_connection_goes_to_the_checked_address_with_the_name_verified(net: Net, clock: Clock) {
+    let r = scope s {
+        let server = s.spawn(http.serve_tls(
+            net,
+            "127.0.0.1:18942",
+            LOCALHOST_PEM,
+            LOCALHOST_KEY,
+            fun(r: Request) = http.text(200, r.header("host").unwrap_or("")),
+        ));
+        sleep(150);
+        let reach = trusting(net, clock);
+        let none: Map<string, string> = Map {};
+        match send_to("127.0.0.1", "GET", "https://localhost:18942/", none, [], bounds(), reach) {
+            .Ok(got) => assert_eq((got.status, got.text().unwrap()), (200, "localhost:18942")),
+            .Err(why) => panic(why),
+        }
+        // The same address under another name fails, because the certificate doesn't name it.
+        let wrong = send_to(
+            "127.0.0.1",
+            "GET",
+            "https://wrong.example:18942/",
+            none,
+            [],
+            bounds(),
+            reach,
+        );
+        assert_eq(
+            wrong.map_err(fun(w: string) = w.contains("certificate verify failed")),
+            Err(true),
+        );
+        server.cancel("done");
+    };
+    r.unwrap();
+}
+
+@test
+fun addresses_are_tried_in_order_within_one_deadline(clock: Clock) {
+    let tried: Ref<string[]> = Ref.new([]);
+    let note = fun(a: string) = tried.update(fun(xs: string[]) {
+        let mut more = xs;
+        more.push(a);
+        more
+    });
+    let refused_first = fun(a: string, _: i64): Result<Response, string> {
+        note(a);
+        if a == "1.1.1.1" { Err("Connection refused") } else { Ok(http.text(200, a)) }
+    };
+    let got = try_each(["1.1.1.1", "8.8.8.8"], clock, 3000, refused_first).map(
+        fun(r: Response) = r.text().unwrap(),
+    );
+    assert_eq((got, tried.get()), (Ok("8.8.8.8"), ["1.1.1.1", "8.8.8.8"]));
+    // A certificate that fails is the server's own answer, so no other address is tried.
+    tried.set([]);
+    let bad_cert = fun(a: string, _: i64): Result<Response, string> {
+        note(a);
+        Err("certificate verify failed: hostname mismatch")
+    };
+    assert_eq(try_each(["1.1.1.1", "8.8.8.8"], clock, 3000, bad_cert).is_err(), true);
+    assert_eq(tried.get(), ["1.1.1.1"]);
+    // With no time left, nothing is tried.
+    tried.set([]);
+    assert_eq(
+        try_each(["1.1.1.1"], clock, 0, refused_first).map_err(fun(w: string) = w),
+        Err("timed out"),
+    );
+    assert_eq(tried.get().len, 0);
+}
+
+@test
+fun development_addresses_are_never_looked_up(net: Net, clock: Clock) {
+    let r = scope s {
+        let server = s.spawn(http.serve(
+            net,
+            "127.0.0.1:18943",
+            fun(_: Request) = http.text(200, "dev"),
+        ));
+        sleep(100);
+        let at = parse("rapidkoi://localhost:18943").unwrap();
+        // The test name for localhost points to the local network and would be
+        // refused if it were looked up, so the 200 shows it never was.
+        assert_eq(
+            outcome(
+                dial(
+                    at,
+                    "GET",
+                    "http://localhost:18943/",
+                    Map<string, string> {},
+                    [],
+                    bounds(),
+                    pointing(net, clock, "localhost", ["10.0.0.1"]),
+                ),
+            ),
+            "got 200",
+        );
+        server.cancel("done");
+    };
+    r.unwrap();
+}

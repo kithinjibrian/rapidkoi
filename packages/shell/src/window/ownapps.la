@@ -1,0 +1,81 @@
+/**
+ * Opening Rapidkoi's own apps, Settings and All apps, in the window: each
+ * in its tab when it's open, and its module compiled once for the run.
+ * Also closing All apps, and App info with it, when you leave it.
+ *
+ * Starting the apps themselves is `window.settings_app` and `window.allapps`.
+ */
+import window.window { Model, add_tab, open_tab_of, show_tab, close };
+import window.notices { for_rapidkoi, settings_failed, all_apps_failed };
+import window.settings_app;
+import window.allapps;
+import window.appinfo { close_info };
+import core.bundles.loader { why };
+
+/**
+ * Opens Rapidkoi's Settings app: its tab when it's open, else a new one. If
+ * it can't start, the notice says why.
+ */
+fun open_settings(m: Model): Model {
+    if let .Some(id) = open_tab_of(m, settings_app.SETTINGS_KEY) {
+        return show_tab(m, id);
+    }
+    // The module is kept for the run, so opening it again compiles nothing.
+    let held = Ref.new(m.modules);
+    match settings_app.open_kept(held, m.engine, m.now) {
+        .Ok(page) => add_tab(Model { modules: held.get(), ..m }, page),
+        .Err(r) => for_rapidkoi(m, settings_failed(why(r))),
+    }
+}
+
+/**
+ * The dock's All apps button: opens All apps, remembering the tab you were
+ * on. Pressed while All apps is in front, it closes it and takes you back
+ * there, so the button works as a toggle. If it can't start, the notice
+ * says why.
+ */
+fun open_all_apps(m: Model): Model {
+    if let .Some(id) = open_tab_of(m, allapps.ALL_APPS_KEY) {
+        return if m.current == Some(id) { closed_all_apps(m, id) } else { show_tab(m, id) };
+    }
+    // The module is kept for the run, so opening it again compiles nothing.
+    let held = Ref.new(m.modules);
+    match allapps.open_kept(held, m.engine, m.now) {
+        .Ok(page) => add_tab(Model { modules: held.get(), before_all_apps: m.current, ..m }, page),
+        .Err(r) => for_rapidkoi(m, all_apps_failed(why(r))),
+    }
+}
+
+/**
+ * Closes All apps when a message took you from it to another tab: it's
+ * where you find apps, not one you keep open. The tab now in front stays in
+ * front. App info closes too unless All apps is in front.
+ *
+ * @param before the window before the message
+ * @param after the window after it
+ */
+fun left_all_apps(before: Model, after: Model): Model {
+    let left = match open_tab_of(after, allapps.ALL_APPS_KEY) {
+        .Some(id) if before.current == Some(id) && after.current != Some(id) => Model {
+            before_all_apps: None,
+            ..close(after, id),
+        },
+        _ => after,
+    };
+    // App info belongs to All apps, so it closes once All apps isn't in front.
+    match (left.info, open_tab_of(left, allapps.ALL_APPS_KEY)) {
+        (.Some(_), .Some(id)) if left.current == Some(id) => left,
+        (.Some(_), _) => close_info(left),
+        (.None, _) => left,
+    }
+}
+
+/** Closes All apps from its button and shows the tab you were on before, if it's still open. */
+fun closed_all_apps(m: Model, id: i64): Model {
+    let closed = close(m, id);
+    let back = match m.before_all_apps {
+        .Some(b) => show_tab(closed, b),
+        .None => closed,
+    };
+    Model { before_all_apps: None, ..back }
+}

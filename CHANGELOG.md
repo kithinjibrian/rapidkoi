@@ -8,6 +8,11 @@ Never deleted. Older entries are never modified.
 
 ## [Unreleased]
 
+### Changed
+- Rapidkoi is four packages in `packages/` (PRP-078): `core` (guests, bundles, trust, the network, storage, people; no kivuli or GTK, so every platform's app can build on it), `shell` (the app, `./main`), `tools` and `testkit` (what their tests share). Rapidkoi's own Rust apps are `apps/`. `./scripts/check.sh` checks every package.
+- The developer commands are `./rapidkoi-tools pack | keygen | publish | serve`, a binary with no GTK; `./main` is the app only.
+- On Lugha v18 (lughac 0.18), kivuli 0.69.1 and the packages' v18 releases. Rapidkoi reaches files, the network, the clock and randomness only through what `main` is given, each module taking the narrowest part (DECISION-106): its own files through the data folder's `Dir`, so the kernel keeps them inside it. A length past 32 bits sent to an app is refused rather than wrapped; request deadlines use the monotonic clock.
+
 ### Fixed
 - A request to an IPv6 6to4 (`2002::/16`) or Teredo (`2001::/32`) address is refused, as this computer and the local network are: both carry an IPv4 address inside and are all but unused.
 - A manifest lists at most 16 banners; a longer list is refused before it's read.

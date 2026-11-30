@@ -1,0 +1,143 @@
+/**
+ * Backup words: the 16-byte master secret as 12 words from BIP-39's
+ * English list, and back. The secret's 128 bits and the first 4 bits of
+ * its SHA-256 make 132 bits, read as 12 groups of 11, each a word's place
+ * in the list. Those 4 checksum bits catch most mistyped words. Pure:
+ * nothing here saves, logs or shows a word.
+ *
+ * Doesn't keep the secret: that's `people.identity`.
+ */
+import std.crypto { sha256 };
+
+/** How many backup words there are. */
+const WORD_COUNT: i64 = 12;
+/** The secret's size in bytes: the 128 bits that 12 words hold besides the checksum. */
+const SECRET_BYTES: i64 = 16;
+
+/** Why typed words aren't a secret. The window shows each the same way: "These words aren't right". */
+public enum WordsError {
+    /** Not 12 words. */
+    Count,
+    /** The word at this place, counting from 0, isn't in the list. */
+    NotAWord(i64),
+    /** Every word is in the list, but the checksum doesn't match, so at least one is wrong. */
+    Checksum,
+} with Eq
+
+/** BIP-39's English list: 2,048 words, sorted. */
+fun list(): string[] = include_str("../../assets/words/english.txt").lines();
+
+/** Returns the 12 words for a 16-byte secret. Panics on a secret of any other size. */
+public fun words_of(secret: u8[]): string[] {
+    // `people.identity` only ever holds a 16-byte secret, so any other size is a bug.
+    if secret.len != SECRET_BYTES {
+        panic("a backup-words secret is {SECRET_BYTES} bytes, not {secret.len}");
+    }
+    let bits = bits_of(secret, checksum(secret));
+    let all_words = list();
+    let mut out: string[] = [];
+    for i in 0..WORD_COUNT {
+        let mut at = 0;
+        for b in 0..11 {
+            at = at * 2 + bits[i * 11 + b];
+        }
+        out.push(all_words[at]);
+    }
+    out
+}
+
+/**
+ * Returns the secret 12 typed words stand for. Case doesn't matter, and
+ * spaces around each word are trimmed.
+ *
+ * @returns the 16 bytes; `Err(Count)` when there aren't 12 words,
+ *     `Err(NotAWord(place))` for the first word not in the list, and
+ *     `Err(Checksum)` when the checksum doesn't match
+ */
+public fun secret_of(typed: string[]): Result<u8[], WordsError> {
+    if typed.len != WORD_COUNT {
+        return Err(WordsError.Count);
+    }
+    let all_words = list();
+    let mut bits: i64[] = [];
+    for i in 0..WORD_COUNT {
+        let at = match place_of(all_words, plain(typed[i])) {
+            .Some(n) => n,
+            .None => {
+                return Err(WordsError.NotAWord(i));
+            }
+        };
+        let mut b = 10;
+        while b >= 0 {
+            bits.push(at >> b & 1);
+            b -= 1;
+        }
+    }
+    let mut secret: u8[] = [];
+    for i in 0..SECRET_BYTES {
+        let mut byte = 0;
+        for b in 0..8 {
+            byte = byte * 2 + bits[i * 8 + b];
+        }
+        secret.push(byte.truncate<u8>());
+    }
+    let mut sum = 0;
+    for b in 0..4 {
+        sum = sum * 2 + bits[SECRET_BYTES * 8 + b];
+    }
+    if sum != checksum(secret) {
+        return Err(WordsError.Checksum);
+    }
+    Ok(secret)
+}
+
+/** Whether a typed word is this word, in any case and with spaces around it trimmed. */
+public fun same_word(word: string, typed: string): bool = plain(typed) == word;
+
+/** A typed word as the list holds them: trimmed, lower case. */
+fun plain(s: string): string {
+    let mut out = "";
+    for c of s.trim().chars() {
+        out = out + "{c.to_lower()}";
+    }
+    out
+}
+
+/** The first 4 bits of the secret's SHA-256, as a number 0–15. */
+fun checksum(secret: u8[]): i64 = sha256(secret)[0] as i64 >> 4;
+
+/** The secret's bits, then the checksum's 4, most significant first. */
+fun bits_of(secret: u8[], sum: i64): i64[] {
+    let mut bits: i64[] = [];
+    for byte of secret {
+        let mut b = 7;
+        while b >= 0 {
+            bits.push(byte as i64 >> b & 1);
+            b -= 1;
+        }
+    }
+    let mut b = 3;
+    while b >= 0 {
+        bits.push(sum >> b & 1);
+        b -= 1;
+    }
+    bits
+}
+
+/** A word's place in the sorted list, found by binary search. */
+
+fun place_of(words: string[], word: string): Option<i64> {
+    let (mut lo, mut hi) = (0, words.len - 1);
+    while lo <= hi {
+        let mid = (lo + hi) / 2;
+        if words[mid] == word {
+            return Some(mid);
+        }
+        if words[mid] < word {
+            lo = mid + 1;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    None
+}

@@ -1,0 +1,62 @@
+/**
+ * Which of Rapidkoi's own controls a built-in app may show, as its
+ * manifest's `controls` names them, and the check that each is one
+ * Rapidkoi knows.
+ *
+ * Doesn't decide who may use them: that's `bundles.loader`. Reading them
+ * from a manifest is `bundles.bundle`.
+ */
+import bundles.rules { BundleError };
+
+/**
+ * Which of Rapidkoi's own controls a built-in app shows. Rapidkoi still
+ * draws each one and decides what it does.
+ */
+public struct Controls {
+    /** Icons in the address box: `settings`, `share`. */
+    public address: string[],
+    /** Rows in its settings card: a group (`app_settings`) or one row (`app_settings.permissions`). */
+    public settings: string[],
+} with Eq
+
+/** The address box's icons a built-in app may show. */
+const ADDRESS_ICONS: string[] = ["settings", "share"];
+
+/** The settings card's groups and rows, as `controls` names them. */
+const SETTINGS_ROWS: string[] = [
+    "account",
+    "account.public_key",
+    "account.identity",
+    "app_settings",
+    "app_settings.servers",
+    "app_settings.permissions",
+    "app_settings.recent",
+    "app_data",
+    "app_data.state",
+    "forget",
+];
+
+/** Checks that each control is one Rapidkoi knows, named once. */
+fun check_controls(c: Controls): Result<(), BundleError> {
+    let mut seen: string[] = [];
+    for n of c.address {
+        if !ADDRESS_ICONS.any(fun(k: string) = k == n) {
+            return Err(BundleError.Wrong("controls", "names \"{n}\", which isn't an address icon"));
+        }
+        if seen.any(fun(s: string) = s == n) {
+            return Err(BundleError.Wrong("controls", "names \"{n}\" twice"));
+        }
+        seen.push(n);
+    }
+    let mut rows: string[] = [];
+    for n of c.settings {
+        if !SETTINGS_ROWS.any(fun(k: string) = k == n) {
+            return Err(BundleError.Wrong("controls", "names \"{n}\", which isn't a settings row"));
+        }
+        if rows.any(fun(s: string) = s == n) {
+            return Err(BundleError.Wrong("controls", "names \"{n}\" twice"));
+        }
+        rows.push(n);
+    }
+    Ok(())
+}

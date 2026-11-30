@@ -1,0 +1,236 @@
+// The kept copy of a signed app: its site's key, index and one build, read
+// back through the same checks as a live site; eviction; and moving a copy
+// kept in the older one-per-host layout to its app. Sites are published
+// into each test's own folder and never served here.
+import core.data.kept {
+    Meta,
+    kept_for,
+    old_for,
+    adopt,
+    keep,
+    files,
+    has,
+    read_meta,
+    write_meta,
+    size_of,
+    remove,
+    evict,
+};
+import core.data.store { Store };
+import core.trust.verify { Identity, VerifyError, check_site_at };
+import tools.commands.publish { make_key, publish_site };
+import tools.commands.desk { Desk };
+import testkit { write_counting, write_icon, TestFs };
+import support { store_of };
+import std.crypto { sha256, equal };
+
+/** The first keys of two apps at one address. */
+const ALICE: u8[] = [1; 32];
+const BOB: u8[] = [2; 32];
+
+/** When the checks run, in milliseconds since 1970. */
+const NOW: i64 = 1_700_000_000_000;
+
+/**
+ * A site for `host`, published with the counting stand-in into `site-NAME`
+ * in the test's folder, its key beside it; the project's absolute path.
+ */
+fun published(dir: Dir, entropy: Entropy, name: string, host: string): string {
+    let project = "site-{name}";
+    let at = "{dir.path().unwrap()}/{project}";
+    dir.make_dirs(project).unwrap();
+    write_counting(dir, "{project}/m.wasm");
+    write_icon(dir, project);
+    dir.write_file(
+        "{project}/rapidkoi.toml",
+        "[app]\nname = \"Counting\"\nversion = \"1.0.0\"\nhost = \"{host}\"\nmodule = \"m.wasm\"\nicon = \"icon.png\"\n[publish]\nkey = \"{at}.key\"\n",
+    ).unwrap();
+    let d = Desk { fs: TestFs { root: dir }, entropy: entropy, home: None };
+    make_key(d, at).unwrap();
+    publish_site(d, at).unwrap();
+    project
+}
+
+/** A published site's key, index and only build. */
+fun site_files(dir: Dir, project: string): (u8[], u8[], u8[]) {
+    let root = "{project}/site/.well-known/rapidkoi";
+    let builds = dir.list("{root}/builds").unwrap();
+    (
+        dir.read_bytes("{root}/key").unwrap(),
+        dir.read_bytes("{root}/index").unwrap(),
+        dir.read_bytes("{root}/builds/{builds[0]}").unwrap(),
+    )
+}
+
+@test
+fun a_kept_copy_passes_the_sites_own_checks(dir: Dir, entropy: Entropy) {
+    let s = store_of(dir);
+    let host = "localhost:18801";
+    let site = published(dir, entropy, "checks", host);
+    let (key, index, build) = site_files(dir, site);
+    let k = kept_for(s, host, ALICE);
+    assert(!has(k));
+    keep(k, key, index, build).unwrap();
+    assert(has(k));
+    match check_site_at([], host, files(k), None, NOW) {
+        .Ok((v, _)) => assert(equal(v.trust.build, sha256(build))),
+        .Err(_) => assert(false),
+    }
+}
+
+@test
+fun a_changed_byte_anywhere_fails_the_check(dir: Dir, entropy: Entropy) {
+    let s = store_of(dir);
+    let host = "localhost:18802";
+    let site = published(dir, entropy, "tamper", host);
+    let (key, index, build) = site_files(dir, site);
+    let k = kept_for(s, host, ALICE);
+    let mut bad = build;
+    bad[bad.len - 1] = bad[bad.len - 1] ^ 1;
+    keep(k, key, index, bad).unwrap();
+    assert(check_site_at([], host, files(k), None, NOW).is_err());
+    let mut worse = index;
+    worse[worse.len - 1] = worse[worse.len - 1] ^ 1;
+    keep(k, key, worse, build).unwrap();
+    assert(check_site_at([], host, files(k), None, NOW).is_err());
+}
+
+@test
+fun an_index_older_than_one_seen_is_refused(dir: Dir, entropy: Entropy) {
+    let s = store_of(dir);
+    let host = "localhost:18803";
+    let site = published(dir, entropy, "older", host);
+    let (key, index, build) = site_files(dir, site);
+    let k = kept_for(s, host, ALICE);
+    keep(k, key, index, build).unwrap();
+    let (_, r) = check_site_at([], host, files(k), None, NOW).unwrap();
+    // The keyring has seen a later sequence than the kept index's.
+    let seen = Identity { sequence: r.now.sequence + 1, ..r.now };
+    match check_site_at([seen], host, files(k), None, NOW) {
+        .Err(.Older(_, _)) => {}
+        _ => assert(false),
+    }
+}
+
+/** A build name that was never kept. */
+const ZEROS: string = "0000000000000000000000000000000000000000000000000000000000000000";
+
+@test
+fun one_build_is_kept_and_a_missing_file_is_a_404(dir: Dir) {
+    let s = store_of(dir);
+    let k = kept_for(s, "localhost:18804", ALICE);
+    keep(k, [1], [2], [3, 3]).unwrap();
+    keep(k, [1], [2], [4, 4, 4]).unwrap();
+    // Only the newer build is left: key, index and one .rkb.
+    assert_eq(dir.list(k.dir).unwrap().filter(fun(n: string) = n.ends_with(".rkb")).len, 1);
+    let get = files(k);
+    assert_eq(get("/.well-known/rapidkoi/builds/{ZEROS}.rkb"), Ok((404, [])));
+    assert_eq(get("/.well-known/rapidkoi/../../etc"), Ok((404, [])));
+    assert_eq(get("/.well-known/rapidkoi/index"), Ok((200, [2])));
+}
+
+@test
+fun meta_round_trips(dir: Dir) {
+    let s = store_of(dir);
+    let k = kept_for(s, "localhost:18805", ALICE);
+    assert(read_meta(k).is_none());
+    let m = Meta { checked: 10, opened: 20, moved: Some([9; 32]) };
+    write_meta(k, m).unwrap();
+    assert_eq(read_meta(k), Some(m));
+}
+
+@test
+fun remove_takes_it_all_and_size_counts_it(dir: Dir) {
+    let s = store_of(dir);
+    let k = kept_for(s, "localhost:18806", ALICE);
+    assert_eq(size_of(k), 0);
+    let mut build: u8[] = [];
+    for _ in 0..100 {
+        build.push(3);
+    }
+    keep(k, [1, 1], [2, 2, 2], build).unwrap();
+    assert_eq(size_of(k), 105);
+    remove(k).unwrap();
+    assert((!has(k), dir.exists(k.dir)) == (true, false));
+    // Removing a copy that isn't there succeeds and does nothing.
+    remove(k).unwrap();
+}
+
+/** A kept copy for `host` of about `n` bytes, last opened at `opened`. */
+fun kept_of(s: Store, host: string, n: i64, opened: i64) {
+    let k = kept_for(s, host, ALICE);
+    let mut build: u8[] = [];
+    for _ in 0..n {
+        build.push(opened.truncate<u8>());
+    }
+    keep(k, [1], [2], build).unwrap();
+    write_meta(k, Meta { checked: 0, opened: opened, moved: None }).unwrap();
+}
+
+@test
+fun eviction_goes_oldest_first_and_never_takes_a_pin(dir: Dir) {
+    let s = store_of(dir);
+    kept_of(s, "a", 1000, 1);
+    kept_of(s, "b", 1000, 2);
+    kept_of(s, "c", 1000, 3);
+    // Over 2500 bytes, the least recently opened unpinned copy goes, and no more.
+    assert_eq(evict(s, [kept_for(s, "a", ALICE)], 2500), Ok(1));
+    assert(
+        (
+            has(kept_for(s, "a", ALICE)),
+            has(kept_for(s, "b", ALICE)),
+            has(kept_for(s, "c", ALICE)),
+        ) == (true, false, true),
+    );
+    // However low the limit, a pinned app's copy stays.
+    assert_eq(evict(s, [kept_for(s, "a", ALICE)], 10), Ok(1));
+    assert((has(kept_for(s, "a", ALICE)), has(kept_for(s, "c", ALICE))) == (true, false));
+}
+
+@test
+fun nothing_kept_is_nothing_to_evict(dir: Dir) {
+    let s = store_of(dir);
+    assert_eq(evict(s, [], 0), Ok(0));
+}
+
+@test
+fun two_apps_at_one_address_keep_their_own_copies(dir: Dir) {
+    // Each app has its own copy, found by its host and first key.
+    let s = store_of(dir);
+    keep(kept_for(s, "notes.dafifi.net", ALICE), [1], [1], [1]).unwrap();
+    keep(kept_for(s, "notes.dafifi.net", BOB), [2], [2], [2]).unwrap();
+    let alice = files(kept_for(s, "notes.dafifi.net", ALICE));
+    let bob = files(kept_for(s, "notes.dafifi.net", BOB));
+    assert_eq(alice("/.well-known/rapidkoi/key"), Ok((200, [1])));
+    assert_eq(bob("/.well-known/rapidkoi/key"), Ok((200, [2])));
+}
+
+@test
+fun a_copy_kept_per_host_goes_to_the_app_whose_key_signed_it(dir: Dir, entropy: Entropy) {
+    let s = store_of(dir);
+    let project = published(dir, entropy, "adopt", "localhost:18807");
+    let (key, index, build) = site_files(dir, project);
+    keep(old_for(s, "localhost:18807"), key, index, build).unwrap();
+    let signer = check_site_at(
+        [],
+        "localhost:18807",
+        files(old_for(s, "localhost:18807")),
+        None,
+        NOW,
+    ).unwrap().0.trust.key;
+    // Offered to an app whose keys didn't sign it, the copy stays where it is.
+    adopt(s, "localhost:18807", BOB, [BOB]);
+    assert(
+        (has(old_for(s, "localhost:18807")), has(kept_for(s, "localhost:18807", BOB))) == (
+            true,
+            false,
+        ),
+    );
+    adopt(s, "localhost:18807", signer, [signer]);
+    assert(
+        (has(old_for(s, "localhost:18807")), has(kept_for(s, "localhost:18807", signer))) == (
+            false,
+            true,
+        ),
+    );
+}

@@ -1,0 +1,111 @@
+/**
+ * The current and previous sessions. The current session is the `open`
+ * file, saved whenever it changes. At launch, the session that just ended
+ * becomes the previous one (the `previous` file), which the new tab's
+ * Restore can bring back. It is kept until the next launch, then replaced.
+ *
+ * Doesn't decide what Restore does with the windows: that's `shell`.
+ */
+import core.data.store { Store, save, remove, reason as store_reason };
+import core.data.remembered { Recalled, recall };
+import core.data.openfile { Open, OpenTab, MAX_OPEN_FILE, open_file, read_open };
+import data.saving { restore_open };
+import core.data.states { drop_host_instance };
+import core.net.address { parse, shown };
+import window.window { Model, Notice };
+import window.notices {
+    joined,
+    with_more,
+    couldnt_save,
+    session_not_cleared_full,
+    set_aside,
+    session_not_cleared,
+};
+
+/** Where the previous session waits for Restore. */
+const PREVIOUS: string = "previous";
+
+/**
+ * Starts a session: the one that just ended becomes the previous one,
+ * replacing an older one that was never restored, unless it was empty;
+ * then the older one stays on offer.
+ *
+ * @param m the window, its data folder restored
+ * @param s the data folder
+ * @returns the window, its `previous` set, with a notice if a file
+ *     couldn't be read or written
+ */
+fun begin_session(m: Model, s: Store): Model {
+    let (read, ended) = restore_open(m, s);
+    let mut notes: Notice[] = [];
+    let older = match recall(s, PREVIOUS, MAX_OPEN_FILE, read_open) {
+        .Read(o) => Some(o),
+        .Broken(aside, _) => {
+            notes.push(
+                set_aside(
+                    "your last session",
+                    "Rapidkoi couldn't read your last session, so it set it aside in {aside}",
+                ),
+            );
+            None
+        }
+        _ => None,
+    };
+    let previous = match ended {
+        // Only the session that just ended is offered, so an older one that
+        // was never restored is thrown away, with its extra windows' state.
+        .Some(o) if o.tabs.len > 0 => {
+            if let .Some(old) = older {
+                for why of discard(s, old, o) {
+                    notes.push(why);
+                }
+            }
+            if let .Err(e) = save(s, PREVIOUS, open_file(o)) {
+                notes.push(couldnt_save("your last session", store_reason(e)));
+            }
+            Some(o)
+        }
+        // Opening Rapidkoi and closing it without doing anything would
+        // otherwise wipe the session you could still restore.
+        _ => older,
+    };
+    let notice = with_more(read.notice, joined(notes));
+    Model { previous: previous, notice: notice, ..read }
+}
+
+/**
+ * Forgets the previous session once it's restored: it's part of the
+ * current one now, which becomes the next previous one in its turn.
+ */
+fun restored(m: Model): Model = match m.store {
+    .Some(s) => match remove(s, PREVIOUS) {
+        .Ok(()) => m,
+        .Err(e) => Model { notice: Some(session_not_cleared(store_reason(e))), ..m },
+    },
+    .None => m,
+};
+
+/**
+ * Removes the saved state of an old session's extra windows that the new
+ * one doesn't have; each app's first window keeps its state. Only signed
+ * apps keep state, and they're opened by address, so they're found by
+ * host. Returns a notice for each state that couldn't be removed.
+ */
+fun discard(s: Store, old: Open, kept: Open): Notice[] {
+    let mut failed: Notice[] = [];
+    for t of old.tabs {
+        let still = kept.tabs.any(fun(k: OpenTab) = k.path == t.path && k.instance == t.instance);
+        if t.instance != "" && !still {
+            if let .Ok(a) = parse(t.path) {
+                if let .Err(e) = drop_host_instance(s, shown(a), t.instance) {
+                    failed.push(
+                        session_not_cleared_full(
+                            "Rapidkoi couldn't remove an old window's state: {store_reason(e)}",
+                        ),
+                    );
+                }
+            }
+        }
+    }
+    failed
+}

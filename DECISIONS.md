@@ -454,6 +454,18 @@ Its first use is sync: what earlier entries call "the relay" (DECISION-068 to 07
 
 ## DEFERRED — Acknowledged, not yet needed
 
+### DECISION-110 — A package for fake capabilities (generic code)
+
+**Status:** deferred (raised by PRP-078; to propose separately)
+**Raised:** 2026-11-30, splitting Rapidkoi into packages: `packages/testkit`'s fake capabilities (`TestFs`, a `Fs` over one `Dir` that refuses paths outside it; `NoFs`, `NoNet`, `NoEntropy`, refusing; `StillClock`, a clock that never moves) could serve any Lugha program's tests unchanged.
+**Revisit when:** another Lugha program's tests want them, or the owner asks.
+
+**Question:** Should they be a Lugha package of their own (core decision 9: generic pieces become their own packages), or something lughac's test runner gives?
+
+**Meanwhile:** they live in `testkit`, as they are; `testkit` also holds Rapidkoi's own stand-in apps and fixtures, which stay.
+
+---
+
 ### DECISION-109 — `lughac build -O 2` is terminated on lughac 0.18 (lughac)
 
 **Status:** deferred (parked by the owner, 2026-11-30: "will check what is wrong later")
@@ -849,6 +861,8 @@ Its first use is sync: what earlier entries call "the relay" (DECISION-068 to 07
   - `apps/`: the built-in Rust apps and their `.rkb`.
 - **A new package:** generic ones get their own repo (core decision 9); Rapidkoi's own go in `packages/`, depending downward only (core ← tools, shell, bridge). Hosts and build glue go in `platforms/`.
 - **Order:** the port to Lugha v18 first, in today's layout; then the split (a PRP); then Android (a PRP).
+
+**Built:** the split is PRP-078: `packages/core`, `shell`, `tools` and `testkit` (no `platforms/` yet). `include_str` reaches only its own package, so each asset lives in the package that builds it in; each package's `lugha.toml` governs its `src/` and `test/`.
 
 **Still to check, before the split's PRP:** whether `include_str` reaches files outside its package (`apps/`), and how lughac finds the right `lugha.toml` among several. **Before Android's:** byte arrays across `--jni` (trees and blobs are bytes; today only numbers, strings and handles cross), and wasmtime's C API on `aarch64-linux-android` (WAMR is the fallback, DECISION-003).
 

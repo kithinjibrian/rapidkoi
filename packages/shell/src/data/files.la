@@ -1,0 +1,209 @@
+/**
+ * The person's files: one the person chose, read into an app's blob; a
+ * blob saved back over the file a handle names; or a blob saved to a new
+ * file the person chose. Each touches the disk: run it in a task, never in
+ * `update`. A file's size is checked before it's read, a save never
+ * overwrites a change made since the file was read (its SHA-256 tells),
+ * and every write is a temporary file renamed into place. Paths never
+ * reach the app: it gets a name, a size and a sentence.
+ *
+ * Doesn't decide which file a handle names: that's `window.handles`.
+ */
+import std.crypto { sha256 };
+import core.data.folders { split_path };
+import core.data.store { Store };
+import core.trust.keys { hex };
+import data.databases { Call, Queried, call };
+import core.guest.effectkinds { BatchStep, BlobRead };
+import core.guest.limits { MAX_BLOB };
+
+/** What a file task came to. */
+enum Filed {
+    /** Read into a blob: its key, its name, its size in bytes, the path, its SHA-256, and whether it opened to be modified. */
+    Opened(string, string, i64, string, u8[], bool),
+    /** Saved back through a handle: the handle, the size in bytes, the new SHA-256. */
+    Saved(string, i64, u8[]),
+    /** Saved to a new file: its name, its size in bytes, the path, its SHA-256. */
+    SavedAs(string, i64, string, u8[]),
+    /** The sentence the app gets. */
+    Failed(string),
+} with Eq
+
+const TOO_BIG: string = "This file is over 16 MB";
+
+const CHANGED: string = "This file changed since it was opened";
+
+const CANT_READ: string = "Rapidkoi couldn't read this file";
+
+const CANT_SAVE: string = "Rapidkoi couldn't save this file";
+
+/**
+ * Reads the file the person chose into blob `key` of the app whose
+ * database is `db` in `s`, as `blob_set` would store it.
+ *
+ * @param edit whether it opened to be modified, in which case the answer
+ *     gets a handle
+ * @returns `Opened`, or `Failed` with the app's sentence when the file is
+ *     too big or unreadable, or the write is refused
+ */
+fun open_into(fs: Fs, s: Store, db: string, path: string, key: string, edit: bool): Filed {
+    let bytes = match whole(fs, path) {
+        .Ok(b) => b,
+        .Err(why) => {
+            return Filed.Failed(why);
+        }
+    };
+    match call(fs, s, db, Call.Write([BatchStep.BlobSet(key, bytes, None)])) {
+        .Answer(_, _) => Filed.Opened(key, name_of(path), bytes.len, path, sha256(bytes), edit),
+        .Failed(why) => Filed.Failed(why),
+    }
+}
+
+/**
+ * Saves blob `key` over the file at `path`, unless the file changed since
+ * it was read or last saved, which is when its SHA-256 is no longer
+ * `expected`.
+ *
+ * @returns `Saved` with the new hash, or `Failed` with the app's sentence;
+ *     the file is left as it was on a failure
+ */
+fun save_back(
+    fs: Fs,
+    entropy: Entropy,
+    s: Store,
+    db: string,
+    path: string,
+    handle: string,
+    key: string,
+    expected: u8[],
+): Filed {
+    let bytes = match blob_of(fs, s, db, key) {
+        .Ok(b) => b,
+        .Err(why) => {
+            return Filed.Failed(why);
+        }
+    };
+    // A file that is gone, too big to read, or different was changed by
+    // something else, so saving over it would lose that change.
+    if !unchanged(fs, path, expected) {
+        return Filed.Failed(CHANGED);
+    }
+    match write_safely(fs, entropy, path, bytes, Some(expected)) {
+        .Ok(()) => Filed.Saved(handle, bytes.len, sha256(bytes)),
+        .Err(.Changed) => Filed.Failed(CHANGED),
+        .Err(.Disk(_)) => Filed.Failed(CANT_SAVE),
+    }
+}
+
+/** Says whether the file at `path` is still there and still hashes to `expected`. */
+fun unchanged(fs: Fs, path: string, expected: u8[]): bool = match whole(fs, path) {
+    .Ok(now) => sha256(now) == expected,
+    .Err(_) => false,
+};
+
+/** Why `write_safely` didn't write. */
+enum Unwritten {
+    /** The file changed while the new bytes were being written. */
+    Changed,
+    /** The disk refused: the system's message. */
+    Disk(string),
+}
+
+/**
+ * Saves blob `key` to the new file the person chose at `path`. It replaces
+ * a file already there without asking, because the save dialog asked.
+ *
+ * @returns `SavedAs`, or `Failed` with the app's sentence
+ */
+fun save_new(fs: Fs, entropy: Entropy, s: Store, db: string, path: string, key: string): Filed {
+    let bytes = match blob_of(fs, s, db, key) {
+        .Ok(b) => b,
+        .Err(why) => {
+            return Filed.Failed(why);
+        }
+    };
+    match write_safely(fs, entropy, path, bytes, None) {
+        .Ok(()) => Filed.SavedAs(name_of(path), bytes.len, path, sha256(bytes)),
+        .Err(_) => Filed.Failed(CANT_SAVE),
+    }
+}
+
+/** Returns a path's last part: all the app may know of where a file is. */
+fun name_of(path: string): string {
+    let parts = path.split("/");
+    parts[parts.len - 1]
+}
+
+/** A file's bytes, its size checked first so a huge one is never read. */
+fun whole(fs: Fs, path: string): Result<u8[], string> {
+    let (folder, name) = split_path(path);
+    let dir = fs.dir(folder).map_err(fun(_: string) = CANT_READ)?;
+    let size = dir.size(name).map_err(fun(_: string) = CANT_READ)?;
+    if size > MAX_BLOB {
+        return Err(TOO_BIG);
+    }
+    let bytes = dir.read_bytes(name).map_err(fun(_: string) = CANT_READ)?;
+    // The file may have grown between asking its size and reading it.
+    if bytes.len > MAX_BLOB {
+        return Err(TOO_BIG);
+    }
+    Ok(bytes)
+}
+
+/** A blob's whole bytes, or the app's sentence. */
+fun blob_of(fs: Fs, s: Store, db: string, key: string): Result<u8[], string> {
+    match call(fs, s, db, Call.BlobGet(BlobRead { key: key, from: 0, len: MAX_BLOB, hash: None })) {
+        .Answer(v, _) => match v.get("bytes") {
+            .Some(.Bytes(b)) => Ok(b),
+            _ => Err(CANT_READ),
+        },
+        .Failed(why) => Err(why),
+    }
+}
+
+/**
+ * Writes `bytes` to `path` so a crash leaves the old file or the new one:
+ * a temporary file beside it, synced, renamed over it, the folder synced.
+ * The new file takes the folder's default permissions.
+ *
+ * @param expected the hash the file must still have just before the
+ *     rename, or `None` to replace whatever is there
+ * @returns `Err(Changed)` when the file no longer has `expected`, with
+ *     nothing written; `Err(Disk)` when the disk refused
+ */
+fun write_safely(
+    fs: Fs,
+    entropy: Entropy,
+    path: string,
+    bytes: u8[],
+    expected: Option<u8[]>,
+): Result<(), Unwritten> {
+    let (folder, name) = split_path(path);
+    let dir = fs.dir(folder).map_err(Unwritten.Disk)?;
+    // A random name, so the temporary file is never one already there, left
+    // by a crash or put there to be renamed over the person's file.
+    let tmp = ".{name}.{hex(entropy.bytes(8))}.rapidkoi-saving";
+    if dir.exists(tmp) {
+        return Err(Unwritten.Disk("{folder}/{tmp} already exists"));
+    }
+    let written = dir.write_bytes(tmp, bytes).map(fun(_: i64) = ()).and_then(
+        fun(_) = dir.sync(tmp),
+    );
+    // Writing a big file takes a while, so the file is looked at again just
+    // before it's replaced: a change made meanwhile isn't saved over. A
+    // change in the moment between this look and the rename can still be
+    // lost; nothing short of the editors agreeing on a lock prevents that.
+    let done: Result<(), Unwritten> = match written {
+        .Err(e) => Err(Unwritten.Disk(e)),
+        .Ok(()) => match expected {
+            .Some(h) if !unchanged(fs, path, h) => Err(Unwritten.Changed),
+            _ => dir.rename(tmp, name).map_err(Unwritten.Disk),
+        },
+    };
+    if let .Err(e) = done {
+        // Never leave a half-written temporary file in the person's folder.
+        let _ = dir.remove_file(tmp);
+        return Err(e);
+    }
+    dir.sync(".").map_err(Unwritten.Disk)
+}

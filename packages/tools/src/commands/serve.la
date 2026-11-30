@@ -1,0 +1,202 @@
+/**
+ * The `serve` command. `./main serve BUNDLE.rkb [--port N]` serves one bundle
+ * to Rapidkoi at `rapidkoi://localhost:PORT`, for development; the bundle is
+ * re-read and re-checked on every request, so a repack needs no restart.
+ * `./main serve SITE/` serves a folder `commands.publish` wrote. Either way it
+ * listens on 127.0.0.1 only, and answers only GET.
+ *
+ * A site serves its key, its index, builds named `builds/` plus 64 lowercase
+ * hex digits plus `.rkb`, and its landing page for every path outside
+ * `/.well-known/rapidkoi/`. Any other name under that folder is a 404. No
+ * other request path reaches the disk.
+ *
+ * Doesn't sign or verify a site's files: `commands.publish` signs them, and
+ * Rapidkoi checks them when it fetches them.
+ */
+import std.http { Request, Response };
+import core.data.folders { read_path };
+import core.bundles.signing { read_any };
+import core.bundles.rules { reason };
+
+/** Where a development server serves its bundle, the path Rapidkoi fetches an app from. */
+const BUNDLE_PATH: string = "/.well-known/rapidkoi/app.rkb";
+
+/** Where a site keeps Rapidkoi's files. */
+const SITE_PATH: string = "/.well-known/rapidkoi/";
+
+/** The same folder, inside the site's folder. */
+const SITE_DIR: string = ".well-known/rapidkoi/";
+
+/**
+ * Runs `serve` from the program's arguments, until Ctrl+C stops the program.
+ *
+ * @param argv the program's arguments: `argv[0]` its path, `argv[1]` "serve"
+ * @param fs reads the bundle or the site
+ * @param net listens
+ * @returns the exit code, 1: it returns only when the arguments or the bundle
+ *     are wrong, or when it can't listen
+ */
+fun run(argv: string[], fs: Fs, net: Net, console: Console): i32 {
+    let mut rest: string[] = [];
+    for i in 2..argv.len {
+        rest.push(argv[i]);
+    }
+    let (file, port, folder) = match prepare(fs, rest) {
+        .Ok(p) => p,
+        .Err(e) => {
+            console.eprintln("rapidkoi serve: {e}");
+            return 1;
+        }
+    };
+    let m = match folder {
+        .Some(_) => "the site {file}",
+        .None => read_any(read_path(fs, file).unwrap_or([])).map(
+            fun(o) = "{o.bundle.manifest.name} {o.bundle.manifest.version}",
+        ).unwrap_or(file),
+    };
+    // stderr is unbuffered, so the line shows at once, even in a log.
+    console.eprintln("serving {m} at rapidkoi://localhost:{port} (Ctrl+C to stop)");
+    // Listening on 127.0.0.1 only keeps the server unreachable from other
+    // machines.
+    match http.serve(net, "127.0.0.1:{port}", fun(r: Request) = handle(fs, folder, file, port, r)) {
+        .Ok(()) => 0,
+        .Err(e) => {
+            console.eprintln("rapidkoi serve: can't listen on 127.0.0.1:{port}: {e}");
+            1
+        }
+    }
+}
+
+/**
+ * Checks `serve`'s arguments, and the bundle or site, before anything listens.
+ *
+ * @param args the bundle's or site's path, and `--port N` (8000 if not given)
+ * @returns the path, the port and a site's folder; or what's wrong: no path, an unknown flag, a
+ *     port outside 1 to 65535, a file that can't be read or isn't a valid
+ *     bundle, or a folder without a site's key and index
+ */
+fun prepare(fs: Fs, args: string[]): Result<(string, i64, Option<Dir>), string> {
+    let mut file: Option<string> = None;
+    let mut port = 8000;
+    let mut i = 0;
+    while i < args.len {
+        let a = args[i];
+        if a == "--port" {
+            if i + 1 >= args.len {
+                return Err("--port needs a value");
+            }
+            port = parse_i64(args[i + 1]).ok_or("--port takes a number from 1 to 65535")?;
+            if port < 1 || port > 65535 {
+                return Err("--port takes a number from 1 to 65535");
+            }
+            i += 2;
+        } else if a.starts_with("-") {
+            return Err("unknown flag {a}");
+        } else {
+            file = Some(a);
+            i += 1;
+        }
+    }
+    let f = file.ok_or("no bundle given: rapidkoi serve BUNDLE.rkb [--port N]")?;
+    // A site is served through its folder's `Dir`, so no request reaches
+    // anything outside it.
+    if let .Ok(d) = fs.dir(f) {
+        if !d.is_file("{SITE_DIR}key") || !d.is_file("{SITE_DIR}index") {
+            return Err("{f} isn't a published site: run rapidkoi publish first");
+        }
+        return Ok((f, port, Some(d)));
+    }
+    let bytes = read_path(fs, f).map_err(fun(e: string) = "can't read {f}: {e}")?;
+    read_any(bytes).map_err(reason)?;
+    Ok((f, port, None))
+}
+
+/**
+ * Answers one request: 405 for any method but GET; for a site folder, what
+ * `site` answers; for a bundle, its current bytes at `BUNDLE_PATH`, a hint at
+ * `/`, and 404 for any other path. 500 with the reason when the bundle can't
+ * be read or is no longer valid.
+ *
+ * @param folder a site's folder, or `None` for a bundle
+ * @param file the bundle, re-read and re-checked on every request
+ * @param port the port, shown in the hint
+ */
+public fun handle(fs: Fs, folder: Option<Dir>, file: string, port: i64, r: Request): Response {
+    if r.method != "GET" {
+        return http.text(405, "Only GET");
+    }
+    if let .Some(d) = folder {
+        return site(d, r.path);
+    }
+    if r.path == "/" {
+        return http.text(200, "Rapidkoi development server: open rapidkoi://localhost:{port}");
+    }
+    if r.path != BUNDLE_PATH {
+        return http.text(404, "Not here: Rapidkoi fetches {BUNDLE_PATH}");
+    }
+    let bytes = match read_path(fs, file) {
+        .Ok(b) => b,
+        .Err(e) => {
+            return http.text(500, "can't read {file}: {e}");
+        }
+    };
+    // Checked again on every request, so a repack in progress or a broken
+    // build is refused here instead of being handed to Rapidkoi.
+    if let .Err(e) = read_any(bytes) {
+        return http.text(500, reason(e));
+    }
+    Response {
+        status: 200,
+        headers: Map { "content-type": "application/vnd.rapidkoi.bundle" },
+        body: bytes,
+    }
+}
+
+/**
+ * Answers a request for a published site: its key, its index or a build,
+ * served as they are, and the landing page for any path outside `SITE_PATH`.
+ * Only those names are ever looked up on disk.
+ */
+fun site(dir: Dir, path: string): Response {
+    // Any other path is the app's address or a link into it, so a browser
+    // gets the landing page.
+    if !path.starts_with(SITE_PATH) {
+        return match dir.read_bytes("index.html") {
+            .Ok(bytes) => Response {
+                status: 200,
+                headers: Map { "content-type": "text/html; charset=utf-8" },
+                body: bytes,
+            },
+            .Err(_) => http.text(404, "Not here: this site has no landing page"),
+        };
+    }
+    let name = path.slice(SITE_PATH.len, path.len);
+    let kind = if name == "key" || name == "index" {
+        "application/cbor"
+    } else if is_build(name) {
+        "application/vnd.rapidkoi.bundle"
+    } else {
+        return http.text(
+            404,
+            "Not here: a site serves {SITE_PATH}key, index and builds/<sha256>.rkb",
+        );
+    };
+    match dir.read_bytes("{SITE_DIR}{name}") {
+        .Ok(bytes) => Response { status: 200, headers: Map { "content-type": kind }, body: bytes },
+        .Err(_) => http.text(404, "No such build"),
+    }
+}
+
+/** Whether a name is `builds/`, then exactly 64 lowercase hex digits, then `.rkb`. */
+fun is_build(name: string): bool {
+    if name.len != 7 + 64 + 4 || !name.starts_with("builds/") || !name.ends_with(".rkb") {
+        return false;
+    }
+    let digits = "0123456789abcdef";
+    for i in 7..71 {
+        if !digits.contains(name.slice(i, i + 1)) {
+            return false;
+        }
+    }
+    true
+}

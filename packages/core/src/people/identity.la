@@ -1,0 +1,326 @@
+/**
+ * Who you are to each app. This computer has one master secret of 16
+ * random bytes, so it can be written down as 12 backup words
+ * (`people.words`). Each app's Ed25519 key is derived from it with
+ * HKDF-SHA256 and the app's identity: its host, the key first trusted for
+ * it, and its generation. Apps get only public keys and sign-in
+ * signatures, never the secret or a seed. A signature covers the verified
+ * host, so a server that checks it against its own host rejects one made
+ * for another. No per-app secret is stored: each seed is worked out when
+ * it's needed.
+ *
+ * Doesn't decide which generation an app's key uses: that's
+ * `people.account`.
+ */
+import std.crypto { hkdf_sha256, ed25519_public, ed25519_sign };
+import cbor { Value, Entry, Limits, decode, encode };
+import data.store { Store, StoreError, load, save, remove, reason as store_reason };
+import trust.keys { hex };
+import people.words { words_of };
+
+/** This computer's master secret. It's never sent anywhere, and shown only as backup words. */
+public struct Master {
+    public secret: u8[],
+} with Eq
+
+/** Why an identity couldn't be made or used. */
+public enum IdentityError {
+    /** The data folder couldn't be used. */
+    Store(StoreError),
+    /** `std.crypto` failed, with its message. */
+    Crypto(string),
+    /**
+     * The identity file is damaged or was written by a newer Rapidkoi, or
+     * `adopt` was given a secret of the wrong size, with why. A file is left
+     * as it is.
+     */
+    Broken(string),
+}
+
+/**
+ * The identity file's name. Only `adopt` writes a different secret over
+ * it, and `window.backup` calls that only once you've agreed.
+ */
+const FILE: string = "identity";
+
+/** Where an old format-1 identity, with a 32-byte secret, is moved to. Rapidkoi never deletes it. */
+const OLD_FILE: string = "identity-v1";
+
+/** The master secret's size in bytes: what 12 backup words hold. */
+const SECRET_BYTES: i64 = 16;
+
+/** What you've done about backing up the secret, kept beside it in the identity file. */
+public struct Backup {
+    /**
+     * You wrote the words down and they were checked, or you typed them in
+     * to restore. Once it's true, Rapidkoi doesn't show the words again.
+     */
+    public backed_up: bool,
+    /** The reminder to back up was closed, or the words were backed up, so it isn't shown again. */
+    public reminded: bool,
+}
+
+/** What every derivation starts with. Changing it would change every key, so no app would know you. */
+const LABEL: string = "rapidkoi identity v1";
+
+/**
+ * Returns this computer's master secret, making it the first time: 16
+ * random bytes, saved owner-only and marked not yet backed up.
+ *
+ * @param entropy the secure generator the secret comes from
+ * @returns `Err(Store)` when the identity file can't be read or saved,
+ *     and `Err(Broken)`
+ *     when the file is damaged or from a newer Rapidkoi. A broken file is
+ *     left alone, because replacing it would make you a stranger to every
+ *     app.
+ */
+public fun master(s: Store, entropy: Entropy): Result<Master, IdentityError> {
+    match load(s, FILE, 4096).map_err(IdentityError.Store)? {
+        .Some(bytes) => read(bytes),
+        .None => {
+            let secret = entropy.bytes(SECRET_BYTES);
+            write(s, secret, Backup { backed_up: false, reminded: false })?;
+            Ok(Master { secret: secret })
+        }
+    }
+}
+
+/**
+ * Returns this computer's master secret if one was made before, without
+ * making one, so Settings can name you before any app has asked for it.
+ *
+ * @returns `None` when there's no identity yet; `Err(Store)` or
+ *     `Err(Broken)` as `master`
+ */
+public fun existing(s: Store): Result<Option<Master>, IdentityError> = match load(
+    s,
+    FILE,
+    4096,
+).map_err(IdentityError.Store)? {
+    .Some(bytes) => Ok(Some(read(bytes)?)),
+    .None => Ok(None),
+};
+
+/**
+ * Moves an old format-1 identity aside to `identity-v1`, because its
+ * 32-byte secret can't be written as 12 backup words; the next `master`
+ * then makes a new one. Any other identity file is left as it is.
+ *
+ * @returns whether one was moved, so the window can say so once;
+ *     `Err(Store)` when it couldn't be read, saved or removed
+ */
+public fun retire_old(s: Store): Result<bool, IdentityError> {
+    let bytes = match load(s, FILE, 4096).map_err(IdentityError.Store)? {
+        .Some(b) => b,
+        .None => {
+            return Ok(false);
+        }
+    };
+    let format = match decode(bytes, LIMITS) {
+        .Ok(v) => v.get("format").and_then(fun(n: Value) = n.as_i64()),
+        .Err(_) => None,
+    };
+    if format != Some(1) {
+        return Ok(false);
+    }
+    // It's saved under the old name before the identity file is removed,
+    // so a crash between the two never loses it.
+    save(s, OLD_FILE, bytes).map_err(IdentityError.Store)?;
+    remove(s, FILE).map_err(IdentityError.Store)?;
+    Ok(true)
+}
+
+/**
+ * Returns what you've done about backing up; `None` before there's an
+ * identity.
+ *
+ * @returns `Err(Store)` or `Err(Broken)` as `master`
+ */
+public fun backup_of(s: Store): Result<Option<Backup>, IdentityError> = match load(
+    s,
+    FILE,
+    4096,
+).map_err(IdentityError.Store)? {
+    .Some(bytes) => Ok(Some(file_of(bytes)?.1)),
+    .None => Ok(None),
+};
+
+/**
+ * Whether there's an identity here whose words haven't been written down.
+ * An identity file that can't be read counts as false, so an error never
+ * shows as the menu's reminder dot.
+ */
+public fun unbacked(s: Store): bool = match backup_of(s) {
+    .Ok(.Some(b)) => !b.backed_up,
+    _ => false,
+};
+
+/**
+ * Records what you've done about backing up, keeping the secret. If there's
+ * no identity yet, one is made first.
+ *
+ * @returns errors as `master`
+ */
+public fun note_backup(s: Store, entropy: Entropy, b: Backup): Result<(), IdentityError> {
+    let m = master(s, entropy)?;
+    write(s, m.secret, b)
+}
+
+/**
+ * Makes `secret`, from typed backup words, who you are on this computer,
+ * marked as backed up. It replaces any identity already here without
+ * asking: `window.backup` asks you first.
+ *
+ * @returns `Err(Broken)` when the secret isn't 16 bytes, `Err(Store)` when
+ *     it can't be saved
+ */
+public fun adopt(s: Store, secret: u8[]): Result<Master, IdentityError> {
+    if secret.len != SECRET_BYTES {
+        return Err(IdentityError.Broken("its master secret isn't {SECRET_BYTES} bytes"));
+    }
+    write(s, secret, Backup { backed_up: true, reminded: true })?;
+    Ok(Master { secret: secret })
+}
+
+/** Returns the 12 backup words for this master secret. */
+public fun words_for(m: Master): string[] = words_of(m.secret);
+
+/**
+ * Returns your public key for one app.
+ *
+ * @param host the app's verified host
+ * @param origin the key first trusted for the app, kept when its key is
+ *     rotated
+ * @param generation which of your keys for the app to use
+ *     (`account.generation_for`)
+ * @returns `Err(Crypto)` when the key can't be worked out
+ */
+public fun public_key(
+    m: Master,
+    host: string,
+    origin: u8[],
+    generation: i64,
+): Result<u8[], IdentityError> {
+    ed25519_public(seed(m, host, origin, generation)?).map_err(
+        fun(e) = IdentityError.Crypto(e.message()),
+    )
+}
+
+/**
+ * Signs an app's sign-in challenge with your key for it. What's signed is
+ * `sign_in_message`: the verified host and the challenge.
+ *
+ * @returns `Err(Crypto)` when the key can't be worked out or signing fails
+ */
+public fun sign_in(
+    m: Master,
+    host: string,
+    origin: u8[],
+    generation: i64,
+    challenge: u8[],
+): Result<u8[], IdentityError> = ed25519_sign(
+    seed(m, host, origin, generation)?,
+    sign_in_message(host, challenge),
+).map_err(fun(e) = IdentityError.Crypto(e.message()));
+
+/**
+ * Returns exactly what a sign-in signs: the CBOR map `{kind: "rapidkoi
+ * sign-in", host, challenge}`. An app's server rebuilds it, with its own
+ * host, to check a signature.
+ */
+public fun sign_in_message(host: string, challenge: u8[]): u8[] = encode(
+    Value.Map([
+        entry("kind", Value.Text("rapidkoi sign-in")),
+        entry("host", Value.Text(host)),
+        entry("challenge", Value.Bytes(challenge)),
+    ]),
+);
+
+/**
+ * Returns how a key is named on screen: "User " and the key's first four
+ * hex digits. The key is public, so the app can show the same label
+ * without a hash library. It's a nickname, never proof of anything.
+ */
+public fun user_label(key: u8[]): string = "User {hex(key).slice(0, 4)}";
+
+/** Returns a plain sentence for an identity error. */
+public fun reason(e: IdentityError): string = match e {
+    .Store(s) => "Rapidkoi couldn't keep your identity: {store_reason(s)}",
+    .Crypto(why) => "Rapidkoi couldn't work out your key: {why}",
+    .Broken(why) => "Rapidkoi couldn't read your identity ({why}); it left the file as it was",
+};
+
+/** One app's 32-byte Ed25519 seed, derived with HKDF-SHA256 from the master secret and the app's identity. */
+fun seed(m: Master, host: string, origin: u8[], generation: i64): Result<u8[], IdentityError> {
+    let info = encode(
+        Value.Array([
+            Value.Text(LABEL),
+            Value.Text(host),
+            Value.Bytes(origin),
+            Value.int(generation),
+        ]),
+    );
+    hkdf_sha256(m.secret, [], info, 32).map_err(fun(e) = IdentityError.Crypto(e.message()))
+}
+
+/** Reads the master secret from an identity file, checked as `file_of` does. */
+fun read(bytes: u8[]): Result<Master, IdentityError> = file_of(bytes).map(
+    fun(f: (Master, Backup)) = f.0,
+);
+
+/** The caps on decoding an identity file. */
+const LIMITS: Limits = Limits { max_depth: 2, max_items: 16, max_bytes: 4096, max_string: 1024 };
+
+/**
+ * Reads an identity file in format 2: its secret and what was done about
+ * backing it up. Any other format, or a secret that isn't 16 bytes, is
+ * `Broken`; a missing backup flag reads as false.
+ */
+fun file_of(bytes: u8[]): Result<(Master, Backup), IdentityError> {
+    let v = decode(bytes, LIMITS).map_err(fun(_) = IdentityError.Broken("not CBOR"))?;
+    let format = v.get("format").map(fun(n: Value) = n.as_i64().unwrap_or(-1)).unwrap_or(-1);
+    if format > 2 {
+        return Err(IdentityError.Broken("it was written by a newer Rapidkoi"));
+    }
+    // `retire_old` moves a format-1 file aside at start-up, so one met here
+    // is refused and left alone.
+    if format != 2 || v.get("kind").map(fun(k: Value) = k.as_text().unwrap_or("")) != Some(
+        "rapidkoi identity",
+    ) {
+        return Err(IdentityError.Broken("it isn't Rapidkoi's identity file"));
+    }
+    let secret = match v.get("master") {
+        .Some(.Bytes(b)) if b.len == SECRET_BYTES => b,
+        _ => {
+            return Err(IdentityError.Broken("its master secret isn't {SECRET_BYTES} bytes"));
+        }
+    };
+    let flag = fun(name: string): bool = match v.get(name) {
+        .Some(.Bool(b)) => b,
+        _ => false,
+    };
+    Ok(
+        (
+            Master { secret: secret },
+            Backup { backed_up: flag("backed_up"), reminded: flag("reminded") },
+        ),
+    )
+}
+
+/** Writes the identity file in format 2. */
+
+fun write(s: Store, secret: u8[], b: Backup): Result<(), IdentityError> = save(
+    s,
+    FILE,
+    encode(
+        Value.Map([
+            entry("format", Value.int(2)),
+            entry("kind", Value.Text("rapidkoi identity")),
+            entry("master", Value.Bytes(secret)),
+            entry("backed_up", Value.Bool(b.backed_up)),
+            entry("reminded", Value.Bool(b.reminded)),
+        ]),
+    ),
+).map_err(IdentityError.Store);
+
+fun entry(key: string, v: Value): Entry = Entry { key: Value.Text(key), value: v };

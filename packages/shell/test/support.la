@@ -1,0 +1,102 @@
+/**
+ * Helpers the shell's tests share, built on the window: `settle`, which runs
+ * a command's background tasks in place, a stand-in new tab, the window's
+ * `World` from a test's stand-ins, and core's data folder and network. The
+ * stand-in apps and fake capabilities are in `testkit`.
+ */
+import cbor { Value };
+import kivuli { Cmd };
+import kivuli.testing { run_tasks };
+import wasmtime { wat_to_wasm };
+import rapidkoi.window.window { Model, Notice };
+import core.bundles.bundle { Bundle, Manifest, write };
+import rapidkoi.window.notices { shown };
+import rapidkoi.window.world { World };
+import core.data.store { Store, store_at };
+import core.net.dialing { Network, reaching };
+import testkit { TestFs, NoFs, NoNet, StillClock, NoEntropy, Y2K_MS, CA_PEM, png };
+
+/**
+ * Runs a command's tasks now, in order, sending each result through
+ * `update` and settling what that returns, as kivuli would in the
+ * background. Every other command, such as a delay, a focus or a file
+ * chooser, is dropped.
+ */
+fun settle<M, Msg>(m: M, c: Cmd<Msg>, update: fun(M, Msg): (M, Cmd<Msg>)): M {
+    let mut at = m;
+    for msg of run_tasks(c) {
+        let (next, more) = update(at, msg);
+        at = settle(next, more, update);
+    }
+    at
+}
+
+/** The full message of the notice showing now, which the notice bar shows on hover. */
+fun said(m: Model): Option<string> = shown(m).map(fun(n: Notice) = n.full);
+
+/**
+ * A bundle standing in for the new tab (`shell.start_with`): the guest
+ * `wat`, declaring the new tab's built-in permissions, so the shell's side
+ * of them (answering its asks, its Restore) is tested whatever the real new
+ * tab draws.
+ */
+fun newtab_stand_in(wat: string): u8[] = write(Bundle {
+    manifest: Manifest {
+        contract: 11,
+        name: "New tab",
+        version: "0.1.0",
+        description: None,
+        state_version: 1,
+        icon: Some("icon.png"),
+        banners: [],
+        servers: [],
+        permissions: ["read_pins", "read_left_off", "open_apps", "restore_session"],
+        controls: None,
+        primary_color: None,
+        widgets: [],
+    },
+    module: wat_to_wasm(wat).unwrap(),
+    assets: [("icon.png", png(128, 128))],
+}).unwrap();
+
+/**
+ * What the window may touch, for a test of the window alone: no files, no
+ * network, no randomness, and a clock stopped at 2000-01-01.
+ */
+fun stand_in(): World = World {
+    fs: NoFs {},
+    net: NoNet {},
+    clock: StillClock { ms: Y2K_MS },
+    entropy: NoEntropy {},
+};
+
+/** What the window may touch, for a test with a folder of its own: the test's stand-ins. */
+fun world_in(dir: Dir, net: Net, clock: Clock, entropy: Entropy): World = World {
+    fs: TestFs { root: dir },
+    net: net,
+    clock: clock,
+    entropy: entropy,
+};
+
+/** What the window may touch, for a test with no folder: the test's stand-ins, and no files. */
+fun world_of(net: Net, clock: Clock, entropy: Entropy): World = World {
+    fs: NoFs {},
+    net: net,
+    clock: clock,
+    entropy: entropy,
+};
+
+/** The window alone, as `stand_in`, but with files: those in the test's own folder. */
+fun files_in(dir: Dir): World = World { fs: TestFs { root: dir }, ..stand_in() };
+
+/** A data folder in the test's own folder: the folder itself, by its real path. */
+fun store_of(dir: Dir): Store = store_at(dir, dir.path().unwrap());
+
+/** The network as Rapidkoi reaches it, through a test's own `Net` and `Clock`. */
+fun reached(net: Net, clock: Clock): Network = reaching(net, clock);
+
+/** The network, trusting the test CA too, as only tests may. */
+fun trusting(net: Net, clock: Clock): Network = Network {
+    ca_pem: Some(CA_PEM),
+    ..reaching(net, clock),
+};

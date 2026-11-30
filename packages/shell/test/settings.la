@@ -1,0 +1,237 @@
+// Site settings: ⚙'s card (the app, Account, App settings, App
+// data, Forget), its pages, and the dialogs that ask first. Through
+// kivuli.testing; fixture guests, no display.
+import rapidkoi.shell { update };
+import rapidkoi.window.window as windows { Model, with_pages };
+import rapidkoi.ui.settings;
+import rapidkoi.ui.addressbox;
+import rapidkoi.window.actions { Msg, PanelPage, ShieldPage, Confirm, NameScope, NamePart };
+import rapidkoi.window.tabs { AppPage, open_module };
+import core.trust.verify { Trust, Standing };
+import core.bundles.bundle { Manifest };
+import kivuli { View };
+import kivuli.testing { click, flip, texts, type_into };
+import wasmtime { Engine, Module };
+import testkit { echo };
+import support { stand_in };
+import core.people.people { looks_of, shows_in_recent };
+import rapidkoi.people.access { key_of };
+
+fun plain(): AppPage {
+    let engine = Engine.new();
+    open_module("Notes", "notes.wasm", engine, Module.from_text(engine, echo()).unwrap())
+}
+
+/** Notes from notes.acme.com, verified, declaring one server. */
+fun signed(): AppPage = AppPage {
+    path: "rapidkoi://notes.acme.com",
+    manifest: Some(Manifest {
+        contract: 11,
+        name: "Notes",
+        version: "1.2.0",
+        description: Some("Notes that follow you"),
+        state_version: 1,
+        icon: None,
+        banners: [],
+        servers: ["api.acme.com"],
+        permissions: [],
+        controls: None,
+        primary_color: None,
+        widgets: [],
+    }),
+    trust: Some(Trust {
+        host: "notes.acme.com",
+        key: [3; 32],
+        standing: Standing.Verified,
+        build: [0; 32],
+        separate: false,
+        since: 0,
+        origin: [3; 32],
+    }),
+    ..plain(),
+};
+
+fun window(p: AppPage): Model = with_pages(stand_in(), Engine.new(), [p]);
+
+fun step(m: Model, msg: Msg): Model {
+    let (next, _) = update(m, msg);
+    next
+}
+
+fun card(m: Model, page: PanelPage): View<Msg> = settings.card(m, m.tabs[0].page, page);
+
+fun shows(v: View<Msg>, s: string): bool = texts(v).any(fun(x: string) = x == s);
+
+@test
+fun the_gear_opens_site_settings_on_app_pages_only() {
+    for m of [window(plain()), window(signed())] {
+        assert_eq(click(addressbox.field(m), "Site settings"), Ok(Msg.TogglePanel));
+    }
+    let home = step(window(plain()), Msg.Home);
+    assert(click(addressbox.field(home), "Site settings").is_err());
+}
+
+@test
+fun the_main_page_has_the_app_and_its_sections() {
+    let v = card(window(signed()), PanelPage.Main);
+    for s of ["Notes", "1.2.0", "Notes that follow you", "Account", "App settings", "App data"] {
+        assert(shows(v, s));
+    }
+    assert_eq(click(v, "Public key"), Ok(Msg.PanelGo(PanelPage.Key)));
+    assert_eq(flip(v, "sign_in"), Ok(Msg.SetSignIn(false)));
+    assert_eq(click(v, "Name"), Ok(Msg.PanelGo(PanelPage.Name)));
+    assert_eq(click(v, "Servers"), Ok(Msg.PanelGo(PanelPage.Access)));
+    let tab = window(signed()).current.unwrap();
+    assert_eq(click(v, "Forget this app…"), Ok(Msg.Ask(Confirm.Forget(tab))));
+    // There's no Identity page, Start over or Clear, and Data is a line,
+    // not a page.
+    for gone of ["Identity", "Data", "Clear…", "Start over as someone new…"] {
+        assert(click(v, gone).is_err());
+    }
+}
+
+@test
+fun an_unsigned_app_has_no_account_section() {
+    let v = card(window(plain()), PanelPage.Main);
+    assert(!shows(v, "Account"));
+    assert(click(v, "Public key").is_err());
+    assert(click(v, "Name").is_err());
+    assert(flip(v, "sign_in").is_err());
+    assert_eq(click(v, "Servers"), Ok(Msg.PanelGo(PanelPage.Access)));
+}
+
+@test
+fun every_page_goes_back() {
+    for page of [PanelPage.Key, PanelPage.Name, PanelPage.Access] {
+        assert_eq(click(card(window(signed()), page), "Back"), Ok(Msg.PanelBack));
+    }
+}
+
+@test
+fun the_name_page_has_only_the_name() {
+    let v = card(window(signed()), PanelPage.Name);
+    assert_eq(
+        type_into(v, "First name", "Brian"),
+        Ok(Msg.SetName(NameScope.ThisApp, NamePart.First, "Brian")),
+    );
+    assert_eq(
+        type_into(v, "Last name", "K"),
+        Ok(Msg.SetName(NameScope.ThisApp, NamePart.Last, "K")),
+    );
+    for gone of ["Sign out", "Sign in", "Start over as someone new…"] {
+        assert(click(v, gone).is_err());
+    }
+}
+
+@test
+fun the_name_row_reads_this_app_s_name_else_everyone_s() {
+    let m = step(window(signed()), Msg.TogglePanel);
+    assert(shows(card(m, PanelPage.Main), "Not set"));
+    let everyone = step(m, Msg.SetName(NameScope.Everywhere, NamePart.First, "Brian"));
+    assert(shows(card(everyone, PanelPage.Main), "Brian"));
+    let own = step(everyone, Msg.SetName(NameScope.ThisApp, NamePart.Last, "K"));
+    assert(shows(card(own, PanelPage.Main), "Brian K"));
+    // A long name is cut to fit the row.
+    let long = step(
+        m,
+        Msg.SetName(NameScope.ThisApp, NamePart.First, "Abcdefghijklmnopqrstuvwxyz"),
+    );
+    assert(shows(card(long, PanelPage.Main), "Abcdefghijklmnopqrstuvwx…"));
+}
+
+@test
+fun sign_in_off_shares_no_key() {
+    let m = step(window(signed()), Msg.TogglePanel);
+    let off = step(m, Msg.SetSignIn(false));
+    assert(shows(card(off, PanelPage.Main), "Not shared"));
+    assert(shows(card(off, PanelPage.Key), "Not shared"));
+    assert_eq(flip(card(off, PanelPage.Main), "sign_in"), Ok(Msg.SetSignIn(true)));
+    assert(!shows(card(step(off, Msg.SetSignIn(true)), PanelPage.Main), "Not shared"));
+}
+
+@test
+fun servers_are_switches_on_a_signed_app() {
+    let v = card(window(signed()), PanelPage.Access);
+    assert_eq(flip(v, "notes.acme.com"), Ok(Msg.ToggleServer("notes.acme.com")));
+    assert_eq(flip(v, "api.acme.com"), Ok(Msg.ToggleServer("api.acme.com")));
+    assert(shows(v, "Its own server"));
+    // An unsigned app's can't be switched.
+    assert(flip(card(window(plain()), PanelPage.Access), "api.acme.com").is_err());
+}
+
+@test
+fun data_is_a_line_with_its_size() {
+    // An app's data is its state and its database together, shown as one
+    // line with no page and no Clear.
+    assert(shows(card(window(signed()), PanelPage.Main), "Nothing saved"));
+    // The size is read in a task and arrives as a message.
+    let sized = step(step(window(signed()), Msg.TogglePanel), Msg.DataSized(0, 12 * 1024));
+    assert(shows(card(sized, PanelPage.Main), "12 KB"));
+}
+
+@test
+fun forget_asks_in_the_owner_s_words_and_can_be_cancelled() {
+    let m = window(signed());
+    assert(settings.dialog(m).is_none());
+    let asking = step(step(m, Msg.TogglePanel), Msg.Ask(Confirm.Forget(m.current.unwrap())));
+    // The question sits over the app's area, not in the window's dialog.
+    assert(settings.dialog(asking).is_none());
+    let d = settings.dialog_view(asking);
+    assert(shows(d, "Forget Notes?"));
+    assert(
+        shows(
+            d,
+            "Its windows, pin, data and settings here will be removed. Next time you open it, it won't know you.",
+        ),
+    );
+    assert_eq(click(d, "Cancel"), Ok(Msg.Cancel));
+    assert_eq(click(d, "Forget"), Ok(Msg.Forget));
+}
+
+@test
+fun only_one_card_is_open_at_a_time() {
+    let settings_open = step(window(signed()), Msg.TogglePanel);
+    let shield_open = step(settings_open, Msg.Shield(Some(ShieldPage.Main)));
+    assert_eq((shield_open.panel, shield_open.shield), (None, Some(ShieldPage.Main)));
+    let back = step(shield_open, Msg.TogglePanel);
+    assert_eq((back.panel, back.shield), (Some(PanelPage.Main), None));
+}
+
+@test
+fun the_card_switches_an_app_to_your_colours_and_text_size() {
+    // You have the last word over each app's looks, one app at a time.
+    let m = step(window(plain()), Msg.TogglePanel);
+    let v = card(m, PanelPage.Main);
+    assert_eq(shows(v, "Use my colours") && shows(v, "Use my text size"), true);
+    let on = flip(v, "use_my_colours").unwrap();
+    let after = step(m, on);
+    assert_eq(looks_of(after.people, key_of(after.tabs[0].page)), (true, false));
+    let both = step(after, flip(card(after, PanelPage.Main), "use_my_text_size").unwrap());
+    assert_eq(looks_of(both.people, key_of(both.tabs[0].page)), (true, true));
+}
+
+@test
+fun the_card_takes_an_app_out_of_recent_and_its_places_go() {
+    // Show in Recent is on by default; turned off, the app's places go and
+    // no new ones are kept.
+    let m = step(step(window(plain()), Msg.NewTab), Msg.Select(0));
+    assert_eq(m.recent.places.len, 1);
+    let opened = step(m, Msg.TogglePanel);
+    let v = card(opened, PanelPage.Main);
+    assert(shows(v, "Show in Recent"));
+    let off = step(opened, flip(v, "show_in_recent").unwrap());
+    assert_eq(shows_in_recent(off.people, key_of(off.tabs[0].page)), false);
+    assert_eq(off.recent.places.len, 0);
+    // Moving on from it now records nothing.
+    assert_eq(step(off, Msg.NewTab).recent.places.len, 0);
+    let on = step(off, flip(card(off, PanelPage.Main), "show_in_recent").unwrap());
+    assert_eq(shows_in_recent(on.people, key_of(on.tabs[0].page)), true);
+}
+
+@test
+fun settings_own_card_offers_show_in_recent() {
+    // Rapidkoi's own apps are recorded in Recent too, and Settings declares
+    // the row.
+    let m = step(step(with_pages(stand_in(), Engine.new(), []), Msg.OpenSettings), Msg.TogglePanel);
+    assert(shows(card(m, PanelPage.Main), "Show in Recent"));
+}
