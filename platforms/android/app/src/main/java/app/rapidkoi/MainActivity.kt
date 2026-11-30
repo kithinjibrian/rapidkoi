@@ -2,6 +2,7 @@ package app.rapidkoi
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -49,7 +50,14 @@ val ShellSaver = listSaver<ShellState, Any>(
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        // Android's own bars take the frame's colour, the sidebar's, with no
+        // contrast scrim over the navigation bar.
+        val frame = 0xFF242424.toInt()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(frame),
+            navigationBarStyle = SystemBarStyle.dark(frame),
+        )
+        window.isNavigationBarContrastEnforced = false
         setContent {
             var state by rememberSaveable(stateSaver = ShellSaver) { mutableStateOf(ShellState.initial()) }
             val send = { msg: Msg -> state = update(state, msg) }

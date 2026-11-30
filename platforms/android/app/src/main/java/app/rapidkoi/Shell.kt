@@ -3,6 +3,7 @@ package app.rapidkoi
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -47,6 +48,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -114,7 +116,7 @@ private fun Sidebar(s: ShellState, send: (Msg) -> Unit) {
         Modifier
             .width(Sizes.rail)
             .fillMaxHeight()
-            .padding(top = Sizes.spaceMd, bottom = Sizes.spaceMd),
+            .padding(top = Sizes.spaceMd),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Column(
@@ -170,16 +172,24 @@ private fun Sidebar(s: ShellState, send: (Msg) -> Unit) {
                 )
             }
         }
-        IconButton(
-            onClick = {},
-            modifier = Modifier.size(Sizes.touch).background(Colours.control, CircleShape),
-        ) {
-            Icon(
-                painterResource(R.drawable.ic_all_apps),
-                contentDescription = stringResource(R.string.all_apps),
-                tint = Colours.text,
-                modifier = Modifier.size(Sizes.icon),
-            )
+        // In a slot as tall as the address bar, the size of its pill, so the
+        // two sit on one line.
+        Box(Modifier.height(Sizes.rail), contentAlignment = Alignment.Center) {
+            Box(
+                Modifier
+                    .size(Sizes.pill)
+                    .clip(CircleShape)
+                    .background(Colours.control)
+                    .clickable(role = Role.Button, onClick = {}),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painterResource(R.drawable.ic_all_apps),
+                    contentDescription = stringResource(R.string.all_apps),
+                    tint = Colours.text,
+                    modifier = Modifier.size(Sizes.icon),
+                )
+            }
         }
     }
 }
@@ -221,14 +231,17 @@ private fun AppCircle(
         }
         if (current && onClose != null) {
             val close = stringResource(R.string.close)
-            IconButton(
-                onClick = onClose,
-                modifier = Modifier
+            // A plain round button: Material's IconButton would grow it to its 48 dp minimum.
+            Box(
+                Modifier
                     .align(Alignment.TopEnd)
                     .offset(x = 6.dp, y = (-6).dp)
                     .size(Sizes.closeBadge)
-                    .background(Colours.control, CircleShape)
-                    .border(BorderStroke(1.dp, Colours.edge), CircleShape),
+                    .clip(CircleShape)
+                    .background(Colours.control)
+                    .border(BorderStroke(1.dp, Colours.edge), CircleShape)
+                    .clickable(onClickLabel = "$close $name", role = Role.Button, onClick = onClose),
+                contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     painterResource(R.drawable.ic_close),
