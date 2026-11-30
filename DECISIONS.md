@@ -430,8 +430,16 @@ Its first use is sync: what earlier entries call "the relay" (DECISION-068 to 07
 
 ## OPEN — Requires human input before implementation
 
+### DECISION-104 — kivuli 0.69's own lugha.toml is refused as a dependency (kivuli)
 
+**Status:** open (blocks the port to Lugha v18)
+**Raised:** 2026-11-30, porting to lughac 0.18.25: `lughac check src/main.la` with kivuli 0.69
 
+**Question:** kivuli 0.69.0's `lugha.toml` grants its own dependency `gtk = { …, allow = ["ffi"] }`. As a dependency, that line is E0321 ("only the program's lugha.toml grants permissions"), so no program can use kivuli 0.69. The fix is in kivuli: drop `allow` from its manifest and tag 0.69.1. Rapidkoi then grants `ffi` on its own `kivuli` entry, which covers `gtk` (E0333's help).
+
+**Meanwhile:** not worked around. The port stops until kivuli is fixed.
+
+---
 
 ### DECISION-081 — Who Rapidkoi is for first, among developers
 
@@ -639,7 +647,7 @@ Its first use is sync: what earlier entries call "the relay" (DECISION-068 to 07
 
 ### DECISION-007 — Platforms beyond GTK desktop
 
-**Status:** deferred
+**Status:** resolved by DECISION-105 (2026-11-30)
 **Raised:** 2026-10-17 — Session 2
 **Revisit when:** Work on Android, macOS or Windows starts.
 
@@ -771,6 +779,26 @@ Its first use is sync: what earlier entries call "the relay" (DECISION-068 to 07
 ---
 
 ## RESOLVED
+
+### DECISION-105 — Android: a Lugha core under a native UI, in one repo of packages
+
+**Status:** resolved (the owner, 2026-11-30: "lugha core", "you don't have to make the core a different repo. you can have two packages", then yes to `packages/` and `platforms/`); not built. Resolves DECISION-007.
+**Raised:** 2026-11-30, the owner: porting to Lugha v18 and structuring the repo for an Android app
+
+**Question:** How does Rapidkoi reach Android while kivuli draws only with GTK, and how is the repo laid out for it?
+
+**Decision:**
+- **A Lugha core under a native UI on each platform.** Android's screens are Kotlin, over the core built with `lughac build --shared --jni` (`aarch64-linux-android`). Desktop keeps the kivuli shell. Once kivuli draws with Vulkan (the owner's plan, much later), Android runs the same shell and its Kotlin screens go.
+- **One repo of packages, depending on each other by path:**
+  - `packages/core/`: guests, the contract, bundles, trust, net, data, people. No kivuli, no GTK; it takes `Dir`, `Clock` and `Net` as arguments.
+  - `packages/shell/`: the kivuli app.
+  - `packages/tools/`: pack, publish, serve, keygen, without GTK.
+  - `platforms/android/`: the Gradle app and a small Lugha bridge over core.
+  - `apps/`: the built-in Rust apps and their `.rkb`.
+- **A new package:** generic ones get their own repo (core decision 9); Rapidkoi's own go in `packages/`, depending downward only (core ← tools, shell, bridge). Hosts and build glue go in `platforms/`.
+- **Order:** the port to Lugha v18 first, in today's layout; then the split (a PRP); then Android (a PRP).
+
+**Still to check, before the split's PRP:** whether `include_str` reaches files outside its package (`apps/`), and how lughac finds the right `lugha.toml` among several. **Before Android's:** byte arrays across `--jni` (trees and blobs are bytes; today only numbers, strings and handles cross), and wasmtime's C API on `aarch64-linux-android` (WAMR is the fallback, DECISION-003).
 
 ### DECISION-102 — A signed app's settings are kept by its host and first key
 
