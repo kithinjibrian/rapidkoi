@@ -1,6 +1,6 @@
 ## FEATURE: Rapidkoi for Android, the shell alone: the sidebar, the page, the address bar and the menu, in Kotlin and Compose, with no core linked yet
 
-**Status:** draft, 2026-11-30, for review. From DECISION-105 (a Lugha core under a native UI on each platform) and the owner's design on the canvas "Rapidkoi for Android" (https://claude.ai/artifact/Qp3EXyELDRhyA45dMwuAZa).
+**Status:** approved 2026-11-30. From DECISION-105 (a Lugha core under a native UI on each platform) and the owner's design on the canvas "Rapidkoi for Android" (https://claude.ai/artifact/Qp3EXyELDRhyA45dMwuAZa).
 
 ## OBJECTIVE
 On an Android phone, Rapidkoi opens to its shell, drawn as on the canvas, in the dark theme:

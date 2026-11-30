@@ -1,0 +1,109 @@
+package app.rapidkoi
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** The shell's state and its show-and-hide rule, with no device. */
+class ShellStateTest {
+    private fun ShellState.after(vararg msgs: Msg): ShellState =
+        msgs.fold(this) { s, m -> update(s, m) }
+
+    private val start = ShellState.initial()
+
+    @Test
+    fun a_new_state_is_an_empty_tab_with_the_shell_shown() {
+        assertEquals(1, start.tabs.size)
+        assertNull(start.front().host)
+        assertTrue(start.shown)
+        assertFalse(start.menu)
+    }
+
+    @Test
+    fun going_to_an_address_opens_its_app_in_front_with_the_shell_shown() {
+        val s = start.after(Msg.Type("notes.dafifi.net"), Msg.Go)
+        assertEquals("notes.dafifi.net", s.front().host)
+        assertEquals(1, s.tabs.size)
+        assertTrue(s.shown)
+        assertEquals("", s.draft)
+        // A rapidkoi:// address is the same app.
+        val r = start.after(Msg.Type("rapidkoi://notes.dafifi.net/"), Msg.Go)
+        assertEquals("notes.dafifi.net", r.front().host)
+    }
+
+    @Test
+    fun an_address_that_isnt_one_stays_in_the_box() {
+        val s = start.after(Msg.Type("not an address"), Msg.Go)
+        assertEquals("not an address", s.draft)
+        assertNull(s.front().host)
+    }
+
+    @Test
+    fun touching_an_apps_page_hides_the_shell_but_an_empty_tabs_doesnt() {
+        assertFalse(start.after(Msg.Type("notes.dafifi.net"), Msg.Go, Msg.TouchPage).shown)
+        assertTrue(start.after(Msg.TouchPage).shown)
+    }
+
+    @Test
+    fun the_handle_shows_the_shell() {
+        val hidden = start.after(Msg.Type("notes.dafifi.net"), Msg.Go, Msg.TouchPage)
+        assertTrue(hidden.after(Msg.Handle).shown)
+    }
+
+    @Test
+    fun back_closes_the_menu_then_shows_the_shell_then_is_androids() {
+        val hidden = start.after(Msg.Type("notes.dafifi.net"), Msg.Go, Msg.TouchPage, Msg.OpenMenu)
+        assertTrue(handlesBack(hidden))
+        val closed = hidden.after(Msg.Back)
+        assertFalse(closed.menu)
+        assertFalse(closed.shown)
+        assertTrue(handlesBack(closed))
+        val shown = closed.after(Msg.Back)
+        assertTrue(shown.shown)
+        assertFalse(handlesBack(shown))
+    }
+
+    @Test
+    fun switching_apps_shows_the_shell() {
+        val two = start.after(Msg.Type("notes.dafifi.net"), Msg.Go, Msg.NewTab, Msg.Type("chat.example"), Msg.Go)
+        val first = two.tabs.first().id
+        val s = two.after(Msg.TouchPage, Msg.Switch(first))
+        assertEquals(first, s.current)
+        assertTrue(s.shown)
+    }
+
+    @Test
+    fun closing_the_tab_in_front_puts_its_neighbour_in_front_and_the_last_leaves_an_empty_tab() {
+        val two = start.after(Msg.Type("notes.dafifi.net"), Msg.Go, Msg.NewTab, Msg.Type("chat.example"), Msg.Go)
+        val (a, b) = two.tabs.map { it.id }
+        val one = two.after(Msg.Close(b))
+        assertEquals(listOf(a), one.tabs.map { it.id })
+        assertEquals(a, one.current)
+        val none = one.after(Msg.Close(a))
+        assertEquals(1, none.tabs.size)
+        assertNull(none.front().host)
+        assertTrue(none.shown)
+    }
+
+    @Test
+    fun plus_goes_to_the_one_empty_tab() {
+        val s = start.after(Msg.NewTab)
+        assertEquals(1, s.tabs.size)
+        val app = start.after(Msg.Type("notes.dafifi.net"), Msg.Go, Msg.NewTab)
+        assertEquals(2, app.tabs.size)
+        assertNull(app.front().host)
+    }
+
+    @Test
+    fun a_pinned_app_opens_its_tab_or_switches_to_it() {
+        val pin = start.pins.first()
+        val opened = start.after(Msg.OpenPin(pin.host))
+        assertEquals(pin.host, opened.front().host)
+        assertEquals(1, opened.tabs.size)
+        val again = opened.after(Msg.NewTab, Msg.OpenPin(pin.host))
+        assertEquals(2, again.tabs.size)
+        assertEquals(pin.host, again.front().host)
+    }
+}

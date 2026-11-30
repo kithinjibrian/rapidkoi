@@ -8,6 +8,9 @@ Never deleted. Older entries are never modified.
 
 ## [Unreleased]
 
+### Added
+- Rapidkoi for Android, the shell alone (PRP-079): the sidebar dock, the page, the address bar with the bell and ☰, and the menu, in Kotlin with Jetpack Compose and Rapidkoi's dark theme, in `platforms/android/`. The shell hides at a touch in an app's page and comes back from its handle or Back. No app runs yet: core isn't linked.
+
 ### Changed
 - Rapidkoi is four packages in `packages/` (PRP-078): `core` (guests, bundles, trust, the network, storage, people; no kivuli or GTK, so every platform's app can build on it), `shell` (the app, `./main`), `tools` and `testkit` (what their tests share). Rapidkoi's own Rust apps are `apps/`. `./scripts/check.sh` checks every package.
 - The developer commands are `./rapidkoi-tools pack | keygen | publish | serve`, a binary with no GTK; `./main` is the app only.

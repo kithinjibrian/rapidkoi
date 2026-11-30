@@ -64,6 +64,9 @@ lughac update packages/shell/src/main.la                  # re-resolve a package
 lughac explain E0312                  # an error code
 lughac skill                          # how to write Lugha; the reference is ../lugha/docs/specs/Language v18 Specification.md: check it before using any feature
 
+# Rapidkoi for Android (platforms/android/; needs JDK 17 and the Android SDK, platform 35)
+(cd platforms/android && ./gradlew test assembleDebug)   # the state's tests and the debug APK
+
 # Rapidkoi's own apps (apps/: newtab, settings, allapps), on rapidkoi-rust by tag: cargo, never lughac
 cargo test --manifest-path apps/Cargo.toml
 ./scripts/newtab.sh && ./scripts/settings.sh && ./scripts/allapps.sh   # build and repack into packages/shell/assets/apps/ (after building ./rapidkoi-tools), then rebuild ./main
@@ -105,6 +108,8 @@ Needs: `lughac` (the owner installs it from `../lugha`), `libgtk-4-dev`, `libsql
 - `shell` (package `rapidkoi`, `./main`): `main.la` (wiring), `shell.la` (boot, update, view: composition), `boot/` (Rapidkoi's start as its stages, and Settle: PRP-068), `window/` (the model and its changes), `ui/` (pure views, the theme, tokens), and the modules that drive the window, in `data/`, `guest/`, `net/` and `people/` (saving, the answers to apps' asks, loads, queries, access, account). Built-in apps are `assets/apps/*.rkb` (committed; repack, then rebuild `./main`); icons are `assets/icons/` (built in with `include_str`).
 - `tools` (`./rapidkoi-tools`): `main.la` and `commands/` (`pack`, `publish`, `serve`, `desk`).
 - `testkit`: what the packages' tests share (stand-in apps, fake capabilities, TLS fixtures in `fixtures/`). Only tests import it.
+
+`platforms/android/` (PRP-079): Rapidkoi for Android, in Kotlin with Jetpack Compose: `ShellState.kt` (the state and a pure `update`, no Android imports), `Shell.kt` (the screens), `Theme.kt` (Rapidkoi's colours, from `schemes.la`), the desktop's icons as vector drawables. Core isn't linked yet: the shell runs on a stand-in state.
 
 Within a package, imports name the folder (`import ui.layout;` binds `layout`); another package's module is named with its package (`import core.guest.nodes { Node };`). In the shell they run one way: core ← ui.tokens ← themes ← render ← window.tabs ← actions ← ui.frame ← suggestions ← window.window ← ui.content, addressbox ← layout ← shell ← main. Rapidkoi's own Rust apps are `apps/`, outside the packages.
 

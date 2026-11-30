@@ -1,0 +1,62 @@
+package app.rapidkoi
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+
+/**
+ * Keeps the shell's state when Android remakes the activity (a rotation,
+ * a theme change), as plain values a saved-instance bundle holds. The
+ * pins are the stand-in's own, so they aren't kept.
+ */
+val ShellSaver = listSaver<ShellState, Any>(
+    save = { s ->
+        listOf(
+            ArrayList(s.tabs.map { it.id }),
+            ArrayList(s.tabs.map { it.host ?: "" }),
+            s.current,
+            s.next,
+            s.draft,
+            s.shown,
+            s.menu,
+        )
+    },
+    restore = { v ->
+        @Suppress("UNCHECKED_CAST")
+        val ids = v[0] as List<Int>
+        @Suppress("UNCHECKED_CAST")
+        val hosts = v[1] as List<String>
+        ShellState.initial().copy(
+            // An empty host is an empty tab: no app's host is "".
+            tabs = ids.zip(hosts) { id, host -> Tab(id, host.ifEmpty { null }) },
+            current = v[2] as Int,
+            next = v[3] as Int,
+            draft = v[4] as String,
+            shown = v[5] as Boolean,
+            menu = v[6] as Boolean,
+        )
+    },
+)
+
+/** Rapidkoi's one activity. Wiring only: the state and its rules are `ShellState`, the screens `Shell`. */
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            var state by rememberSaveable(stateSaver = ShellSaver) { mutableStateOf(ShellState.initial()) }
+            val send = { msg: Msg -> state = update(state, msg) }
+            // The shell takes Back only to close the menu or show itself;
+            // otherwise Back is Android's.
+            BackHandler(enabled = handlesBack(state)) { send(Msg.Back) }
+            Shell(state, send)
+        }
+    }
+}
