@@ -454,6 +454,18 @@ Its first use is sync: what earlier entries call "the relay" (DECISION-068 to 07
 
 ## DEFERRED — Acknowledged, not yet needed
 
+### DECISION-109 — `lughac build -O 2` is terminated on lughac 0.18 (lughac)
+
+**Status:** deferred (parked by the owner, 2026-11-30: "will check what is wrong later")
+**Raised:** 2026-11-30, after the port to Lugha v18: `lughac build -O 2 src/main.la -o main` ends with "Terminated" (SIGTERM, exit 143), whether run by the owner or in the background; the same build without `-O 2` finishes. One `-O 2` build finished earlier the same day (11:29), before the last `src/` changes and the lughac liveness fix.
+**Revisit when:** the owner looks into it.
+
+**Question:** Why is the optimised build terminated, and by what? Not yet looked into: the build's time, its memory, or something ending long commands.
+
+**Meanwhile:** `./main` is built without `-O 2`. DECISION-059 builds with `-O 2` for smaller stack frames, so a deeply nested app's screen may overflow the stack in this build; a crash on a deep screen is this decision, not a new bug. Not worked around.
+
+---
+
 ### DECISION-103 — keygen can't put its key in place only if none is there (lughac)
 
 **Status:** deferred (requested: `docs/specs/lugha-fs-no-replace.md`)
