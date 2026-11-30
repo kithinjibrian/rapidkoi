@@ -21,7 +21,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -63,7 +63,8 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun Shell(s: ShellState, send: (Msg) -> Unit) {
     val front = s.front()
-    Box(Modifier.fillMaxSize().background(Colours.frame)) {
+    // Inside the system bars: nothing of Rapidkoi's goes under them.
+    Box(Modifier.fillMaxSize().background(Colours.frame).systemBarsPadding()) {
         if (s.shown) {
             Row(Modifier.fillMaxSize().imePadding()) {
                 Sidebar(s, send)
@@ -74,12 +75,8 @@ fun Shell(s: ShellState, send: (Msg) -> Unit) {
                         Modifier
                             .weight(1f)
                             .fillMaxWidth()
-                            // The page runs square to the screen's top and right edges.
-                            .clip(RoundedCornerShape(topStart = Sizes.pageCorner, bottomStart = Sizes.pageCorner))
-                            .border(
-                                BorderStroke(1.dp, Colours.edge),
-                                RoundedCornerShape(topStart = Sizes.pageCorner, bottomStart = Sizes.pageCorner),
-                            ),
+                            // The page runs square to the top and right edges.
+                            .clip(RoundedCornerShape(topStart = Sizes.pageCorner, bottomStart = Sizes.pageCorner)),
                     )
                     AddressBar(s, front, send)
                 }
@@ -115,11 +112,9 @@ private fun Sidebar(s: ShellState, send: (Msg) -> Unit) {
     val pinned = s.pins.map { it.host }.toSet()
     Column(
         Modifier
-            .width(Sizes.sidebar)
+            .width(Sizes.rail)
             .fillMaxHeight()
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(top = Sizes.spaceMd, bottom = Sizes.spaceLg),
+            .padding(top = Sizes.spaceMd, bottom = Sizes.spaceMd),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Column(
@@ -252,8 +247,7 @@ private fun AddressBar(s: ShellState, front: Tab, send: (Msg) -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(top = Sizes.spaceMd, bottom = Sizes.spaceLg),
+            .height(Sizes.rail),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Sizes.spaceXs),
     ) {
@@ -290,7 +284,7 @@ private fun AddressField(draft: String, send: (Msg) -> Unit) {
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .height(Sizes.touch)
+                    .height(Sizes.pill)
                     .background(Colours.control, CircleShape)
                     .border(BorderStroke(1.dp, if (focused) Colours.accent else Colours.control), CircleShape)
                     .padding(horizontal = 16.dp),
@@ -311,7 +305,7 @@ private fun SiteAddress(host: String) {
     Row(
         Modifier
             .fillMaxWidth()
-            .height(Sizes.touch)
+            .height(Sizes.pill)
             .background(Colours.control, CircleShape)
             .padding(horizontal = Sizes.spaceXs),
         verticalAlignment = Alignment.CenterVertically,
@@ -348,8 +342,7 @@ private fun Handle(front: Tab, send: (Msg) -> Unit) {
     Box(
         Modifier
             .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(top = Sizes.spaceSm, bottom = Sizes.spaceMd),
+            .padding(top = Sizes.spaceSm, bottom = Sizes.spaceSm),
         contentAlignment = Alignment.Center,
     ) {
         Row(

@@ -33,7 +33,12 @@ object Colours {
 /** Sizes and spacing: the desktop's tokens (`ui/tokens.la`) where one applies, 44 dp touch targets at least. */
 object Sizes {
     val touch = 44.dp
-    val sidebar = 64.dp
+
+    /** The sidebar's width and the address bar's height: one size, so the frame is even. */
+    val rail = 56.dp
+
+    /** The address box's height, centred in the rail. */
+    val pill = 40.dp
     val spaceXs = 4.dp
     val spaceSm = 8.dp
     val spaceMd = 12.dp
