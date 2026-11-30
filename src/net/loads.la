@@ -12,7 +12,6 @@
  * result, is `net.checks`.
  */
 import kivuli { Cmd };
-import std.time;
 import std.crypto { equal };
 import window.tabs {
     AppPage,
@@ -189,7 +188,7 @@ fun begin_at(
     // The link's version goes with the address to the task; its fields wait for the app.
     let a = Address { version: version, ..parsed };
     let number = m.loads + 1;
-    let now = time.now_ms();
+    let now = m.world.clock.now_ms();
     let page = loading(path, number, Pending {
         started: now,
         again: again,
@@ -216,7 +215,7 @@ fun begin_at(
             origin: origin,
         },
     );
-    let task = Cmd.task(
+    let task = Cmd.task<Fetched>(
         fun(): Fetched = open_app(a, known, net, FETCH_TIMEOUT_MS, keep),
         fun(f: Fetched) = Msg.Fetched(id, number, f),
     );
@@ -240,7 +239,7 @@ fun begin_restoring(m: Model, id: i64, path: string, origin: Option<u8[]>): (Mod
     // The app it was, when the session recorded it; else the only one known at its address.
     let (began, task) = match origin {
         .Some(o) => begin_app(m, id, path, o),
-        None => begin(m, id, path, false, None, []),
+        .None => begin(m, id, path, false, None, []),
     };
     (restoring(began, id), task)
 }
@@ -346,7 +345,7 @@ fun arrive(m: Model, id: i64, number: i64, f: Fetched): (Model, Cmd<Msg>) {
                 // A window restored from the last session picks up its
                 // saved state; anything opened anew starts fresh, because
                 // state lives with its window.
-                None => if pending.resume { resumed(m, fresh, p.link) } else { (fresh, instead) },
+                .None => if pending.resume { resumed(m, fresh, p.link) } else { (fresh, instead) },
             }
         }
         // A changed key asks first; a page being reloaded waits for the answer.
@@ -374,7 +373,7 @@ fun arrive(m: Model, id: i64, number: i64, f: Fetched): (Model, Cmd<Msg>) {
     // What this load says is about this tab's app, so the notice is tied to the tab.
     let told = match said {
         .Some(n) => for_tab(after, id, n),
-        None => after,
+        .None => after,
     };
     (told, check_after(m, id, page, source))
 }

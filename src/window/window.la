@@ -9,7 +9,8 @@
 import wasmtime { Engine };
 import trust.verify { Keyring, Change, keyring };
 import data.store { Store };
-import net.dialing { Network };
+import net.dialing { Network, reaching };
+import window.world { World };
 import people.people { People, nobody };
 import people.identity { Master };
 import net.address { parse };
@@ -38,7 +39,7 @@ struct Notice {
     short: string,
     /** The whole message, with the reason, shown as the bar's tooltip. */
     full: string,
-}
+} with Eq
 
 /** What the naming dialog names, and the name typed so far. */
 enum Naming {
@@ -50,6 +51,8 @@ enum Naming {
 
 /** The window's state. */
 struct Model {
+    /** What the window may touch outside itself, from `main`. */
+    world: World,
     engine: Engine,
     /** The keys trusted, remembered across restarts by `data.saving`. */
     ring: Keyring,
@@ -142,7 +145,7 @@ struct Model {
     master: Option<Master>,
     /** How far the app in a tab sticks out past the window: its tab's id, then pixels across and down. Only reported for an app in development. */
     overflow: (i64, i64, i64),
-    /** Each app's database being written, by its file, with the writes waiting their turn: each a tab, load, `msg` and steps. An app's writes go one at a time. */
+    /** Each app's database being written, by its name, with the writes waiting their turn: each a tab, load, `msg` and steps. An app's writes go one at a time. */
     writing: Map<string, (i64, i64, Value, BatchStep[])[]>,
     /** The file dialog waiting, and the handles apps were given. */
     files: Files,
@@ -152,14 +155,16 @@ struct Model {
  * Builds a window in the dark theme with one tab per page, the first
  * current; with no pages it shows home.
  *
+ * @param w what the window may touch outside itself
  * @param engine the engine the pages' apps were compiled with
  */
-fun with_pages(engine: Engine, pages: AppPage[]): Model {
+fun with_pages(w: World, engine: Engine, pages: AppPage[]): Model {
     let mut made: Tab[] = [];
     for p of pages {
         made.push(Tab { id: made.len, page: p });
     }
     Model {
+        world: w,
         engine: engine,
         ring: keyring(),
         store: None,
@@ -201,7 +206,7 @@ fun with_pages(engine: Engine, pages: AppPage[]): Model {
         now: 0,
         offsets: Map {},
         loads: 0,
-        network: Network { ca_file: None, hosts: [] },
+        network: reaching(w.net, w.clock),
         people: nobody(),
         master: None,
         overflow: (-1, 0, 0),
@@ -221,21 +226,21 @@ fun with_network(m: Model, net: Network): Model = Model { network: net, ..m };
 fun page_of(m: Model): Page = match m.current {
     .Some(id) => match app(m, id) {
         .Some(a) => Page.App(a),
-        None => Page.Home,
+        .None => Page.Home,
     },
-    None => Page.Home,
+    .None => Page.Home,
 };
 
 /** Returns the app the ⚙'s rows act on: App info's while it's shown, else the app in front; `None` on home. */
 fun settings_page(m: Model): Option<AppPage> = match (m.info, page_of(m)) {
     (.Some(i), _) => Some(i.page),
-    (None, .App(a)) => Some(a),
-    (None, Home) => None,
+    (.None, .App(a)) => Some(a),
+    (.None, .Home) => None,
 };
 
 /** Returns the window's title: "Rapidkoi" on home, "Rapidkoi — {title or name}" on an app. */
 fun title_of(m: Model): string = match page_of(m) {
-    Home => "Rapidkoi",
+    .Home => "Rapidkoi",
     .App(a) => "Rapidkoi — {a.title.unwrap_or(a.name)}",
 };
 

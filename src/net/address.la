@@ -105,7 +105,7 @@ fun parse(text: string): Result<Address, AddressError> {
     let port = match port_text {
         .Some(p) => parse_i64(p).ok_or(AddressError.BadPort)?,
         // HTTPS has a usual port, 443; a local development server has none.
-        None => if secure {
+        .None => if secure {
             443
         } else {
             return Err(AddressError.NoPort);
@@ -194,7 +194,7 @@ fun link_of(a: Address, version: Option<string>, fields: (string, string)[]): st
     };
     let v = match version {
         .Some(x) => "/@{x}",
-        None => "",
+        .None => "",
     };
     let q = fields.map(fun(f: (string, string)) = "{f.0}={encode_value(f.1)}").join("&");
     // A development server's bundle keeps its own path (`http://…/counter.rkb`).
@@ -338,7 +338,7 @@ fun decode_value(raw: string): Option<string> {
             }
             let hi = hex_digit(src[i + 1])?;
             let lo = hex_digit(src[i + 2])?;
-            bytes.push((hi * 16 + lo) as u8);
+            bytes.push((hi * 16 + lo).truncate<u8>());
             i += 3;
         } else if b == 43 {
             bytes.push(32);
@@ -410,10 +410,10 @@ fun is_ip(host: string): bool {
 fun reason(e: AddressError): string = match e {
     .NotSecure(host) => "Remote apps open over HTTPS only: rapidkoi://{host}",
     .IpAddress(_) => "Open apps by their host name, not an IP address",
-    NotAnAddress => "This isn't a rapidkoi://, https:// or http:// address",
-    NoHost => "This address has no host",
-    NoPort => "This address needs a port, like rapidkoi://localhost:8000",
-    BadPort => "The port must be a number from 1 to 65535",
+    .NotAnAddress => "This isn't a rapidkoi://, https:// or http:// address",
+    .NoHost => "This address has no host",
+    .NoPort => "This address needs a port, like rapidkoi://localhost:8000",
+    .BadPort => "The port must be a number from 1 to 65535",
     .BadLink(why) => why,
 };
 

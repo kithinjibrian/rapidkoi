@@ -43,7 +43,7 @@ struct Account {
 /** Works out the Account page's facts for an app page. */
 fun account_of(m: Model, p: AppPage): Account {
     match p.trust {
-        None => Account { app: p.name, person: None, label: None },
+        .None => Account { app: p.name, person: None, label: None },
         .Some(t) => {
             let x = person(m.people, t.host, t.origin);
             // The label needs the master secret, and the model has none
@@ -52,7 +52,7 @@ fun account_of(m: Model, p: AppPage): Account {
                 .Some(mm) => generation_for(m.people, mm, t.host, t.origin).and_then(
                     fun(g: i64) = public_key(mm, t.host, t.origin, g),
                 ).ok().map(user_label),
-                None => None,
+                .None => None,
             };
             Account { app: p.name, person: Some(x), label: label }
         }
@@ -66,16 +66,16 @@ fun account_of(m: Model, p: AppPage): Account {
  */
 fun on_account(m: Model, msg: Msg): Model {
     // Your name for every app needs no app.
-    if let .SetName(Everywhere, part, s) = msg {
+    if let .SetName(.Everywhere, part, s) = msg {
         let clipped = clip(s);
         return Model {
             people: match part {
-                First => {
+                .First => {
                     let mut p = m.people;
                     p.first = clipped;
                     p
                 }
-                Last => {
+                .Last => {
                     let mut p = m.people;
                     p.last = clipped;
                     p
@@ -86,20 +86,20 @@ fun on_account(m: Model, msg: Msg): Model {
     }
     let a = match settings_page(m) {
         .Some(a) => a,
-        None => {
+        .None => {
             return m;
         }
     };
     let t = match a.trust {
         .Some(t) => t,
-        None => {
+        .None => {
             return m;
         }
     };
     let x = person(m.people, t.host, t.origin);
     let next = match msg {
-        .SetName(_, First, s) => Person { first: clip(s), ..x },
-        .SetName(_, Last, s) => Person { last: clip(s), ..x },
+        .SetName(_, .First, s) => Person { first: clip(s), ..x },
+        .SetName(_, .Last, s) => Person { last: clip(s), ..x },
         // The switch only changes how later asks are answered: the running
         // app isn't told or restarted.
         .SetSignIn(on) => Person { signs_in: on, ..x },
@@ -144,7 +144,7 @@ fun forget_app(
 ): Result<People, IdentityError> {
     let gone = forget_settings(forget_person(p, host, origin), app_key(host, origin));
     match m {
-        None => Ok(gone),
+        .None => Ok(gone),
         .Some(mm) => {
             let next = generation_for(p, mm, host, origin)? + 1;
             Ok(People { forgotten: remember(p.forgotten, tag_of(mm, host, origin)?, next), ..gone })
@@ -184,7 +184,7 @@ fun forget_account_of(a: AppPage, after: Model): Model = match a.trust {
         },
     },
     // An unsigned app has no account, only the settings kept under where it came from.
-    None => Model { people: forget_settings(after.people, a.path), ..after },
+    .None => Model { people: forget_settings(after.people, a.path), ..after },
 };
 
 /**
@@ -197,8 +197,8 @@ fun forget_account_of(a: AppPage, after: Model): Model = match a.trust {
  */
 fun known_master(m: Model): Result<Option<Master>, IdentityError> = match (m.master, m.store) {
     (.Some(mm), _) => Ok(Some(mm)),
-    (None, .Some(s)) => existing(s),
-    (None, None) => Ok(None),
+    (.None, .Some(s)) => existing(s),
+    (.None, .None) => Ok(None),
 };
 
 /** At most `MAX_NAME` characters. */

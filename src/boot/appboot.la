@@ -27,6 +27,7 @@ import bundles.loader {
     compiled_with,
 };
 import net.fetching { Fetched };
+import net.dialing { Network };
 import trust.verify { Keyring };
 import guest.modules { Modules, maker };
 import window.tabs { AppPage, from_loaded, refused };
@@ -35,8 +36,8 @@ import window.tabs { AppPage, from_loaded, refused };
 enum Source {
     /** Built into Rapidkoi: its file's name and its bytes; the only bytes that may hold built-in permissions. */
     BuiltIn(string, u8[]),
-    /** A local file, or a local development address. */
-    File(string),
+    /** A local file, or a local development address, and what reads or fetches it. */
+    File(string, Fs, Network),
     /** What a site's background load fetched. */
     Fetched(Fetched),
 }
@@ -44,7 +45,7 @@ enum Source {
 /** Stages 1 and 2: the app's bytes from its source, every rule checked, nothing compiled. */
 fun checked(ring: Keyring, s: Source): Result<Checked, Refusal> = match s {
     .BuiltIn(file, bytes) => checked_bytes(ring, file, bytes, Origin.BuiltIn),
-    .File(path) => checked_file(ring, path),
+    .File(path, fs, reach) => checked_file(fs, reach, ring, path),
     .Fetched(f) => checked_fetched(ring, f),
 };
 
@@ -83,9 +84,11 @@ fun opened(
     held: Ref<Modules>,
     engine: Engine,
     now: i64,
+    fs: Fs,
+    reach: Network,
     ring: Keyring,
     path: string,
-): AppPage = opened_at(held, engine, now, ring, path, []);
+): AppPage = opened_at(held, engine, now, fs, reach, ring, path, []);
 
 /**
  * The pipeline for a local file at a place in it: started with its link's
@@ -95,10 +98,12 @@ fun opened_at(
     held: Ref<Modules>,
     engine: Engine,
     now: i64,
+    fs: Fs,
+    reach: Network,
     ring: Keyring,
     path: string,
     link: (string, string)[],
-): AppPage = match loaded(held, engine, now, ring, Source.File(path)) {
+): AppPage = match loaded(held, engine, now, ring, Source.File(path, fs, reach)) {
     .Ok(l) => started(engine, l, path, link),
     .Err(r) => refused(r, path),
 };

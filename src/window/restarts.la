@@ -8,6 +8,7 @@ import wasmtime { Engine };
 import boot.appboot { Source, loaded };
 import guest.modules { Modules };
 import trust.verify { Keyring };
+import net.dialing { Network };
 import guest.running { start };
 import window.tabs {
     AppPage,
@@ -38,7 +39,7 @@ fun with_saved(p: AppPage, state: u8[], version: i64): (AppPage, bool) = match p
         (ran(p, start(prog, Some(state), [])), false)
     }
     .Some(_) => (p, true),
-    None => (p, false),
+    .None => (p, false),
 };
 
 /**
@@ -60,11 +61,13 @@ fun load_again(
     held: Ref<Modules>,
     engine: Engine,
     now: i64,
+    fs: Fs,
+    reach: Network,
     ring: Keyring,
     path: string,
     saved: Option<(u8[], i64)>,
     link: string[],
-): (AppPage, bool) = match loaded(held, engine, now, ring, Source.File(path)) {
+): (AppPage, bool) = match loaded(held, engine, now, ring, Source.File(path, fs, reach)) {
     .Err(r) => (refused(r, path), false),
     .Ok(l) => {
         // `tabs.from_loaded` sets the manifest before the first screen,
@@ -86,7 +89,7 @@ fun load_again(
                 )
             }
             .Some(_) => (fresh, true),
-            None => (fresh, false),
+            .None => (fresh, false),
         }
     }
 };

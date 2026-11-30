@@ -25,7 +25,8 @@ import ui.render;
 import window.actions { Msg };
 import guest.limits { MAX_IN_FLIGHT, MAX_BODY_DOWN, REQUEST_TIMEOUT_MS, MAX_BLOB };
 import guest.effectkinds { BlobRead };
-import data.databases { Call, path_for, call };
+import data.databases { Call, db_in, call };
+import data.store { Store };
 
 /**
  * Returns what a page may reach: a signed app its host and declared
@@ -36,7 +37,7 @@ import data.databases { Call, path_for, call };
 fun allowed(m: Model, p: AppPage): Allowed {
     let declared = match p.manifest {
         .Some(man) => man.servers,
-        None => [],
+        .None => [],
     };
     let at = parse(p.path);
     // A path that isn't a remote address is a file or a server on this
@@ -52,7 +53,7 @@ fun allowed(m: Model, p: AppPage): Allowed {
             off: person(m.people, t.host, t.origin).off,
             local: local,
         },
-        None => Allowed {
+        .None => Allowed {
             own: match at {
                 .Ok(a) if !a.remote => Some(shown(a)),
                 _ => None,
@@ -81,7 +82,7 @@ fun ask(
 ): (Model, Option<Value>, Cmd<Msg>) {
     let p = match app(m, id) {
         .Some(p) => p,
-        None => {
+        .None => {
             return (m, None, Cmd.none());
         }
     };
@@ -100,18 +101,19 @@ fun ask(
     // The task gets plain data only: the checked request, the window's
     // network and the blob's database.
     let net = m.network;
+    let fs = m.world.fs;
     let source = match blob {
-        .Some(key) => match m.store.and_then(fun(s) = path_for(s, p)) {
-            .Some(path) => Some((path, key)),
-            None => {
+        .Some(key) => match db_in(m.store, p) {
+            .Some((s, db)) => Some((s, db, key)),
+            .None => {
                 return (m, Some(reply(Reply.Failed("This app keeps no files here"))), nothing);
             }
         },
-        None => None,
+        .None => None,
     };
-    let task = Cmd.task(
+    let task = Cmd.task<Reply>(
         fun(): Reply = match source {
-            .Some((path, key)) => match blob_body(path, key) {
+            .Some((s, db, key)) => match blob_body(fs, s, db, key) {
                 .Ok(body) => send(
                     Request { body: body, ..checked },
                     net,
@@ -120,7 +122,7 @@ fun ask(
                 ),
                 .Err(why) => Reply.Failed(why),
             },
-            None => send(checked, net, REQUEST_TIMEOUT_MS, MAX_BODY_DOWN),
+            .None => send(checked, net, REQUEST_TIMEOUT_MS, MAX_BODY_DOWN),
         },
         fun(got: Reply) = Msg.Responded(id, load, msg, got),
     );
@@ -133,7 +135,7 @@ fun ask(
 }
 
 /**
- * Reads a blob from the database at `path` to send as a request's body, up
+ * Reads a blob from the database `db` in `s` to send as a request's body, up
  * to `MAX_BLOB` bytes, the most a blob may hold. That's more than an inline
  * body's `MAX_BODY_UP` on purpose: an inline body travels in the app's
  * result and is held with it, while a blob comes from disk and never passes
@@ -143,9 +145,9 @@ fun ask(
  * @returns the bytes, or the sentence the app gets (no such key, a
  *     database that couldn't be read)
  */
-fun blob_body(path: string, key: string): Result<u8[], string> {
+fun blob_body(fs: Fs, s: Store, db: string, key: string): Result<u8[], string> {
     let whole = BlobRead { key: key, from: 0, len: MAX_BLOB, hash: None };
-    match call(path, Call.BlobGet(whole)) {
+    match call(fs, s, db, Call.BlobGet(whole)) {
         .Answer(v, _) => match v.get("bytes") {
             .Some(.Bytes(b)) => Ok(b),
             _ => Err("This app's files couldn't be read"),

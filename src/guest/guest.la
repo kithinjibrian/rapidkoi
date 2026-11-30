@@ -75,7 +75,7 @@ fun compile(engine: Engine, bytes: u8[]): Result<Module, GuestError> {
     if bytes.len > MAX_MODULE {
         return Err(GuestError.TooLarge(bytes.len));
     }
-    Module.new(engine, bytes).map_err(fun(e) = GuestError.Compile("{e}"))
+    Module.new(engine, bytes).map_err(fun(e) = GuestError.Compile("{e.debug()}"))
 }
 
 /**
@@ -177,14 +177,16 @@ impl Guest {
         match self.call(name, args)? {
             // The pointer is in the high 32 bits and the length in the low
             // 32, both unsigned.
-            .I64(r) => Ok((r as u64 >> 32, r as u64 & 0xffff_ffff)),
+            .I64(r) => Ok((r.truncate<u64>() >> 32, r.truncate<u64>() & 0xffff_ffff)),
             .I32(_) => Err(GuestError.WrongExport(name)),
         }
     }
 
     /** Copies `bytes` into the guest through its `alloc`, and returns their (pointer, length) as call arguments. */
     fun give(self, bytes: u8[]): Result<(Val, Val), GuestError> {
-        let ptr = match self.call("alloc", [Val.I32(bytes.len as i32)])? {
+        // A length past i32 is refused, never wrapped into a smaller one.
+        let len = bytes.len.try_into<i32>().ok_or(GuestError.TooLong("data", bytes.len))?;
+        let ptr = match self.call("alloc", [Val.I32(len)])? {
             .I32(p) => p,
             .I64(_) => {
                 return Err(GuestError.WrongExport("alloc"));
@@ -192,8 +194,8 @@ impl Guest {
         };
         // The guest chose `ptr`, so it can't be trusted; `write` refuses
         // anything outside the guest's memory.
-        self.memory.write(ptr as u32 as u64, bytes).map_err(bounds)?;
-        Ok((Val.I32(ptr), Val.I32(bytes.len as i32)))
+        self.memory.write(ptr.truncate<u32>() as u64, bytes).map_err(bounds)?;
+        Ok((Val.I32(ptr), Val.I32(len)))
     }
 
     /** Reads (pointer, length) out of the guest, after checking the length against `max`. */
@@ -201,8 +203,8 @@ impl Guest {
         let (ptr, len) = at;
         // The length is checked before reading, so a guest claiming 2 GB
         // costs nothing.
-        if len > max as u64 {
-            return Err(GuestError.TooLong(what, len as i64));
+        if len > max.saturate<u64>() {
+            return Err(GuestError.TooLong(what, len.saturate<i64>()));
         }
         self.memory.read(ptr, len).map_err(bounds)
     }
@@ -219,28 +221,28 @@ fun reason(e: GuestError): string = match e {
     .Version(v) if v < CONTRACT_VERSION => OLDER,
     .Version(_) => "This app needs a newer version of Rapidkoi",
     .Trap(m) => "This app crashed ({m})",
-    OutOfFuel => "This app stopped responding",
-    OutOfBounds => "This app handed Rapidkoi a bad memory address",
+    .OutOfFuel => "This app stopped responding",
+    .OutOfBounds => "This app handed Rapidkoi a bad memory address",
     .TooLong(what, n) => "This app's {what} is too large ({n} bytes)",
-    Closed => "This app was closed",
+    .Closed => "This app was closed",
 };
 
 fun called(name: string, e: CallError): GuestError = match e {
     .MissingExport(_) => GuestError.MissingExport(name),
     .NotAFunction(_) | .Arguments(_) | .UnsupportedType(_) => GuestError.WrongExport(name),
     .Trap(m) => GuestError.Trap(m),
-    OutOfFuel => GuestError.OutOfFuel,
-    Closed => GuestError.Closed,
+    .OutOfFuel => GuestError.OutOfFuel,
+    .Closed => GuestError.Closed,
 };
 
 fun linked(e: LinkError): GuestError = match e {
     .Define(m) | .Instantiate(m) => GuestError.Link(m),
     .Trap(m) => GuestError.Trap(m),
-    OutOfFuel => GuestError.OutOfFuel,
-    Closed => GuestError.Closed,
+    .OutOfFuel => GuestError.OutOfFuel,
+    .Closed => GuestError.Closed,
 };
 
 fun bounds(e: MemoryError): GuestError = match e {
-    Closed => GuestError.Closed,
+    .Closed => GuestError.Closed,
     _ => GuestError.OutOfBounds,
 };

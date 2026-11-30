@@ -8,14 +8,13 @@
  * Doesn't read the rest at launch: that's `data.restoring`.
  */
 import data.preferences { prefs_file };
-import std.env;
-import std.time;
 import data.states { Saved, move_state, keep_in, drop_app, drop_state_in };
 import people.people_codec { people_file };
 import data.store {
     Store,
     StoreError,
     data_dir,
+    open_data,
     store_at,
     save,
     remove,
@@ -50,14 +49,16 @@ import window.notices { joined, with_more, couldnt_save };
 import window.tabs { Tab, AppPage, state_of, state_version_of };
 
 /**
- * This session's data folder, from `$XDG_DATA_HOME` and `$HOME`.
+ * This session's data folder, from `$XDG_DATA_HOME` and `$HOME`, opened
+ * and made (owner-only) when it isn't there yet.
  *
- * @returns the folder; the store's error when neither gives a usable one
+ * @returns the folder; the store's error when neither gives a usable one,
+ *     or it couldn't be opened or made
  */
-fun session_store(): Result<Store, StoreError> = data_dir(
-    env.get("XDG_DATA_HOME"),
-    env.get("HOME"),
-).map(store_at);
+fun session_store(fs: Fs, env: Env): Result<Store, StoreError> {
+    let path = data_dir(env.get("XDG_DATA_HOME"), env.get("HOME"))?;
+    Ok(store_at(open_data(fs, path)?, path))
+}
 
 /**
  * Where the keyring was before a message. Every copy of the model shares
@@ -88,7 +89,7 @@ fun persist(before: Model, given: Model, at: Mark): Model {
     let after = noted(before, given);
     let s = match after.store {
         .Some(s) => s,
-        None => {
+        .None => {
             return after;
         }
     };
@@ -159,7 +160,7 @@ fun persist(before: Model, given: Model, at: Mark): Model {
                     key: tr.key,
                     state_version: state_version_of(t.page),
                     state: state,
-                    used: time.now_ms(),
+                    used: after.world.clock.now_ms(),
                 };
                 if let .Some(e) = problem(keep_in(s, sv, t.page.instance), STATE) {
                     failed.push(e);
@@ -212,16 +213,16 @@ fun forgotten(before: Model, after: Model): Model = match page_of(before) {
 fun forgotten_of(a: AppPage, after: Model): Model {
     let s = match after.store {
         .Some(s) => s,
-        None => {
+        .None => {
             return after;
         }
     };
     match a.trust.map(fun(t) = (t.host, t.key)) {
         .Some((host, key)) => match problem(drop_app(s, host, key), STATE) {
             .Some(e) => Model { notice: Some(e), ..after },
-            None => after,
+            .None => after,
         },
-        None => after,
+        .None => after,
     }
 }
 
@@ -262,7 +263,7 @@ fun open_of(m: Model): Open {
                 // publisher's at the same address.
                 origin: match (t.page.trust, t.page.screen) {
                     (.Some(tr), _) => Some(tr.origin),
-                    (None, .Loading(p)) => p.origin,
+                    (.None, .Loading(p)) => p.origin,
                     _ => None,
                 },
             },

@@ -97,7 +97,7 @@ fun node(
         .Some(_) => {
             return Err(invalid(path, "\"kind\" must be text"));
         }
-        None => {
+        .None => {
             return Err(invalid(path, "\"kind\" is missing"));
         }
     };
@@ -111,7 +111,7 @@ fun node(
     }
     let given = match v.get("props") {
         .Some(.Map(es)) => Value.Map(es),
-        None => Value.Map([]),
+        .None => Value.Map([]),
         .Some(_) => {
             return Err(invalid(here, "\"props\" must be a map"));
         }
@@ -128,7 +128,7 @@ fun node(
         // A place to open from a widget's card, read as a card's own fields
         // are. `guest.cards` allows it only inside a card.
         let place = match given.get("open") {
-            None => None,
+            .None => None,
             .Some(fields) => {
                 let pressed = given.get("on_press").is_some() || given.get("menu").is_some();
                 if pressed || given.get("on_context").is_some() {
@@ -158,7 +158,7 @@ fun node(
         }
         let inside = match look.scroll {
             .Some(a) => Some(joined(scrolling, a)),
-            None => scrolling,
+            .None => scrolling,
         };
         let made = Node.Boxed(
             look,
@@ -169,24 +169,24 @@ fun node(
         );
         return Ok(match place {
             .Some(fields) => Node.Place(0, fields, made),
-            None => made,
+            .None => made,
         });
     }
     if kind == "text" {
         let look = read_style(given.get("style"), here)?;
         let facts = read_facts(given, here)?;
         return match (given.get("text"), given.get("parts")) {
-            (.Some(_), None) => Ok(Node.Words(text(given, "text", here)?, look, facts)),
-            (None, .Some(ps)) => Ok(Node.Parts(read_parts(ps, here)?, look, facts)),
+            (.Some(_), .None) => Ok(Node.Words(text(given, "text", here)?, look, facts)),
+            (.None, .Some(ps)) => Ok(Node.Parts(read_parts(ps, here)?, look, facts)),
             (.Some(_), .Some(_)) => Err(
                 invalid(here, "a text has \"text\" or \"parts\", not both"),
             ),
-            (None, None) => Err(invalid(here, "a text needs \"text\" or \"parts\"")),
+            (.None, .None) => Err(invalid(here, "a text needs \"text\" or \"parts\"")),
         };
     }
     if kind == "input" {
         let lines = match given.get("lines") {
-            None => 1,
+            .None => 1,
             .Some(n) => match n.as_i64() {
                 .Some(x) if x >= 1 && x <= MAX_LINES => x,
                 _ => {
@@ -195,7 +195,7 @@ fun node(
             },
         };
         let label = match given.get("label") {
-            None => None,
+            .None => None,
             .Some(.Text(s)) if s.len >= 1 && s.len <= MAX_LABEL => Some(s),
             .Some(_) => {
                 return Err(invalid(here, "label must be text of 1 to {MAX_LABEL} bytes"));
@@ -237,9 +237,9 @@ fun read_context(given: Value, here: string): Result<Option<Context>, ContractEr
     given.get("on_context"),
     given.get("menu"),
 ) {
-    (None, None) => Ok(None),
-    (.Some(m), None) => Ok(Some(Context.Message(m))),
-    (None, .Some(es)) => Ok(Some(Context.Menu(read_menu(es, here)?))),
+    (.None, .None) => Ok(None),
+    (.Some(m), .None) => Ok(Some(Context.Message(m))),
+    (.None, .Some(es)) => Ok(Some(Context.Menu(read_menu(es, here)?))),
     (.Some(_), .Some(_)) => Err(invalid(here, "a box has \"on_context\" or \"menu\", not both")),
 };
 
@@ -268,13 +268,13 @@ fun read_choice(e: Value, here: string): Result<Choice, ContractError> {
         }
     }
     match (e.get("separator"), e.get("label"), e.get("on_pick"), e.get("disabled")) {
-        (.Some(.Bool(true)), None, None, None) => Ok(Choice.Separator),
-        (None, .Some(.Text(s)), .Some(m), d) if s.len >= 1 && s.len <= MAX_LABEL => match d {
-            None => Ok(Choice.Item(s, m, false)),
+        (.Some(.Bool(true)), .None, .None, .None) => Ok(Choice.Separator),
+        (.None, .Some(.Text(s)), .Some(m), d) if s.len >= 1 && s.len <= MAX_LABEL => match d {
+            .None => Ok(Choice.Item(s, m, false)),
             .Some(.Bool(b)) => Ok(Choice.Item(s, m, b)),
             .Some(_) => Err(wrong),
         },
-        (None, .Some(.Text(_)), .Some(_), _) => Err(
+        (.None, .Some(.Text(_)), .Some(_), _) => Err(
             invalid(here, "a menu item's label must be 1 to {MAX_LABEL} bytes"),
         ),
         _ => Err(wrong),
@@ -299,14 +299,14 @@ fun read_parts(v: Value, here: string): Result<Part[], ContractError> {
     for item of items {
         out.push(match (item, item.get("name"), item.get("time")) {
             (.Text(s), _, _) => Part.Plain(s),
-            (_, .Some(.Text(n)), None) => match n {
+            (_, .Some(.Text(n)), .None) => match n {
                 "first" => Part.Name(Which.First),
                 "last" => Part.Name(Which.Last),
                 _ => {
                     return Err(invalid(here, "a name part is \"first\" or \"last\""));
                 }
             },
-            (_, None, .Some(ms)) => Part.Time(moment(ms, here)?, show_of(item.get("show"), here)?),
+            (_, .None, .Some(ms)) => Part.Time(moment(ms, here)?, show_of(item.get("show"), here)?),
             _ => {
                 return Err(invalid(here, "a part must be text, a name or a time"));
             }
@@ -349,7 +349,7 @@ fun children(
 ): Result<Node[], ContractError> {
     let items = match v.get("children") {
         .Some(.Array(xs)) => xs,
-        None => [],
+        .None => [],
         .Some(_) => {
             return Err(invalid(here, "\"children\" must be an array"));
         }
@@ -365,15 +365,15 @@ fun children(
 
 /** Whether scrolling `a` shares a way with what already scrolls around it. */
 fun overlaps(around: Option<Axis>, a: Axis): bool = match (around, a) {
-    (None, _) => false,
-    (.Some(Both), _) | (_, Both) => true,
-    (.Some(Vertical), Vertical) | (.Some(Horizontal), Horizontal) => true,
+    (.None, _) => false,
+    (.Some(.Both), _) | (_, .Both) => true,
+    (.Some(.Vertical), .Vertical) | (.Some(.Horizontal), .Horizontal) => true,
     _ => false,
 };
 
 /** The ways scrolled once `a` is inside what already scrolls: one way, or both. */
 fun joined(around: Option<Axis>, a: Axis): Axis = match around {
-    None => a,
+    .None => a,
     .Some(b) if b == a => a,
     _ => Axis.Both,
 };
@@ -415,7 +415,7 @@ fun sliding(given: Value, here: string): Result<Sliding, ContractError> {
         }
     };
     let step = match given.get("step") {
-        None => 1,
+        .None => 1,
         .Some(_) => match whole("step") {
             .Some(n) if n >= 1 => n,
             _ => {

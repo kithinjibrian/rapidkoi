@@ -159,7 +159,7 @@ struct Pin {
     icon: Option<u8[]>,
     /** Which app at its address, by first key; `None` when it's unsigned or its key wasn't recorded when it was pinned. */
     origin: Option<u8[]>,
-}
+} with Eq
 
 /** Says whether a page is loading in the background. */
 fun is_loading(p: AppPage): bool = match p.screen {
@@ -276,12 +276,12 @@ fun handle(p: AppPage, msg: Msg): AppPage = match (p.screen, msg) {
     // These come from the widgets Rapidkoi draws on the new tab, so they are
     // Rapidkoi's to handle, never the app's.
     (_, .OpenWidget(_)) | (_, .OpenWidgetPlace(_, _)) | (_, .RemoveWidget(_)) => p,
-    (_, Restart) => {
+    (_, .Restart) => {
         close_page(p);
         match p.program {
             // A fresh start: the address names no fields until the app says.
             .Some(prog) => ran(AppPage { link: [], ..p }, start(prog, None, [])),
-            None => p,
+            .None => p,
         }
     }
 };
@@ -322,8 +322,8 @@ fun sent(p: AppPage, g: Guest, state: u8[], h: Happened): AppPage = ran(p, happe
  */
 fun ran(p: AppPage, r: Ran): AppPage {
     let link = match r.link {
-        Keep => p.link,
-        Clear => [],
+        .Keep => p.link,
+        .Clear => [],
         .Set(names) => names,
     };
     let after = AppPage { screen: r.screen, asks: r.asks, link: link, ..p };

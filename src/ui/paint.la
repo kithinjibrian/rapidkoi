@@ -114,10 +114,10 @@ fun corner_of(m: Measure): i64 = match m {
 
 /** Where a node sits in its parent, as kivuli says it. */
 fun align_of(p: Place): Align = match p {
-    Start => Align.Start,
-    Center => Align.Center,
-    End => Align.End,
-    Stretch => Align.Fill,
+    .Start => Align.Start,
+    .Center => Align.Center,
+    .End => Align.End,
+    .Stretch => Align.Fill,
 };
 
 /** The person's switches for one app: force their own colours, their text size, or both. */
@@ -155,7 +155,7 @@ fun resolve_for(l: Look, t: Theme, own: Own, pressable: bool): Drawn {
         },
     };
     let scaled = fun(n: i64, rapidkoi_s: bool): i64 = if rapidkoi_s || own.text_size {
-        (n as f64 * t.scale + 0.5) as i64
+        (n.round<f64>() * t.scale + 0.5).saturate<i64>()
     } else {
         n
     };
@@ -262,7 +262,7 @@ fun styles_of(d: Drawn): Styling[] {
     }
     let px = fun(o: Option<i64>): Width = match o {
         .Some(n) => Width.Px(n),
-        None => Width.Theme,
+        .None => Width.Theme,
     };
     if d.width.is_some() || d.height.is_some() || d.min_width.is_some() || d.max_width.is_some() || d.min_height.is_some() || d.max_height.is_some() {
         out.push(Sizing {
@@ -326,7 +326,12 @@ fun gradient_of(g: Blend, t: Theme, own: Own): Option<Gradient> {
         .Linear(deg, _) => Gradient.Linear(deg, drawn),
         // kivuli keeps an ellipse in f32s, which is precise enough for a shape.
         .Ellipse(x, y, a, d, _) => Gradient.Ellipse(
-            Ellipse { x: x as f32, y: y as f32, across: a as f32, down: d as f32 },
+            Ellipse {
+                x: x.saturate<f32>(),
+                y: y.saturate<f32>(),
+                across: a.saturate<f32>(),
+                down: d.saturate<f32>(),
+            },
             drawn,
         ),
     })
@@ -339,7 +344,10 @@ fun rgba(c: Colour, t: Theme): Color = match c {
     .Mix(a, b, x) => {
         let from = rgba(a, t);
         let to = rgba(b, t);
-        let step = fun(p: i64, q: i64): i64 = (p as f64 + (q - p) as f64 * x + 0.5) as i64;
+        let step = fun(
+            p: i64,
+            q: i64,
+        ): i64 = (p.round<f64>() + (q - p).round<f64>() * x + 0.5).saturate<i64>();
         Color {
             red: step(from.red, to.red),
             green: step(from.green, to.green),

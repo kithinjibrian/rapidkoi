@@ -48,7 +48,7 @@ struct Face {
     icon: Option<u8[]>,
     /** Its primary colour, `#rrggbb`, when it names one. */
     colour: Option<string>,
-}
+} with Eq
 
 /** Why a file's bytes can't be used. */
 enum Unreadable {
@@ -85,7 +85,7 @@ fun recall<T>(
     read: fun(u8[]): Result<T, Unreadable>,
 ): Recalled<T> {
     let bytes = match load(s, name, max) {
-        .Ok(None) => {
+        .Ok(.None) => {
             return Recalled.Fresh;
         }
         .Ok(.Some(b)) => b,
@@ -173,7 +173,7 @@ fun read_trust(bytes: u8[]): Result<Identity[], Unreadable> {
         // so the key is the origin.
         let origin = match v.get("origin") {
             .Some(.Bytes(b)) if b.len == 32 => b,
-            None => key,
+            .None => key,
             _ => {
                 return Err(Unreadable.Broken("an entry's origin key isn't 32 bytes"));
             }
@@ -182,7 +182,7 @@ fun read_trust(bytes: u8[]): Result<Identity[], Unreadable> {
         // manifest's name.
         let name = match v.get("name") {
             .Some(.Text(n)) if n != "" && n.char_count() <= MAX_NAME => Some(n),
-            None | .Some(Null) => None,
+            .None | .Some(.Null) => None,
             _ => {
                 return Err(Unreadable.Broken("an entry's name is empty or too long"));
             }
@@ -190,7 +190,7 @@ fun read_trust(bytes: u8[]): Result<Identity[], Unreadable> {
         // Formats 1 to 4 didn't record it, so no app is the default.
         let default = match v.get("default") {
             .Some(.Bool(b)) => b,
-            None => false,
+            .None => false,
             _ => {
                 return Err(Unreadable.Broken("an entry's default isn't true or false"));
             }
@@ -230,7 +230,7 @@ fun newest(kind: string): i64 = if kind == "trust" { TRUST_FORMAT } else { FORMA
 /** The decoded map, after its format and kind are checked. */
 fun root(bytes: u8[], kind: string, depth: i64, items: i64, size: i64): Result<Value, Unreadable> {
     let bounds = Limits { max_depth: depth, max_items: items, max_bytes: size, max_string: size };
-    let v = decode(bytes, bounds).map_err(fun(e) = Unreadable.Broken("not CBOR ({e})"))?;
+    let v = decode(bytes, bounds).map_err(fun(e) = Unreadable.Broken("not CBOR ({e.debug()})"))?;
     if v.as_map().is_none() {
         return Err(Unreadable.Broken("not CBOR (not a map)"));
     }

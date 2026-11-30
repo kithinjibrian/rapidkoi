@@ -2,13 +2,12 @@
  * Your time zone for the moments on screen: each moment's offset, looked
  * up once when it first shows and again on the minute tick, and kept in
  * `Model.offsets` for drawing. This is the only place Rapidkoi asks the
- * system for its zone (`time.local_offset`). `view` does no I/O, so it only
+ * system for its zone (`Clock.local_offset`). `view` does no I/O, so it only
  * reads the offsets; `update` may look them up because the C library
  * caches the zone, which makes the lookup cheap.
  *
  * Writing a moment out in words is `guest.times`.
  */
-import std.time { TimeError, local_offset, now_ms };
 import guest.nodes { Node, Part };
 import window.window { Model, page_of };
 import window.widgets { card_of };
@@ -66,7 +65,7 @@ fun walk(n: Node, each: fun(Part)) {
 fun add_missing(
     have: Map<i64, i64>,
     at: i64[],
-    lookup: fun(i64): Result<i64, TimeError>,
+    lookup: fun(i64): Result<i64, string>,
 ): Map<i64, i64> {
     let mut out = have;
     for ms of at {
@@ -84,7 +83,7 @@ fun add_missing(
  * needs: a change of zone or daylight saving shows, and moments no longer
  * shown are dropped.
  */
-fun fresh(at: i64[], lookup: fun(i64): Result<i64, TimeError>): Map<i64, i64> = add_missing(
+fun fresh(at: i64[], lookup: fun(i64): Result<i64, string>): Map<i64, i64> = add_missing(
     Map {},
     at,
     lookup,
@@ -93,7 +92,7 @@ fun fresh(at: i64[], lookup: fun(i64): Result<i64, TimeError>): Map<i64, i64> = 
 /** Returns the screen in front: the current app's, or the new tab's on the empty tab. */
 fun front(m: Model): Option<Node> = match page_of(m) {
     .App(a) => running_root(a),
-    Home => m.newtab.and_then(running_root),
+    .Home => m.newtab.and_then(running_root),
 };
 
 fun running_root(a: AppPage): Option<Node> = match a.screen {
@@ -113,7 +112,7 @@ fun shown_moments(m: Model): i64[] {
     // Each widget on the new tab shows when it was sent, besides any times
     // in its own tree.
     match page_of(m) {
-        Home => {
+        .Home => {
             for c of m.widgets.shown {
                 if let .Some(x) = card_of(m.widgets, c) {
                     on_screen = on_screen + [x.sent] + moments(x.tree);
@@ -139,9 +138,14 @@ fun settle(m: Model): Model {
     }
     // `m.now` may be from a load long done, or never set. Catching it up
     // when it's a minute behind keeps it at most a minute off.
-    let clock = now_ms();
-    let now = if clock - m.now >= 60_000 { clock } else { m.now };
-    Model { offsets: add_missing(m.offsets, at, local_offset), now: now, ..m }
+    let clock = m.world.clock;
+    let time = clock.now_ms();
+    let now = if time - m.now >= 60_000 { time } else { m.now };
+    Model {
+        offsets: add_missing(m.offsets, at, fun(ms: i64) = clock.local_offset(ms)),
+        now: now,
+        ..m,
+    }
 }
 
 /**
@@ -149,7 +153,7 @@ fun settle(m: Model): Model {
  * (milliseconds since 1970), on the minute tick.
  */
 fun refresh(m: Model, now: i64): Model = Model {
-    offsets: fresh(shown_moments(m), local_offset),
+    offsets: fresh(shown_moments(m), fun(ms: i64) = m.world.clock.local_offset(ms)),
     now: now,
     ..m,
 };

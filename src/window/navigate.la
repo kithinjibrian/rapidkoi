@@ -8,7 +8,7 @@
  * The window's state is `window.window`; Rapidkoi's own apps open through
  * `window.ownapps`.
  */
-import std.fs;
+import data.folders { is_file };
 import window.tabs { AppPage, Tab, Pin, close_page, state_of, state_version_of, failed_page };
 import window.restarts { load_again };
 import window.recent { remember };
@@ -57,7 +57,7 @@ fun go(m: Model): (Model, Cmd<Msg>) {
         };
     }
     // An app already open is shown even if its file has gone since.
-    if fs.is_file(wanted) || open_tab_of(m, wanted).is_some() {
+    if is_file(m.world.fs, wanted) || open_tab_of(m, wanted).is_some() {
         return open_file(m, wanted);
     }
     (here(m, no_such(wanted)), Cmd.none())
@@ -143,7 +143,7 @@ fun open_file(m: Model, text: string): (Model, Cmd<Msg>) {
  */
 fun local(m: Model, id: i64, path: string, fields: (string, string)[]): (Model, Cmd<Msg>) {
     let held = Ref.new(m.modules);
-    let page = opened_at(held, m.engine, m.now, m.ring, path, fields);
+    let page = opened_at(held, m.engine, m.now, m.world.fs, m.network, m.ring, path, fields);
     (
         with_tab(tab_loaded(Model { modules: held.get(), ..m }, id), id, fun(_: AppPage) = page),
         Cmd.none(),
@@ -189,14 +189,14 @@ fun from_outside(item: string): string {
 fun new_instance(m: Model): (Model, Cmd<Msg>) {
     let p = match page_of(m) {
         .App(a) => a,
-        Home => {
+        .Home => {
             return (m, Cmd.none());
         }
     };
     match another(p, next_instance_of(m, p)) {
         // Fresh, as every new window is.
         .Some(fresh) => (add_tab(m, fresh), Cmd.none()),
-        None => (m, Cmd.none()),
+        .None => (m, Cmd.none()),
     }
 }
 
@@ -255,7 +255,7 @@ fun reopen_all(m: Model, o: Open): (Model, Cmd<Msg>) {
             tasks.push(task);
         } else {
             let held = Ref.new(at.modules);
-            let local = opened(held, at.engine, at.now, at.ring, t.path);
+            let local = opened(held, at.engine, at.now, at.world.fs, at.network, at.ring, t.path);
             let (page, said) = resumed(at, named(local), t.link);
             let placed = add_tab(Model { modules: held.get(), ..at }, page);
             // A notice about that window's app shows on its tab.
@@ -287,7 +287,7 @@ fun open_pin(m: Model, path: string, origin: Option<u8[]>): (Model, Cmd<Msg>) = 
     ).unwrap_or((m, Cmd.none())),
     .Some(id) => (show_tab(Model { draft: "", editing: false, ..m }, id), Cmd.none()),
     // A pin names its app, so it opens that one, never another at its address.
-    None => match origin {
+    .None => match origin {
         .Some(o) if is_address(path) && parse(path).is_ok() => {
             let home = Model { draft: "", editing: false, ..go_home(m) };
             let id = slot(home);
@@ -338,7 +338,17 @@ fun reload(m: Model): (Model, Cmd<Msg>) = match (m.current, page_of(m)) {
             };
         }
         let held = Ref.new(m.modules);
-        let (loaded, over) = load_again(held, m.engine, m.now, m.ring, a.path, saved, a.link);
+        let (loaded, over) = load_again(
+            held,
+            m.engine,
+            m.now,
+            m.world.fs,
+            m.network,
+            m.ring,
+            a.path,
+            saved,
+            a.link,
+        );
         // A changed key asks first: the open page waits, in case the
         // person keeps using it.
         let page = match loaded.screen {
@@ -375,12 +385,12 @@ fun on_pin(
     origin: Option<u8[]>,
     action: PinAction,
 ): (Model, Cmd<Msg>) = match action {
-    Open => open_pin(m, path, origin),
-    Unpin => (
+    .Open => open_pin(m, path, origin),
+    .Unpin => (
         Model { pinned: m.pinned.filter(fun(p: Pin) = !pins_app(p, path, origin)), ..m },
         Cmd.none(),
     ),
-    Forget => {
+    .Forget => {
         let (opened, cmd) = open_pin(m, path, origin);
         let tab = opened.current.unwrap_or(-1);
         (Model { panel: Some(PanelPage.Main), confirm: Some(Confirm.Forget(tab)), ..opened }, cmd)
@@ -422,7 +432,7 @@ fun on_bell(m: Model, action: BellAction): (Model, Cmd<Msg>) = match action {
             x.address,
             x.origin,
         ),
-        (_, None) => (m, Cmd.none()),
+        (_, .None) => (m, Cmd.none()),
     },
     .Dismiss(index) => (Model { notifications: dismiss(m.notifications, index), ..m }, Cmd.none()),
 };

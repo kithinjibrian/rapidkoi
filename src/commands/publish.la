@@ -11,9 +11,9 @@
  * names, which must be outside the project's folder. It is never printed,
  * and never written anywhere else.
  */
-import std.fs;
-import std.env;
 import std.crypto { sha256 };
+import commands.desk { Desk };
+import data.folders { open_making, read_path, write_path, exists_path, place_of };
 import bundles.project { Project, read_project, reason as project_reason };
 import trust.keys {
     SecretKey,
@@ -53,30 +53,36 @@ const WELL_KNOWN: string = ".well-known/rapidkoi";
  *
  * @returns the exit code: 0 on success, 1 on any error
  */
-fun run(argv: string[]): i32 {
+fun run(argv: string[], d: Desk, console: Console): i32 {
     let command = argv[1];
-    let result: Result<string, string> = match env.current_dir() {
+    let result: Result<string, string> = match d.fs.cwd().path() {
         .Err(e) => Err("can't find the current folder: {e}"),
         .Ok(dir) => if command == "keygen" {
-            make_key(dir)
+            make_key(d, dir)
         } else {
             let mut rest: string[] = [];
             for i in 2..argv.len {
                 rest.push(argv[i]);
             }
-            publish_args(dir, rest)
+            publish_args(d, dir, rest)
         },
     };
     match result {
         .Ok(summary) => {
-            println(summary);
+            console.println(summary);
             0
         }
         .Err(e) => {
-            eprintln("rapidkoi {command}: {e}");
+            console.eprintln("rapidkoi {command}: {e}");
             1
         }
     }
+}
+
+/** Reads the project in the folder `dir`, absolute. */
+fun project_at(d: Desk, dir: string): Result<Project, string> {
+    let folder = d.fs.dir(dir).map_err(fun(e: string) = "can't open {dir}: {e}")?;
+    read_project(folder, dir, d.home).map_err(project_reason)
 }
 
 /**
@@ -88,10 +94,10 @@ fun run(argv: string[]): i32 {
  *     the project, no host or key path, a key path inside the project, a key
  *     already there, or making or writing it
  */
-fun make_key(dir: string): Result<string, string> {
-    let p = read_project(dir).map_err(project_reason)?;
+fun make_key(d: Desk, dir: string): Result<string, string> {
+    let p = project_at(d, dir)?;
     let (host, path) = signer(p)?;
-    let k = keygen(host, path, p.dir).map_err(key_reason)?;
+    let k = keygen(d.fs, d.entropy, host, path, p.dir).map_err(key_reason)?;
     Ok(
         "wrote {path} (readable by you only) · fingerprint {fingerprint(k.public_key)}\nKeep it secret: never commit or share it",
     )
@@ -101,12 +107,12 @@ fun make_key(dir: string): Result<string, string> {
  * Publishes the project's current version with no arguments, or withdraws
  * one with exactly `--withdraw VERSION --reason TEXT`.
  */
-fun publish_args(dir: string, args: string[]): Result<string, string> {
+fun publish_args(d: Desk, dir: string, args: string[]): Result<string, string> {
     if args.len == 0 {
-        return publish_site(dir);
+        return publish_site(d, dir);
     }
     if args.len == 4 && args[0] == "--withdraw" && args[2] == "--reason" {
-        return withdraw_version(dir, args[1], args[3]);
+        return withdraw_version(d, dir, args[1], args[3]);
     }
     Err("use: rapidkoi publish, or rapidkoi publish --withdraw VERSION --reason TEXT")
 }
@@ -123,24 +129,24 @@ fun publish_args(dir: string, args: string[]): Result<string, string> {
  *     one signed with another key, a version reused with other bytes, or
  *     writing
  */
-fun publish_site(dir: string): Result<string, string> {
-    let p = read_project(dir).map_err(project_reason)?;
-    let key = secret(p)?;
-    let bytes = write_signed(bundle_of(p)?, key).map_err(bundle_reason)?;
+fun publish_site(d: Desk, dir: string): Result<string, string> {
+    let p = project_at(d, dir)?;
+    let key = secret(d, p)?;
+    let bytes = write_signed(bundle_of(d, p)?, key).map_err(bundle_reason)?;
     let sha = sha256(bytes);
-    let before = existing(p, key)?;
+    let before = existing(d, p, key)?;
     let after = add(before, p.version, sha, bytes.len).map_err(index_reason)?;
     if after.sequence == before.sequence {
         return Ok("{p.name} {p.version} is already published with these bytes: nothing changed");
     }
     let (kept, gone) = prune(after, p.keep);
     let root = "{p.site}/{WELL_KNOWN}";
-    fs.make_dirs("{root}/builds").map_err(fun(e: string) = "can't make {root}/builds: {e}")?;
+    open_making(d.fs, "{root}/builds").map_err(fun(e: string) = "can't make {root}/builds: {e}")?;
     // The build is written before the index naming it, so a reader never
     // sees an index listing a build that isn't there yet.
-    put("{root}/builds/{hex(sha)}.rkb", bytes)?;
-    put("{root}/index", sign_index(kept, key).map_err(index_reason)?)?;
-    put("{root}/key", key_file(KeyFile { host: key.host, key: key.public_key, rotations: [] }))?;
+    put(d, "{root}/builds/{hex(sha)}.rkb", bytes)?;
+    put(d, "{root}/index", sign_index(kept, key).map_err(index_reason)?)?;
+    put(d, "{root}/key", key_file(KeyFile { host: key.host, key: key.public_key, rotations: [] }))?;
     // A browser shows this page at the app's address and at every link to
     // it.
     let page = landing_page(
@@ -149,13 +155,14 @@ fun publish_site(dir: string): Result<string, string> {
         "{key.host} · key {fingerprint(key.public_key)}",
         key.host,
     );
-    write_file("{p.site}/index.html", page).map_err(
-        fun(e: string) = "can't write {p.site}/index.html: {e}",
-    )?;
+    put(d, "{p.site}/index.html", page.to_bytes())?;
     for h of gone {
         let file = "{root}/builds/{hex(h)}.rkb";
-        if fs.exists(file) {
-            fs.remove_file(file).map_err(fun(e: string) = "can't remove {file}: {e}")?;
+        if exists_path(d.fs, file) {
+            let (folder, name) = place_of(d.fs, file).map_err(
+                fun(e: string) = "can't remove {file}: {e}",
+            )?;
+            folder.remove_file(name).map_err(fun(e: string) = "can't remove {file}: {e}")?;
         }
     }
     let versions = if kept.versions.len == 1 { "version" } else { "versions" };
@@ -175,11 +182,11 @@ fun publish_site(dir: string): Result<string, string> {
  * Marks a published version withdrawn, with the reason people will see,
  * and re-signs the index.
  */
-fun withdraw_version(dir: string, version: string, why: string): Result<string, string> {
-    let p = read_project(dir).map_err(project_reason)?;
-    let key = secret(p)?;
-    let ix = withdraw(existing(p, key)?, version, why).map_err(index_reason)?;
-    put("{p.site}/{WELL_KNOWN}/index", sign_index(ix, key).map_err(index_reason)?)?;
+fun withdraw_version(d: Desk, dir: string, version: string, why: string): Result<string, string> {
+    let p = project_at(d, dir)?;
+    let key = secret(d, p)?;
+    let ix = withdraw(existing(d, p, key)?, version, why).map_err(index_reason)?;
+    put(d, "{p.site}/{WELL_KNOWN}/index", sign_index(ix, key).map_err(index_reason)?)?;
     Ok("withdrew {p.name} {version} · sequence {ix.sequence}")
 }
 
@@ -191,18 +198,18 @@ fun withdraw_version(dir: string, version: string, why: string): Result<string, 
  * @param dir the project's folder, absolute
  * @param force whether to replace an existing file
  */
-fun pack_project(dir: string, force: bool): Result<string, string> {
-    let p = read_project(dir).map_err(project_reason)?;
+fun pack_project(d: Desk, dir: string, force: bool): Result<string, string> {
+    let p = project_at(d, dir)?;
     let out = "{p.dir}/{p.name.split(" ").join("-")}-{p.version}.rkb";
-    if fs.exists(out) && !force {
+    if exists_path(d.fs, out) && !force {
         return Err("{out} exists; add --force to replace it");
     }
-    let b = bundle_of(p)?;
+    let b = bundle_of(d, p)?;
     let (bytes, kind) = match (p.host, p.key) {
-        (.Some(_), .Some(_)) => (write_signed(b, secret(p)?).map_err(bundle_reason)?, "signed"),
+        (.Some(_), .Some(_)) => (write_signed(b, secret(d, p)?).map_err(bundle_reason)?, "signed"),
         _ => (write(b).map_err(bundle_reason)?, "unsigned"),
     };
-    put(out, bytes)?;
+    put(d, out, bytes)?;
     Ok("packed {out}: {p.name} {p.version}, {kind}, {bytes.len / 1024} KB")
 }
 
@@ -221,22 +228,22 @@ fun icon_name(file: string): string = if file.ends_with(".svg") || file.ends_wit
  * Reads a project's files into a bundle: the module, the icon, banners and
  * assets, named as `pack` names them.
  */
-fun bundle_of(p: Project): Result<Bundle, string> {
+fun bundle_of(d: Desk, p: Project): Result<Bundle, string> {
     // Rapidkoi refuses an app without an icon, so nothing is packed or signed
     // without one.
     let icon_file = p.icon.ok_or(
         "Give the app an icon: icon = \"icon.png\" in rapidkoi.toml (a square PNG of at least 128 px, or an SVG)",
     )?;
     let icon = icon_name(icon_file);
-    let mut assets: (string, u8[])[] = [(icon, load(icon_file)?)];
+    let mut assets: (string, u8[])[] = [(icon, load(d, icon_file)?)];
     let mut banners: (string, string)[] = [];
     for b of p.banners {
         let name = "banner/{b.0}.png";
-        assets.push((name, load(b.1)?));
+        assets.push((name, load(d, b.1)?));
         banners.push((b.0, name));
     }
     for a of p.assets {
-        assets.push((a.0, load(a.1)?));
+        assets.push((a.0, load(d, a.1)?));
     }
     Ok(Bundle {
         manifest: Manifest {
@@ -253,7 +260,7 @@ fun bundle_of(p: Project): Result<Bundle, string> {
             primary_color: p.primary_color,
             widgets: p.widgets,
         },
-        module: load(p.module)?,
+        module: load(d, p.module)?,
         assets: assets,
     })
 }
@@ -268,12 +275,12 @@ fun signer(p: Project): Result<(string, string), string> {
     Ok((host, path))
 }
 
-fun secret(p: Project): Result<SecretKey, string> {
+fun secret(d: Desk, p: Project): Result<SecretKey, string> {
     let (host, path) = signer(p)?;
-    if !fs.exists(path) {
+    if !exists_path(d.fs, path) {
         return Err("there's no key at {path}: run rapidkoi keygen first");
     }
-    read_secret(path, host).map_err(key_reason)
+    read_secret(d.fs, path, host).map_err(key_reason)
 }
 
 /**
@@ -281,33 +288,31 @@ fun secret(p: Project): Result<SecretKey, string> {
  * for a new site. A site already holding another key is refused: building
  * on it would look, to everyone, like an unapproved key change.
  */
-fun existing(p: Project, key: SecretKey): Result<Index, string> {
+fun existing(d: Desk, p: Project, key: SecretKey): Result<Index, string> {
     let root = "{p.site}/{WELL_KNOWN}";
-    if fs.exists("{root}/key") {
-        let kf = read_key_file(
-            read_bytes("{root}/key").map_err(fun(e: string) = "can't read {root}/key: {e}")?,
-        ).map_err(index_reason)?;
+    if exists_path(d.fs, "{root}/key") {
+        let kf = read_key_file(load(d, "{root}/key")?).map_err(index_reason)?;
         if kf.key != key.public_key || kf.host != key.host {
             return Err(
                 "{root}/key is another key's (key {fingerprint(kf.key)}, host {kf.host}): publishing with this one would look like an unapproved key change",
             );
         }
     }
-    if !fs.exists("{root}/index") {
+    if !exists_path(d.fs, "{root}/index") {
         return Ok(Index { host: key.host, sequence: 0, current: "", versions: [] });
     }
-    let bytes = read_bytes("{root}/index").map_err(
-        fun(e: string) = "can't read {root}/index: {e}",
-    )?;
+    let bytes = load(d, "{root}/index")?;
     read_index(bytes, key.public_key, key.host).map_err(
         fun(e) = "{root}/index: {index_reason(e)}; it wasn't changed",
     )
 }
 
-fun load(file: string): Result<u8[], string> = read_bytes(file).map_err(
+fun load(d: Desk, file: string): Result<u8[], string> = read_path(d.fs, file).map_err(
     fun(e: string) = "can't read {file}: {e}",
 );
 
-fun put(file: string, bytes: u8[]): Result<i64, string> = write_bytes(file, bytes).map_err(
-    fun(e: string) = "can't write {file}: {e}",
-);
+fun put(d: Desk, file: string, bytes: u8[]): Result<(), string> = write_path(
+    d.fs,
+    file,
+    bytes,
+).map_err(fun(e: string) = "can't write {file}: {e}");

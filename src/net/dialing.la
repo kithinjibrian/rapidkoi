@@ -12,27 +12,37 @@
  *
  * Doesn't decide whether an app may make a request: that's `net.network`.
  */
-import std.net;
 import std.http { Response, Limits };
 import std.tls;
-import std.time;
 import net.network { NetworkError, check_addresses };
 import net.address { Address, shown };
 
 /**
- * How Rapidkoi reaches the network: the system's trusted roots and
- * resolver, plus, in tests only, a CA file and names pointed at chosen
- * addresses. Rapidkoi itself always uses `Network { ca_file: None, hosts:
- * [] }` and never reads either from a file, the environment or a flag, so
- * nothing outside it can make it trust another certificate or send a name
- * elsewhere.
+ * How Rapidkoi reaches the network: `main`'s `Net` and `Clock`, the
+ * system's trusted roots and resolver, plus, in tests only, extra
+ * certificates and names pointed at chosen addresses. Rapidkoi itself
+ * always uses `reaching(net, clock)` and never reads either from a file,
+ * the environment or a flag, so nothing outside it can make it trust
+ * another certificate or send a name elsewhere.
  */
 struct Network {
-    /** A PEM file of extra certificates to trust: tests only. */
-    ca_file: Option<string>,
+    /** The network, as `main` was given it. */
+    net: Net,
+    /** The clock a request's deadline is kept by. */
+    clock: Clock,
+    /** PEM text of extra certificates to trust: tests only. */
+    ca_pem: Option<string>,
     /** Names and the addresses a lookup gives for each, in place of the resolver: tests only. */
     hosts: (string, string[])[],
 }
+
+/** How Rapidkoi reaches the network: the system's roots and resolver only. */
+fun reaching(net: Net, clock: Clock): Network = Network {
+    net: net,
+    clock: clock,
+    ca_pem: None,
+    hosts: [],
+};
 
 /** Why a request didn't come back. */
 enum Dialed {
@@ -64,6 +74,7 @@ fun dial(
 ): Result<Response, Dialed> {
     if !a.remote {
         return http.request_tls_with(
+            reach.net,
             method,
             url,
             headers,
@@ -79,6 +90,7 @@ fun dial(
     let addresses = check_addresses(host, found).map_err(Dialed.Refused)?;
     try_each(
         addresses,
+        reach.clock,
         bounds.timeout_ms,
         fun(ip: string, left: i64) = send_to(
             ip,
@@ -104,7 +116,7 @@ fun lookup(name: string, reach: Network): Result<string[], string> {
             return Ok(addresses);
         }
     }
-    net.resolve(name)
+    reach.net.resolve(name)
 }
 
 /**
@@ -120,6 +132,7 @@ fun send_to(
     bounds: Limits,
     reach: Network,
 ): Result<Response, string> = http.request_tls_with(
+    reach.net,
     method,
     url,
     headers,
@@ -139,13 +152,16 @@ fun send_to(
  */
 fun try_each(
     addresses: string[],
+    clock: Clock,
     timeout_ms: i64,
     attempt: fun(string, i64): Result<Response, string>,
 ): Result<Response, string> {
-    let deadline = time.now_ms() + timeout_ms;
+    // The monotonic clock, so a change of the system's time can't stretch
+    // or cut the deadline.
+    let deadline = clock.monotonic_ms() + timeout_ms;
     let mut last = "timed out";
     for ip of addresses {
-        let left = deadline - time.now_ms();
+        let left = deadline - clock.monotonic_ms();
         if left <= 0 {
             return Err("timed out");
         }
@@ -172,7 +188,7 @@ fun final(
 );
 
 fun options(reach: Network, timeout_ms: i64, ip: string): tls.Options = tls.Options {
-    ca_file: reach.ca_file.unwrap_or(""),
+    ca_pem: reach.ca_pem.unwrap_or(""),
     timeout_ms: timeout_ms,
     // Every field is set rather than taken from `..tls.options()`, so a
     // field std adds later is a compile error here, to be decided, rather

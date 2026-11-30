@@ -14,7 +14,7 @@
  * Rapidkoi checks them when it fetches them.
  */
 import std.http { Request, Response };
-import std.fs;
+import data.folders { read_path };
 import bundles.signing { read_any };
 import bundles.rules { reason };
 
@@ -24,40 +24,44 @@ const BUNDLE_PATH: string = "/.well-known/rapidkoi/app.rkb";
 /** Where a site keeps Rapidkoi's files. */
 const SITE_PATH: string = "/.well-known/rapidkoi/";
 
+/** The same folder, inside the site's folder. */
+const SITE_DIR: string = ".well-known/rapidkoi/";
+
 /**
  * Runs `serve` from the program's arguments, until Ctrl+C stops the program.
  *
  * @param argv the program's arguments: `argv[0]` its path, `argv[1]` "serve"
+ * @param fs reads the bundle or the site
+ * @param net listens
  * @returns the exit code, 1: it returns only when the arguments or the bundle
  *     are wrong, or when it can't listen
  */
-fun run(argv: string[]): i32 {
+fun run(argv: string[], fs: Fs, net: Net, console: Console): i32 {
     let mut rest: string[] = [];
     for i in 2..argv.len {
         rest.push(argv[i]);
     }
-    let (file, port) = match prepare(rest) {
+    let (file, port, folder) = match prepare(fs, rest) {
         .Ok(p) => p,
         .Err(e) => {
-            eprintln("rapidkoi serve: {e}");
+            console.eprintln("rapidkoi serve: {e}");
             return 1;
         }
     };
-    let m = if fs.is_dir(file) {
-        "the site {file}"
-    } else {
-        read_any(read_bytes(file).unwrap_or([])).map(
+    let m = match folder {
+        .Some(_) => "the site {file}",
+        .None => read_any(read_path(fs, file).unwrap_or([])).map(
             fun(o) = "{o.bundle.manifest.name} {o.bundle.manifest.version}",
-        ).unwrap_or(file)
+        ).unwrap_or(file),
     };
     // stderr is unbuffered, so the line shows at once, even in a log.
-    eprintln("serving {m} at rapidkoi://localhost:{port} (Ctrl+C to stop)");
+    console.eprintln("serving {m} at rapidkoi://localhost:{port} (Ctrl+C to stop)");
     // Listening on 127.0.0.1 only keeps the server unreachable from other
     // machines.
-    match http.serve("127.0.0.1:{port}", fun(r: Request) = handle(file, port, r)) {
+    match http.serve(net, "127.0.0.1:{port}", fun(r: Request) = handle(fs, folder, file, port, r)) {
         .Ok(()) => 0,
         .Err(e) => {
-            eprintln("rapidkoi serve: can't listen on 127.0.0.1:{port}: {e}");
+            console.eprintln("rapidkoi serve: can't listen on 127.0.0.1:{port}: {e}");
             1
         }
     }
@@ -67,11 +71,11 @@ fun run(argv: string[]): i32 {
  * Checks `serve`'s arguments, and the bundle or site, before anything listens.
  *
  * @param args the bundle's or site's path, and `--port N` (8000 if not given)
- * @returns the path and port; or what's wrong: no path, an unknown flag, a
+ * @returns the path, the port and a site's folder; or what's wrong: no path, an unknown flag, a
  *     port outside 1 to 65535, a file that can't be read or isn't a valid
  *     bundle, or a folder without a site's key and index
  */
-fun prepare(args: string[]): Result<(string, i64), string> {
+fun prepare(fs: Fs, args: string[]): Result<(string, i64, Option<Dir>), string> {
     let mut file: Option<string> = None;
     let mut port = 8000;
     let mut i = 0;
@@ -94,15 +98,17 @@ fun prepare(args: string[]): Result<(string, i64), string> {
         }
     }
     let f = file.ok_or("no bundle given: rapidkoi serve BUNDLE.rkb [--port N]")?;
-    if fs.is_dir(f) {
-        if !fs.is_file("{f}{SITE_PATH}key") || !fs.is_file("{f}{SITE_PATH}index") {
+    // A site is served through its folder's `Dir`, so no request reaches
+    // anything outside it.
+    if let .Ok(d) = fs.dir(f) {
+        if !d.is_file("{SITE_DIR}key") || !d.is_file("{SITE_DIR}index") {
             return Err("{f} isn't a published site: run rapidkoi publish first");
         }
-        return Ok((f, port));
+        return Ok((f, port, Some(d)));
     }
-    let bytes = read_bytes(f).map_err(fun(e: string) = "can't read {f}: {e}")?;
+    let bytes = read_path(fs, f).map_err(fun(e: string) = "can't read {f}: {e}")?;
     read_any(bytes).map_err(reason)?;
-    Ok((f, port))
+    Ok((f, port, None))
 }
 
 /**
@@ -111,15 +117,16 @@ fun prepare(args: string[]): Result<(string, i64), string> {
  * `/`, and 404 for any other path. 500 with the reason when the bundle can't
  * be read or is no longer valid.
  *
- * @param file the bundle, re-read and re-checked on every request; or a site folder
+ * @param folder a site's folder, or `None` for a bundle
+ * @param file the bundle, re-read and re-checked on every request
  * @param port the port, shown in the hint
  */
-fun handle(file: string, port: i64, r: Request): Response {
+fun handle(fs: Fs, folder: Option<Dir>, file: string, port: i64, r: Request): Response {
     if r.method != "GET" {
         return http.text(405, "Only GET");
     }
-    if fs.is_dir(file) {
-        return site(file, r.path);
+    if let .Some(d) = folder {
+        return site(d, r.path);
     }
     if r.path == "/" {
         return http.text(200, "Rapidkoi development server: open rapidkoi://localhost:{port}");
@@ -127,7 +134,7 @@ fun handle(file: string, port: i64, r: Request): Response {
     if r.path != BUNDLE_PATH {
         return http.text(404, "Not here: Rapidkoi fetches {BUNDLE_PATH}");
     }
-    let bytes = match read_bytes(file) {
+    let bytes = match read_path(fs, file) {
         .Ok(b) => b,
         .Err(e) => {
             return http.text(500, "can't read {file}: {e}");
@@ -150,11 +157,11 @@ fun handle(file: string, port: i64, r: Request): Response {
  * served as they are, and the landing page for any path outside `SITE_PATH`.
  * Only those names are ever looked up on disk.
  */
-fun site(dir: string, path: string): Response {
+fun site(dir: Dir, path: string): Response {
     // Any other path is the app's address or a link into it, so a browser
     // gets the landing page.
     if !path.starts_with(SITE_PATH) {
-        return match read_bytes("{dir}/index.html") {
+        return match dir.read_bytes("index.html") {
             .Ok(bytes) => Response {
                 status: 200,
                 headers: Map { "content-type": "text/html; charset=utf-8" },
@@ -174,7 +181,7 @@ fun site(dir: string, path: string): Response {
             "Not here: a site serves {SITE_PATH}key, index and builds/<sha256>.rkb",
         );
     };
-    match read_bytes("{dir}{SITE_PATH}{name}") {
+    match dir.read_bytes("{SITE_DIR}{name}") {
         .Ok(bytes) => Response { status: 200, headers: Map { "content-type": kind }, body: bytes },
         .Err(_) => http.text(404, "No such build"),
     }

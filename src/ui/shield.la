@@ -90,12 +90,12 @@ fun facts(p: AppPage): ShieldFacts {
         .Err(_) => (Connection.LocalFile, file_of(p.path)),
     };
     let signature = match p.trust {
-        None => Signature.NotSigned,
+        .None => Signature.NotSigned,
         .Some(t) => if t.separate {
             Signature.NewPublisher
         } else {
             match t.standing {
-                NotConfirmed => Signature.NotConfirmed,
+                .NotConfirmed => Signature.NotConfirmed,
                 _ => Signature.Signed,
             }
         },
@@ -106,42 +106,42 @@ fun facts(p: AppPage): ShieldFacts {
     // In development (this computer or a local file) you're the publisher,
     // so an unsigned app there isn't worth a warning.
     let development = match connection {
-        Secure => false,
+        .Secure => false,
         _ => true,
     };
     let warning = match signature {
         _ if moved => Some("Key changed"),
-        NewPublisher => Some("New publisher"),
-        NotConfirmed => Some("Not verified"),
-        NotSigned if !development => Some("Not signed"),
+        .NewPublisher => Some("New publisher"),
+        .NotConfirmed => Some("Not verified"),
+        .NotSigned if !development => Some("Not signed"),
         _ => None,
     };
     let look = match signature {
         _ if warning.is_some() => ShieldLook.Warned,
-        NotSigned => ShieldLook.Unsigned,
-        NotConfirmed | NewPublisher => ShieldLook.Warned,
+        .NotSigned => ShieldLook.Unsigned,
+        .NotConfirmed | .NewPublisher => ShieldLook.Warned,
         // Signed: a development address is still caution; a file is fine,
         // its signature is what vouches for it.
-        Signed => match connection {
-            ThisComputer => ShieldLook.Caution,
+        .Signed => match connection {
+            .ThisComputer => ShieldLook.Caution,
             _ => ShieldLook.Verified,
         },
     };
     let publisher = p.trust.map(fun(t) = "{t.host} · key {fingerprint(t.key)}");
     let since = match (p.trust, signature) {
-        (.Some(_), NewPublisher) => Some("New publisher: its key changed"),
+        (.Some(_), .NewPublisher) => Some("New publisher: its key changed"),
         // Not trusted yet, so there's no "since".
-        (.Some(_), NotConfirmed) => None,
+        (.Some(_), .NotConfirmed) => None,
         (.Some(t), _) => Some(known_since(t.since)),
-        (None, _) => None,
+        (.None, _) => None,
     };
     // Only a site's signed index vouches for the exact build.
     let from_index = match p.trust {
         .Some(t) => match t.standing {
-            Verified => true,
+            .Verified => true,
             _ => false,
         },
-        None => false,
+        .None => false,
     };
     let version = p.manifest.map(
         fun(m) = if from_index { "{m.version} · verified build" } else { m.version },
@@ -227,11 +227,11 @@ fun date(ms: i64): string {
  * colour when warned, and faint when unsigned.
  */
 fun look_colour(t: Theme, look: ShieldLook): string = match look {
-    Verified => t.on_frame,
-    Caution => t.caution,
+    .Verified => t.on_frame,
+    .Caution => t.caution,
     // No colour of its own: the words in the pill carry the warning.
-    Warned => t.text,
-    Unsigned => t.faint,
+    .Warned => t.text,
+    .Unsigned => t.faint,
 };
 
 /**
@@ -245,7 +245,7 @@ fun card(t: Theme, p: AppPage, page: ShieldPage, now: i64): View<Msg> {
     let f = facts(p);
     let back = Msg.Shield(Some(ShieldPage.Main));
     let shown = match page {
-        Main => {
+        .Main => {
             let mut parts = [identity(t, p, None), separator()];
             // A site that moved on to another key is the most important
             // thing to know, so it's said first, with its one action.
@@ -265,10 +265,10 @@ fun card(t: Theme, p: AppPage, page: ShieldPage, now: i64): View<Msg> {
             );
             column(parts).style([gap(SPACE_SM)])
         }
-        Connection => detail(t, connection_label(f.connection), back, [
+        .Connection => detail(t, connection_label(f.connection), back, [
             line(t, "Address", f.place),
         ]),
-        Signed => {
+        .Signed => {
             let mut lines: View<Msg>[] = [];
             if let .Some(who) = f.publisher {
                 lines.push(line(t, "Publisher", who));
@@ -292,17 +292,17 @@ fun card(t: Theme, p: AppPage, page: ShieldPage, now: i64): View<Msg> {
 
 /** A connection row's words. */
 fun connection_label(c: Connection): string = match c {
-    Secure => "Connection secure",
-    ThisComputer => "This computer",
-    LocalFile => "Local file",
+    .Secure => "Connection secure",
+    .ThisComputer => "This computer",
+    .LocalFile => "Local file",
 };
 
 /** A signature row's words. */
 fun signature_label(s: Signature): string = match s {
-    Signed => "Signed app",
-    NotConfirmed => "Not confirmed yet",
-    NewPublisher => "New publisher",
-    NotSigned => "Not signed",
+    .Signed => "Signed app",
+    .NotConfirmed => "Not confirmed yet",
+    .NewPublisher => "New publisher",
+    .NotSigned => "Not signed",
 };
 
 /**

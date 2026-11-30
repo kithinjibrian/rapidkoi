@@ -9,10 +9,9 @@
  * Unsigned apps have no identity, so their state isn't kept here. When to
  * save a running app's state is `data.saving`.
  */
-import std.fs;
 import std.crypto { sha256, equal };
 import cbor { Value, Entry, Limits, decode, encode };
-import data.store { Store, StoreError, store_at, save, remove, ensure };
+import data.store { Store, StoreError, store_in, save, remove, names, path_of };
 import data.remembered { Unreadable, Recalled, recall, FORMAT };
 import trust.keys { hex };
 import bundles.rules { check_host };
@@ -100,7 +99,7 @@ fun read_state_in(
     instance: string,
 ): Result<Saved, Unreadable> {
     let bounds = Limits { max_depth: 2, max_items: 32, max_bytes: MAX_FILE, max_string: MAX_FILE };
-    let v = decode(bytes, bounds).map_err(fun(e) = Unreadable.Broken("not CBOR ({e})"))?;
+    let v = decode(bytes, bounds).map_err(fun(e) = Unreadable.Broken("not CBOR ({e.debug()})"))?;
     let format = v.get("format").map(fun(n: Value) = n.as_i64().unwrap_or(-1)).unwrap_or(-1);
     if format > FORMAT {
         return Err(Unreadable.Newer(format));
@@ -140,9 +139,6 @@ fun keep(s: Store, sv: Saved): Result<(), StoreError> = keep_in(s, sv, "");
 
 /** Saves one instance's state, as `keep` saves the first's. */
 fun keep_in(s: Store, sv: Saved, instance: string): Result<(), StoreError> {
-    // Making the folder for states/ would create the data folder too, but
-    // without locking it to you, so the data folder is made first.
-    ensure(s)?;
     let sub = folder(s);
     save(sub, instance_name(sv.host, sv.key, instance), state_file_in(sv, instance))?;
     let names = files(sub);
@@ -152,7 +148,7 @@ fun keep_in(s: Store, sv: Saved, instance: string): Result<(), StoreError> {
     let mut oldest = "";
     let mut when = 0;
     for n of names {
-        let used = match read_bytes("{sub.dir}/{n}") {
+        let used = match sub.dir.read_bytes(path_of(sub, n)) {
             .Ok(b) => match decode(b, Limits {
                 max_depth: 2,
                 max_items: 32,
@@ -222,7 +218,7 @@ fun drop_state_in(
 fun drop_host_instance(s: Store, host: string, instance: string): Result<(), StoreError> {
     let sub = folder(s);
     for n of files(sub) {
-        if let .Ok(b) = read_bytes("{sub.dir}/{n}") {
+        if let .Ok(b) = sub.dir.read_bytes(path_of(sub, n)) {
             let bounds = Limits {
                 max_depth: 2,
                 max_items: 32,
@@ -259,7 +255,7 @@ fun saved_instances(s: Store, host: string, key: u8[]): string[] {
     let sub = folder(s);
     let mut out: string[] = [];
     for n of files(sub) {
-        if let .Ok(b) = read_bytes("{sub.dir}/{n}") {
+        if let .Ok(b) = sub.dir.read_bytes(path_of(sub, n)) {
             let bounds = Limits {
                 max_depth: 2,
                 max_items: 32,
@@ -282,13 +278,12 @@ fun saved_instances(s: Store, host: string, key: u8[]): string[] {
     out
 }
 
-fun folder(s: Store): Store = store_at("{s.dir}/states");
+fun folder(s: Store): Store = store_in(s, "states");
 
 /** The state files: names of 64 characters and no dot, so no `.tmp` or `.broken` file. */
-fun files(sub: Store): string[] = match fs.list_dir(sub.dir) {
-    .Ok(all) => all.filter(fun(n: string) = n.len == 64 && !n.contains(".")),
-    .Err(_) => [],
-};
+fun files(sub: Store): string[] = names(sub).filter(
+    fun(n: string) = n.len == 64 && !n.contains("."),
+);
 
 fun whole(v: Value, field: string): i64 = v.get(field).map(
     fun(n: Value) = n.as_i64().unwrap_or(-1),

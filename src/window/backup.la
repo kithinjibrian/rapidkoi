@@ -11,7 +11,6 @@
  * is read and written here, in `update`, as sign-in does. Drawing the card
  * is `ui.wordscard`.
  */
-import std.crypto { random_bytes };
 import people.identity { Backup, master, backup_of, note_backup, adopt, words_for, unbacked };
 import people.words { secret_of, same_word };
 import window.window { Model };
@@ -35,7 +34,7 @@ fun backed_up(m: Model): bool = match m.store {
         .Ok(.Some(b)) => b.backed_up,
         _ => false,
     },
-    None => false,
+    .None => false,
 };
 
 /**
@@ -47,14 +46,14 @@ fun backed_up(m: Model): bool = match m.store {
 fun open_words(m: Model, tab: i64): Model {
     let s = match m.store {
         .Some(s) => s,
-        None => {
+        .None => {
             return m;
         }
     };
     if backed_up(m) {
         return m;
     }
-    match master(s) {
+    match master(s, m.world.entropy) {
         .Ok(mm) => refreshed(Model {
             master: Some(mm),
             backup: Some(BackupCard { tab: tab, card: Card.Showing(words_for(mm)) }),
@@ -84,19 +83,21 @@ fun open_restore(m: Model, tab: i64): Model = Model {
 fun step(m: Model, s: Step): Model {
     let open = match m.backup {
         .Some(b) => b,
-        None => {
+        .None => {
             return m;
         }
     };
     let at = fun(c: Card): Model = Model { backup: Some(BackupCard { card: c, ..open }), ..m };
     match (open.card, s) {
-        (_, Close) => Model { backup: None, ..m },
-        (.Showing(shown), Next) => at(Card.Checking(shown, places(), blanks(ASKED), [false; 3])),
-        (.Checking(shown, _, _, _), Back) => at(Card.Showing(shown)),
+        (_, .Close) => Model { backup: None, ..m },
+        (.Showing(shown), .Next) => at(
+            Card.Checking(shown, places(m.world.entropy), blanks(ASKED), [false; 3]),
+        ),
+        (.Checking(shown, _, _, _), .Back) => at(Card.Showing(shown)),
         (.Checking(shown, asked, typed, wrong), .Typed(i, text)) if inside(i, ASKED) => {
             at(Card.Checking(shown, asked, with(typed, i, text), with_flag(wrong, i, false)))
         },
-        (.Checking(shown, asked, typed, _), Done) => {
+        (.Checking(shown, asked, typed, _), .Done) => {
             let mut wrong: bool[] = [];
             for i in 0..ASKED {
                 wrong.push(!same_word(shown[asked[i]], typed[i]));
@@ -109,7 +110,7 @@ fun step(m: Model, s: Step): Model {
         (.Restoring(typed, _), .Word(i, text)) if inside(i, 12) => {
             at(Card.Restoring(with(typed, i, text), false))
         },
-        (.Restoring(typed, _), Use) => match secret_of(typed) {
+        (.Restoring(typed, _), .Use) => match secret_of(typed) {
             .Err(_) => at(Card.Restoring(typed, true)),
             // A computer that has never been anyone just becomes you.
             .Ok(secret) => if has_identity(m) {
@@ -118,7 +119,7 @@ fun step(m: Model, s: Step): Model {
                 become(m, secret)
             },
         },
-        (.Replacing(secret), Replace) => become(everyone_forgotten(m), secret),
+        (.Replacing(secret), .Replace) => become(everyone_forgotten(m), secret),
         _ => m,
     }
 }
@@ -139,7 +140,7 @@ fun reminded(m: Model): Model = match m.store {
         },
         _ => refreshed(m),
     },
-    None => m,
+    .None => m,
 };
 
 /**
@@ -152,13 +153,13 @@ fun reminder_closed(m: Model): Model {
     }
     match m.store {
         .Some(s) => match backup_of(s) {
-            .Ok(.Some(b)) => match note_backup(s, Backup { reminded: true, ..b }) {
+            .Ok(.Some(b)) => match note_backup(s, m.world.entropy, Backup { reminded: true, ..b }) {
                 .Ok(()) => m,
                 .Err(e) => Model { notice: Some(identity_trouble(e)), ..m },
             },
             _ => m,
         },
-        None => m,
+        .None => m,
     }
 }
 
@@ -180,7 +181,7 @@ fun back_up(m: Model): Model {
 fun refreshed(m: Model): Model = Model {
     unbacked: match m.store {
         .Some(s) => unbacked(s),
-        None => false,
+        .None => false,
     },
     ..m,
 };
@@ -189,11 +190,11 @@ fun refreshed(m: Model): Model = Model {
 fun written(m: Model): Model {
     let s = match m.store {
         .Some(s) => s,
-        None => {
+        .None => {
             return m;
         }
     };
-    match note_backup(s, Backup { backed_up: true, reminded: true }) {
+    match note_backup(s, m.world.entropy, Backup { backed_up: true, reminded: true }) {
         .Ok(()) => Model {
             notice: if m.notice == Some(REMINDER) { None } else { m.notice },
             unbacked: false,
@@ -207,7 +208,7 @@ fun written(m: Model): Model {
 fun become(m: Model, secret: u8[]): Model {
     let s = match m.store {
         .Some(s) => s,
-        None => {
+        .None => {
             return m;
         }
     };
@@ -223,7 +224,7 @@ fun become(m: Model, secret: u8[]): Model {
  */
 fun has_identity(m: Model): bool = match m.store {
     .Some(s) => backup_of(s).map(fun(b: Option<Backup>) = b.is_some()).unwrap_or(true),
-    None => false,
+    .None => false,
 };
 
 /**
@@ -247,17 +248,11 @@ fun everyone_forgotten(m: Model): Model {
 }
 
 /** Three different places among the twelve, in order, from the secure generator. */
-fun places(): i64[] {
+fun places(entropy: Entropy): i64[] {
     let mut out: i64[] = [];
-    // Each byte picks a place; a repeat draws again. Should the generator
-    // fail, the words are still asked, at fixed places.
+    // Each byte picks a place; a repeat draws again.
     while out.len < ASKED {
-        let byte = match random_bytes(1) {
-            .Ok(b) => b[0] as i64,
-            .Err(_) => {
-                return [2, 6, 10];
-            }
-        };
+        let byte = entropy.bytes(1)[0] as i64;
         // 252 is the largest multiple of 12 under 256: no place is likelier.
         if byte < 252 && !out.any(fun(p: i64) = p == byte % 12) {
             out.push(byte % 12);

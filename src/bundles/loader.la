@@ -34,6 +34,7 @@ import net.address { Address, is_address, parse, url, shown };
 import guest.limits { MAX_BUNDLE, FETCH_TIMEOUT_MS, CONTRACT_VERSION };
 import bundles.permissions { Tier, PermissionError, parse as parse_permissions, tier_of, words_of };
 import std.http { Limits };
+import data.folders { read_path };
 
 /** An app ready to start: what to call it, its manifest if it has one, and its compiled module. */
 struct Loaded {
@@ -61,7 +62,7 @@ enum Origin {
     BuiltIn,
     /** Any file or address. */
     External,
-}
+} with Eq
 
 /** Why an app wasn't loaded. */
 enum Refusal {
@@ -77,6 +78,8 @@ enum Refusal {
  * Loads the app in a local file or at an address: checked as
  * `checked_file` checks it, then compiled.
  *
+ * @param fs reads a local file
+ * @param reach fetches an address
  * @param ring this session's trusted keys
  * @param path a `.rkb` bundle, a `.wasm` module, or an address
  * @returns the app; `Err(Failed)` when the file can't be read, isn't a
@@ -85,10 +88,13 @@ enum Refusal {
  *     can't be parsed or fetched; `Err(Unverified)` when a signed site fails
  *     a check; `Err(Unapproved)` when its key changed without approval
  */
-fun load(engine: Engine, ring: Keyring, path: string): Result<Loaded, Refusal> = compiled_with(
-    checked_file(ring, path)?,
-    plain(engine),
-);
+fun load(
+    engine: Engine,
+    fs: Fs,
+    reach: Network,
+    ring: Keyring,
+    path: string,
+): Result<Loaded, Refusal> = compiled_with(checked_file(fs, reach, ring, path)?, plain(engine));
 
 /**
  * Reads a local file and checks every rule, compiling nothing. A file not
@@ -98,19 +104,14 @@ fun load(engine: Engine, ring: Keyring, path: string): Result<Loaded, Refusal> =
  *
  * @returns what's checked; or why not, as `load`
  */
-fun checked_file(ring: Keyring, path: string): Result<Checked, Refusal> {
+fun checked_file(fs: Fs, reach: Network, ring: Keyring, path: string): Result<Checked, Refusal> {
     if is_address(path) {
         let a = parse(path).map_err(fun(e) = Refusal.Failed(path, address.reason(e)))?;
-        let f = fetch_app(
-            a,
-            known_for(ring, shown(a)),
-            Network { ca_file: None, hosts: [] },
-            FETCH_TIMEOUT_MS,
-        );
+        let f = fetch_app(a, known_for(ring, shown(a)), reach, FETCH_TIMEOUT_MS);
         return checked_fetched(ring, f);
     }
     let file = name_of(path);
-    let bytes = read_bytes(path).map_err(
+    let bytes = read_path(fs, path).map_err(
         fun(e: string) = Refusal.Failed(file, "Couldn't read {path}: {e}"),
     )?;
     if !path.ends_with(".rkb") {
@@ -140,9 +141,9 @@ fun why(r: Refusal): string = match r {
  * @returns the bundle's bytes, unchecked; or why not, as a sentence
  *     (unreachable, timed out, too large, a status other than 200)
  */
-fun fetch(a: Address): Result<u8[], string> {
+fun fetch(net: Net, a: Address): Result<u8[], string> {
     let bounds = Limits { body: MAX_BUNDLE, timeout_ms: FETCH_TIMEOUT_MS, ..http.limits() };
-    let r = http.request_with("GET", url(a), Map {}, [], bounds).map_err(
+    let r = http.request_with(net, "GET", url(a), Map<string, string> {}, [], bounds).map_err(
         fun(e: string) = "Couldn't reach rapidkoi://{shown(a)}: {e}",
     )?;
     if r.status != 200 {
@@ -284,7 +285,7 @@ fun vetted(o: Opened, trust: Option<Trust>, origin: Origin): Result<Checked, Ref
     }
     let icon = match m.icon {
         .Some(name) => asset(b, name),
-        None => None,
+        .None => None,
     };
     Ok(Checked {
         name: m.name,

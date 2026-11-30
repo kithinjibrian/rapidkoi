@@ -14,7 +14,6 @@
  * in `net.loads`.
  */
 import std.http { Limits };
-import std.time;
 import trust.verify {
     Verified,
     Record,
@@ -91,10 +90,10 @@ fun fetch_app(a: Address, known: Identity[], net: Network, timeout_ms: i64): Fet
             .Ok((v, r)) => {
                 return Fetched.Signed(v, r, known, source);
             }
-            .Err(Unsigned) if a.secure => {
+            .Err(.Unsigned) if a.secure => {
                 return fail("{host} has no Rapidkoi key, so it can't be verified");
             }
-            .Err(Unsigned) => {}
+            .Err(.Unsigned) => {}
             .Err(.Unapproved(c)) => {
                 return Fetched.Refused(Refusal.Unapproved(host, c));
             }
@@ -147,6 +146,7 @@ fun check_signed(
             r
         },
         wanted,
+        net.clock.now_ms(),
     );
     let file = fun(f: fun(string): bool) = got.get().iter().find(
         fun(x: (string, u8[])) = f(x.0),
@@ -163,7 +163,7 @@ fun check_signed(
             size: key.len + index.len + build.len,
             kept: false,
             offline: false,
-            checked: time.now_ms(),
+            checked: net.clock.now_ms(),
             moved: None,
         },
     )

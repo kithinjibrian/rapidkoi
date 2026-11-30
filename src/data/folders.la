@@ -1,0 +1,93 @@
+/**
+ * Opening a folder by its absolute path, making it and the folders on the
+ * way when they're missing.
+ */
+
+/**
+ * Opens the folder at `path`, absolute, making it and any missing folders
+ * on the way with the system's default permissions.
+ *
+ * @returns the folder, and whether it was made; `Err` with the system's
+ *     message when it couldn't be opened or made
+ */
+fun open_making(fs: Fs, path: string): Result<(Dir, bool), string> {
+    if let .Ok(d) = fs.dir(path) {
+        return Ok((d, false));
+    }
+    // The nearest folder on the way that's there is opened by its absolute
+    // path, as the system resolves it (links included), and the rest is
+    // made inside it.
+    let parts = path.split("/").filter(fun(p: string) = p != "");
+    if parts.len == 0 {
+        return Err("no folder to make");
+    }
+    let mut have = parts.len - 1;
+    while have > 0 && fs.dir("/" + joined(parts, 0, have)).is_err() {
+        have -= 1;
+    }
+    let base = fs.dir("/" + joined(parts, 0, have))?;
+    let rest = joined(parts, have, parts.len);
+    base.make_dirs(rest)?;
+    Ok((base.dir(rest)?, true))
+}
+
+/**
+ * Returns an absolute path's folder and file name: `/` for a file at the
+ * root, and the working folder (`.`) for a name with no folder.
+ */
+fun split_path(path: string): (string, string) {
+    let parts = path.split("/");
+    let name = parts[parts.len - 1];
+    let folder = path.slice(0, path.len - name.len);
+    if folder == "" {
+        return (".", name);
+    }
+    // Without its last `/`, unless that's the root.
+    (if folder.len == 1 { folder } else { folder.slice(0, folder.len - 1) }, name)
+}
+
+/**
+ * Returns the folder of a path the person named, by its absolute path or
+ * one relative to the working folder, as a `Dir`, and the file's name in it.
+ *
+ * @returns `Err` with the system's message when the folder can't be opened
+ */
+fun place_of(fs: Fs, path: string): Result<(Dir, string), string> {
+    let (folder, name) = split_path(path);
+    let dir = if folder == "." { fs.cwd() } else { fs.dir(folder)? };
+    Ok((dir, name))
+}
+
+/** Reads a whole file the person named; `Err` with the system's message when it can't be read. */
+fun read_path(fs: Fs, path: string): Result<u8[], string> {
+    let (dir, name) = place_of(fs, path)?;
+    dir.read_bytes(name)
+}
+
+/** Writes a file the person named, replacing it; `Err` with the system's message when it can't be written. */
+fun write_path(fs: Fs, path: string, bytes: u8[]): Result<(), string> {
+    let (dir, name) = place_of(fs, path)?;
+    dir.write_bytes(name, bytes)?;
+    Ok(())
+}
+
+/** Says whether something is at a path the person named. */
+fun exists_path(fs: Fs, path: string): bool = match place_of(fs, path) {
+    .Ok((dir, name)) => dir.exists(name),
+    .Err(_) => false,
+};
+
+/** Says whether a path the person named is a file. */
+fun is_file(fs: Fs, path: string): bool = match place_of(fs, path) {
+    .Ok((dir, name)) => dir.is_file(name),
+    .Err(_) => false,
+};
+
+/** `parts[from]` up to `parts[to]`, joined with `/`. */
+fun joined(parts: string[], from: i64, to: i64): string {
+    let mut out: string[] = [];
+    for i of range(from, to) {
+        out.push(parts[i]);
+    }
+    out.join("/")
+}

@@ -94,7 +94,7 @@ fun read(bytes: u8[]): Result<Bundle, BundleError> {
         max_bytes: MAX_BUNDLE,
         max_string: MAX_MODULE,
     };
-    let root = decode(bytes, bounds).map_err(fun(e) = BundleError.Decode("{e}"))?;
+    let root = decode(bytes, bounds).map_err(fun(e) = BundleError.Decode("{e.debug()}"))?;
     if root.as_map().is_none() {
         return Err(BundleError.NotAMap);
     }
@@ -111,7 +111,7 @@ fun read(bytes: u8[]): Result<Bundle, BundleError> {
         .Some(_) => {
             return Err(BundleError.Wrong("module", "must be bytes"));
         }
-        None => {
+        .None => {
             return Err(BundleError.Missing("module"));
         }
     };
@@ -308,9 +308,9 @@ fun manifest_of(m: Value): Result<Manifest, BundleError> {
  * is checked by `check`.
  */
 fun primary_of(m: Value): Result<Option<string>, BundleError> = match m.get("colors") {
-    None => Ok(None),
+    .None => Ok(None),
     .Some(.Map(_)) => match m.get("colors").and_then(fun(c: Value) = c.get("primary")) {
-        None => Ok(None),
+        .None => Ok(None),
         .Some(.Text(c)) => Ok(Some(c)),
         .Some(_) => Err(BundleError.BadColour("primary")),
     },
@@ -320,7 +320,7 @@ fun primary_of(m: Value): Result<Option<string>, BundleError> = match m.get("col
 /** A manifest's `controls`, if it has them: two lists of names. */
 fun controls_of(m: Value): Result<Option<Controls>, BundleError> {
     let given = match m.get("controls") {
-        None => {
+        .None => {
             return Ok(None);
         }
         .Some(.Map(_)) => m.get("controls").unwrap(),
@@ -344,7 +344,7 @@ fun controls_of(m: Value): Result<Option<Controls>, BundleError> {
 fun names_of(m: Value, field: string, most: i64): Result<string[], BundleError> {
     let given = match m.get(field) {
         .Some(.Array(xs)) => xs,
-        None => [],
+        .None => [],
         .Some(_) => {
             return Err(BundleError.Wrong(field, "must be a list of names"));
         }
@@ -398,7 +398,7 @@ fun check_permissions(names: string[]): Result<(), BundleError> {
 fun assets_of(root: Value): Result<(string, u8[])[], BundleError> {
     let entries = match root.get("assets") {
         .Some(a) => a.as_map().ok_or(BundleError.Wrong("assets", "must be a map"))?,
-        None => [],
+        .None => [],
     };
     // Refuse too many assets before copying any of them out.
     if entries.len > MAX_ASSETS {
@@ -423,19 +423,19 @@ fun entry(key: string, v: Value): Entry = Entry { key: Value.Text(key), value: v
 
 fun whole(m: Value, field: string): Result<i64, BundleError> = match m.get(field) {
     .Some(v) => v.as_i64().ok_or(BundleError.Wrong(field, "must be a whole number")),
-    None => Err(BundleError.Missing(field)),
+    .None => Err(BundleError.Missing(field)),
 };
 
 fun text(m: Value, field: string): Result<string, BundleError> = match m.get(field) {
     .Some(.Text(s)) => Ok(s),
     .Some(_) => Err(BundleError.Wrong(field, "must be text")),
-    None => Err(BundleError.Missing(field)),
+    .None => Err(BundleError.Missing(field)),
 };
 
 fun maybe_text(m: Value, field: string): Result<Option<string>, BundleError> = match m.get(field) {
     .Some(.Text(s)) => Ok(Some(s)),
     .Some(_) => Err(BundleError.Wrong(field, "must be text")),
-    None => Ok(None),
+    .None => Ok(None),
 };
 
 /** A field kept for later use: if present, format 1 requires it to be an empty list. */
@@ -443,5 +443,5 @@ fun empty(m: Value, field: string): Result<(), BundleError> = match m.get(field)
     .Some(.Array(xs)) if xs.len == 0 => Ok(()),
     .Some(.Array(_)) => Err(BundleError.NotEmpty(field)),
     .Some(_) => Err(BundleError.Wrong(field, "must be a list")),
-    None => Ok(()),
+    .None => Ok(()),
 };

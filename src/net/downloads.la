@@ -28,7 +28,8 @@ import guest.nodes { Picture };
 import guest.effectkinds { BlobRead };
 import guest.pictures { pictures_in, asset_of, blob_of, icon_of };
 import bundles.permissions { holds_built_in };
-import data.databases { Call, path_for, call };
+import data.databases { Call, db_in, call };
+import data.store { Store };
 import cbor { Value };
 import guest.limits {
     MAX_DOWNLOADS,
@@ -92,7 +93,7 @@ fun fetch_page(m: Model, t: Tab): (AppPage, Cmd<Msg>[]) {
         match k {
             .Here(b, d, _) if on(source) => kept.push((source, Kept.Here(b, d, now))),
             // A failed picture is tried again when the screen names it again.
-            Gone if !on(source) => {}
+            .Gone if !on(source) => {}
             _ => kept.push((source, k)),
         }
     }
@@ -106,13 +107,13 @@ fun fetch_page(m: Model, t: Tab): (AppPage, Cmd<Msg>[]) {
         }
         // A blob the app stored is read from its own folder: no server is involved.
         if let .Some(key) = blob_of(source) {
-            match m.store.and_then(fun(s) = path_for(s, p)) {
-                .Some(path) => {
+            match db_in(m.store, p) {
+                .Some((s, db)) => {
                     kept.push((source, Kept.Coming));
                     coming += 1;
-                    sends.push(from_blob(t.id, p.load, source, path, key));
+                    sends.push(from_blob(t.id, p.load, source, m.world.fs, s, db, key));
                 }
-                None => {
+                .None => {
                     kept.push((source, Kept.Gone));
                     refused.push((source, "This app keeps no files here"));
                 }
@@ -169,7 +170,7 @@ fun stopped(p: AppPage, why: string): AppPage {
 /** One download, in a task: the page's tab and load come back with it. */
 fun download(id: i64, load: i64, source: string, checked: Request, m: Model): Cmd<Msg> {
     let net = m.network;
-    Cmd.task(
+    Cmd.task<Reply>(
         fun(): Reply = send(checked, net, PICTURE_TIMEOUT_MS, MAX_PICTURE),
         fun(got: Reply) = Msg.Pictured(id, load, source, got),
     )
@@ -179,8 +180,16 @@ fun download(id: i64, load: i64, source: string, checked: Request, m: Model): Cm
  * Reads a stored blob for a picture, in a task: answered as a download is,
  * so every picture rule after it applies unchanged.
  */
-fun from_blob(id: i64, load: i64, source: string, path: string, key: string): Cmd<Msg> = Cmd.task(
-    fun(): Reply = blob_reply(path, key),
+fun from_blob(
+    id: i64,
+    load: i64,
+    source: string,
+    fs: Fs,
+    s: Store,
+    db: string,
+    key: string,
+): Cmd<Msg> = Cmd.task<Reply>(
+    fun(): Reply = blob_reply(fs, s, db, key),
     fun(got: Reply) = Msg.Pictured(id, load, source, got),
 );
 
@@ -189,10 +198,10 @@ fun from_blob(id: i64, load: i64, source: string, path: string, key: string): Cm
  * `MAX_PICTURE` bytes, or the sentence why not. Touches the disk: run it
  * in a task.
  */
-fun blob_reply(path: string, key: string): Reply {
+fun blob_reply(fs: Fs, s: Store, db: string, key: string): Reply {
     let read = BlobRead { key: key, from: 0, len: MAX_PICTURE + 1, hash: None };
     let no_headers: Map<string, string> = Map {};
-    match call(path, Call.BlobGet(read)) {
+    match call(fs, s, db, Call.BlobGet(read)) {
         .Answer(v, _) => match (
             v.get("bytes"),
             v.get("size").and_then(fun(n: Value) = n.as_i64()),

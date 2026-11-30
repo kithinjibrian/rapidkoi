@@ -9,7 +9,6 @@
  * packing does.
  */
 import std.toml { Value, Limits, parse_with, as_text, as_i64, as_table, as_array };
-import std.env;
 import bundles.widgetlist { Widget, check_widgets };
 import bundles.rules { BundleError };
 
@@ -70,16 +69,18 @@ enum ProjectError {
 }
 
 /**
- * Reads `rapidkoi.toml` from the project's folder `dir`, which is absolute.
+ * Reads `rapidkoi.toml` from the project's folder `project`, whose
+ * absolute path is `dir`.
  *
+ * @param home `$HOME`, for a key path starting `~/`
  * @returns `Err(Unreadable)` when the file can't be read; otherwise the
  *     errors `parse_project` returns
  */
-fun read_project(dir: string): Result<Project, ProjectError> {
-    let text = read_file("{dir}/rapidkoi.toml").map_err(
+fun read_project(project: Dir, dir: string, home: Option<string>): Result<Project, ProjectError> {
+    let text = project.read_file("rapidkoi.toml").map_err(
         fun(e: string) = ProjectError.Unreadable(e),
     )?;
-    parse_project(text, dir, env.get("HOME"))
+    parse_project(text, dir, home)
 }
 
 /**
@@ -104,7 +105,7 @@ fun parse_project(text: string, dir: string, home: Option<string>): Result<Proje
         if !known {
             return Err(match as_table(v) {
                 .Some(_) => ProjectError.UnknownTable(k),
-                None => ProjectError.UnknownKey("", k),
+                .None => ProjectError.UnknownKey("", k),
             });
         }
     }
@@ -134,7 +135,7 @@ fun parse_project(text: string, dir: string, home: Option<string>): Result<Proje
         // Made absolute like every other path, so keygen's check that the
         // key is outside the project sees where it really goes.
         .Some(k) => Some(at(dir, expand(k, home, "publish", "key")?)),
-        None => None,
+        .None => None,
     };
     Ok(Project {
         dir: dir,
@@ -182,7 +183,7 @@ fun table(
     name: string,
 ): Result<Map<string, Value>, ProjectError> = match doc.get(name) {
     .Some(v) => as_table(v).ok_or(ProjectError.Wrong(name, name, "a table")),
-    None => Ok(Map {}),
+    .None => Ok(Map {}),
 };
 
 /** Refuses keys a table doesn't have. */
@@ -202,9 +203,9 @@ fun words(
 ): Result<Option<string>, ProjectError> = match t.get(key) {
     .Some(v) => match as_text(v) {
         .Some(s) => Ok(Some(s)),
-        None => Err(ProjectError.Wrong(name, key, "text")),
+        .None => Err(ProjectError.Wrong(name, key, "text")),
     },
-    None => Ok(None),
+    .None => Ok(None),
 };
 
 fun required(
@@ -213,7 +214,7 @@ fun required(
     key: string,
 ): Result<string, ProjectError> = match words(t, name, key)? {
     .Some(s) => Ok(s),
-    None => Err(ProjectError.Missing(name, key)),
+    .None => Err(ProjectError.Missing(name, key)),
 };
 
 fun whole(
@@ -223,9 +224,9 @@ fun whole(
 ): Result<Option<i64>, ProjectError> = match t.get(key) {
     .Some(v) => match as_i64(v) {
         .Some(n) => Ok(Some(n)),
-        None => Err(ProjectError.Wrong(name, key, "a whole number")),
+        .None => Err(ProjectError.Wrong(name, key, "a whole number")),
     },
-    None => Ok(None),
+    .None => Ok(None),
 };
 
 /** A list of text, or an empty one when absent; the names themselves are checked when packed. */
@@ -233,7 +234,7 @@ fun names(t: Map<string, Value>, name: string, key: string): Result<string[], Pr
     let wrong = ProjectError.Wrong(name, key, "a list of server names");
     let items = match t.get(key) {
         .Some(v) => as_array(v).ok_or(wrong)?,
-        None => [],
+        .None => [],
     };
     let mut out: string[] = [];
     for v of items {
@@ -252,7 +253,7 @@ fun files(
     for (k, v) of t {
         match as_text(v) {
             .Some(p) => out.push((k, at(dir, p))),
-            None => {
+            .None => {
                 return Err(ProjectError.Wrong(name, k, "a file path"));
             }
         }
@@ -272,7 +273,7 @@ fun widgets_in(doc: Map<string, Value>): Result<Widget[], ProjectError> {
     );
     let items = match doc.get("widgets") {
         .Some(v) => as_array(v).ok_or(wrong)?,
-        None => [],
+        .None => [],
     };
     let mut out: Widget[] = [];
     for v of items {
@@ -300,6 +301,6 @@ fun expand(p: string, home: Option<string>, t: string, k: string): Result<string
     }
     match home {
         .Some(h) => Ok(h + p.slice(1, p.len)),
-        None => Err(ProjectError.NoHome(t, k)),
+        .None => Err(ProjectError.NoHome(t, k)),
     }
 }

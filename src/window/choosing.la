@@ -46,7 +46,7 @@ fun separate_moved(m: Model): (Model, Cmd<Msg>) {
                 return (m, Cmd.none());
             }
         },
-        Home => {
+        .Home => {
             return (m, Cmd.none());
         }
     };
@@ -64,7 +64,7 @@ fun separate_moved(m: Model): (Model, Cmd<Msg>) {
             Model { naming: Some(Naming.Separate(id, c, "")), shield: None, ..m },
             Cmd.none(),
         ),
-        None => (m, Cmd.none()),
+        .None => (m, Cmd.none()),
     }
 }
 
@@ -75,14 +75,14 @@ fun name_typed(m: Model, typed: string): Model = match m.naming {
         naming: Some(Naming.Renaming(host, origin, typed)),
         ..m,
     },
-    None => m,
+    .None => m,
 };
 
 /** Rename on a row of the chip's list: opens the naming dialog, holding the app's name. */
 fun start_rename(m: Model, origin: u8[]): Model {
     let host = match here(m) {
         .Some(h) => h,
-        None => {
+        .None => {
             return m;
         }
     };
@@ -96,7 +96,7 @@ fun start_rename(m: Model, origin: u8[]): Model {
 fun set_default_here(m: Model, origin: u8[], on: bool): Model {
     let host = match (here(m), m.choosing) {
         (.Some(h), _) => h,
-        (None, .Some((_, path))) => match parse(path) {
+        (.None, .Some((_, path))) => match parse(path) {
             .Ok(a) => shown(a),
             .Err(_) => {
                 return m;
@@ -113,7 +113,7 @@ fun set_default_here(m: Model, origin: u8[], on: bool): Model {
 /** The host of the signed app in front, if one is. */
 fun here(m: Model): Option<string> = match page_of(m) {
     .App(a) => a.trust.map(fun(t) = t.host),
-    Home => None,
+    .Home => None,
 };
 
 /**
@@ -125,7 +125,7 @@ fun naming_problem(m: Model): Option<string> {
     let (host, itself, typed) = match m.naming {
         .Some(.Separate(_, c, typed)) => (c.host, None, typed),
         .Some(.Renaming(host, origin, typed)) => (host, Some(origin), typed),
-        None => {
+        .None => {
             return None;
         }
     };
@@ -163,11 +163,11 @@ fun confirm_naming(m: Model): (Model, Cmd<Msg>) {
             return (m, Cmd.none());
         }
     };
-    separate(m.ring, c, typed.trim());
+    separate(m.ring, c, typed.trim(), m.world.clock.now_ms());
     let base = Model { naming: None, ..m };
     let a = match app(base, id) {
         .Some(a) => a,
-        None => {
+        .None => {
             return (base, Cmd.none());
         }
     };
@@ -181,7 +181,7 @@ fun confirm_naming(m: Model): (Model, Cmd<Msg>) {
     // Its place goes into Recent, as closing it would.
     let recorded = match yours {
         .Some(y) => Model { recent: remember(base.recent, base.people, y, base.now), ..base },
-        None => base,
+        .None => base,
     };
     close_page(a);
     opened(recorded, id, a.path, c.new)
@@ -223,7 +223,7 @@ fun choices(m: Model): (string, Identity)[] = match m.choosing {
         ),
         .Err(_) => [],
     },
-    None => [],
+    .None => [],
 };
 
 /**
@@ -233,12 +233,12 @@ fun choices(m: Model): (string, Identity)[] = match m.choosing {
 fun choose(m: Model, origin: u8[]): (Model, Cmd<Msg>) = match m.choosing {
     .Some((id, path)) => opened(Model { choosing: None, ..m }, id, path, origin),
     // From the chip's list: that app's tab, or a new one for it.
-    None => match page_of(m) {
+    .None => match page_of(m) {
         .App(a) => {
             let placed = add_tab(Model { chip: false, ..m }, failed_page(a.path, ""));
             opened(placed, placed.current.unwrap_or(-1), a.path, origin)
         }
-        Home => (m, Cmd.none()),
+        .Home => (m, Cmd.none()),
     },
 };
 
@@ -257,7 +257,7 @@ fun opened(m: Model, id: i64, path: string, origin: u8[]): (Model, Cmd<Msg>) {
     }
     // A signed file: its key is trusted now, so it opens as that app.
     let held = Ref.new(m.modules);
-    let page = opened_app(held, m.engine, m.now, m.ring, path);
+    let page = opened_app(held, m.engine, m.now, m.world.fs, m.network, m.ring, path);
     (with_tab(Model { modules: held.get(), ..m }, id, fun(_: AppPage) = page), Cmd.none())
 }
 

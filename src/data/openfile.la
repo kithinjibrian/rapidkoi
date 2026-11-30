@@ -46,7 +46,7 @@ struct OpenTab {
     link: string[],
     /** Which app at its address, by first key; `None` when unsigned or saved by an older Rapidkoi. */
     origin: Option<u8[]>,
-}
+} with Eq
 
 /** What was open when Rapidkoi closed: its instances in order, and which was in front. */
 struct Open {
@@ -56,7 +56,7 @@ struct Open {
     current: Option<i64>,
     /** Each of its apps once, for the new tab's Restore to show without opening any of them. */
     apps: Face[],
-}
+} with Eq
 
 /** Encodes the open file: what was open, to reopen at launch. */
 fun open_file(o: Open): u8[] = encode(Value.Map([
@@ -81,7 +81,7 @@ fun open_file(o: Open): u8[] = encode(Value.Map([
     }))),
     entry("current", match o.current {
         .Some(i) => Value.int(i),
-        None => Value.Null,
+        .None => Value.Null,
     }),
     entry("apps", Value.Array(o.apps.map(face_value))),
 ]));
@@ -133,7 +133,7 @@ fun read_open(bytes: u8[]): Result<Open, Unreadable> {
         // older Rapidkoi, names none.
         let origin = match blob(x, "origin") {
             .Some(o) if o.len == 32 => Some(o),
-            None => None,
+            .None => None,
             _ => {
                 return Err(Unreadable.Broken("a tab's app key isn't 32 bytes"));
             }
@@ -163,7 +163,7 @@ fun read_open(bytes: u8[]): Result<Open, Unreadable> {
         });
     }
     let current = match v.get("current") {
-        .Some(Null) | None => None,
+        .Some(.Null) | .None => None,
         .Some(n) => match n.as_i64() {
             .Some(i) if i >= 0 && i < found.len => Some(i),
             _ => {
@@ -181,7 +181,7 @@ fun read_open(bytes: u8[]): Result<Open, Unreadable> {
  */
 fun read_faces(v: Option<Value>): Result<Face[], Unreadable> {
     let items = match v {
-        None => [],
+        .None => [],
         .Some(.Array(xs)) => xs,
         .Some(_) => {
             return Err(Unreadable.Broken("its apps aren't a list"));

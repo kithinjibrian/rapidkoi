@@ -9,7 +9,6 @@
  * The check itself, run in a task, is `net.keeping`.
  */
 import kivuli { Cmd };
-import std.time;
 import std.crypto { equal };
 import window.tabs { AppPage, Cached, close_page, refused };
 import window.window { Model, with_tab, app };
@@ -42,7 +41,7 @@ fun refreshed(m: Model, id: i64, build: u8[], r: Refreshed): Model {
             return m;
         }
     };
-    let now = time.now_ms();
+    let now = m.world.clock.now_ms();
     match r {
         .Checked(rec, known, fresher, withdrawn) => {
             // When the trust changed while the check ran, the result is
@@ -52,7 +51,7 @@ fun refreshed(m: Model, id: i64, build: u8[], r: Refreshed): Model {
             }
             let after = match withdrawn {
                 .Some(why) => stopped(m, id, p, why),
-                None => m,
+                .None => m,
             };
             // The app's own key signs its site again, so a mark that it had
             // moved on is cleared.
@@ -62,12 +61,12 @@ fun refreshed(m: Model, id: i64, build: u8[], r: Refreshed): Model {
         .Gone(withdrawn) => {
             let after = match withdrawn {
                 .Some(why) => stopped(m, id, p, why),
-                None => m,
+                .None => m,
             };
             noted(after, id, true, now)
         }
-        Unreachable => noted(m, id, false, now),
-        Refused => m,
+        .Unreachable => noted(m, id, false, now),
+        .Refused => m,
     }
 }
 
@@ -113,9 +112,9 @@ fun mine(m: Model, host: string, origin: u8[]): Identity[] = known_of(
 fun check_current(m: Model): Cmd<Msg> = match m.current {
     .Some(id) => match app(m, id) {
         .Some(p) => check_page(m, id, p),
-        None => Cmd.none(),
+        .None => Cmd.none(),
     },
-    None => Cmd.none(),
+    .None => Cmd.none(),
 };
 
 /** Notes on tab `id` whether its site was reached, and when, if it was. */
@@ -138,7 +137,7 @@ fun noted(m: Model, id: i64, reached: bool, now: i64): Model = with_tab(
 fun offered(m: Model, path: string, fresher: Option<string>): Model {
     let v = match fresher {
         .Some(v) => v,
-        None => {
+        .None => {
             return m;
         }
     };
@@ -186,7 +185,7 @@ fun check_page(m: Model, id: i64, page: AppPage): Cmd<Msg> = match (
         let build = t.build;
         let version = mf.version;
         let origin = t.origin;
-        Cmd.task(
+        Cmd.task<Refreshed>(
             fun(): Refreshed = refresh(
                 a,
                 known,
