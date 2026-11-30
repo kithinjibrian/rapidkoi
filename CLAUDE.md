@@ -25,10 +25,11 @@ Where things are recorded: **DECISIONS.md** (every decision and its why: core de
 - **Test first.** For every new function, a failing `@test` first, then the least code that passes it. Every function used outside its module gets a happy-path test and one per error it can return.
 - Tests live in `test/`, flat, named for the module (`src/ui/layout.la` → `test/layout.la`, DECISION-033). No test code in `src/`.
 - `update` and `view` are pure: test them without a display, through `kivuli.testing` (press buttons, type into inputs, read texts).
-- Anything that opens a GTK window starts with `if !has_display() { skip("no display"); }`.
+- Anything that opens a GTK window is `@test(integration)` taking `env: Env` and starts with `if !has_display(env) { skip("no display"); }`.
+- A test touches only what it's given (Lugha v18): a fresh `dir: Dir`, a `Clock` stopped at 2000-01-01, seeded `Entropy`, a loopback `Net`. `test/support.la` builds the window's `World` from them (`world_in`), or `stand_in()` for the window alone; `TestFs` keeps every path inside the test's folder. A test needing real time (a server sleeping past a timeout) is `@test(integration)`, saying why.
 - The shell's tests never need Rust: stand-in apps are WebAssembly text in `test/support.la` (`counting()` for a real-looking one).
 - **Run the headless tests yourself** while working (the files covering the change), and the full suite before saying a task is done. The owner checks anything visual: never claim something looks or works on screen because it compiled.
-- A task is done when `lughac fmt --check src test` is clean, `lughac test test/` passes (skips only for "no display"), and `lughac build -O 2 src/main.la -o main` succeeds.
+- A task is done when `lughac fmt --check src test` is clean, `lughac test --integration test/` passes (skips only for "no display"), and `lughac build -O 2 src/main.la -o main` succeeds.
 
 ## SECURITY — NON-NEGOTIABLE
 
@@ -55,11 +56,11 @@ Never read, modify or delete: `.env` and `.env.*`; `lugha.lock` (written only by
 ```bash
 lughac check src/main.la              # type-check
 lughac build -O 2 src/main.la -o main # build ./main (needs gtk4 via pkg-config); -O 2 for smaller stack frames (DECISION-059)
-lughac test test/                     # every @test (or name files: lughac test test/tabs.la)
+lughac test --integration test/       # every @test, integration ones too (or name files: lughac test test/tabs.la)
 lughac fmt --check src test           # formatting; drop --check to rewrite
 lughac update src/main.la             # re-resolve git packages (rewrites lugha.lock)
 lughac explain E0312                  # an error code
-lughac spec                           # the language reference: check it before using any feature
+lughac skill                          # how to write Lugha; the reference is ../lugha/docs/specs/Language v18 Specification.md: check it before using any feature
 
 # Rapidkoi's own apps (guest/rust/: newtab, settings, allapps), on rapidkoi-rust by tag: cargo, never lughac
 cargo test --manifest-path guest/rust/Cargo.toml
@@ -75,16 +76,16 @@ cargo test --manifest-path guest/rust/Cargo.toml
 ./main serve site/
 ```
 
-Needs: `lughac` (the owner installs it from `../lugha`), `libgtk-4-dev`, `libsqlite3-dev`, `pkgconf`, `libgc-dev`, `cc`; Rust with `wasm32-unknown-unknown` for the built-ins.
+Needs: `lughac` (the owner installs it from `../lugha`), `libgtk-4-dev`, `libsqlite3-dev`, `pkgconf`, `cc`; Rust with `wasm32-unknown-unknown` for the built-ins.
 
 ## STACK
 
-- **Lugha** via `lughac` 0.1.0: only what `lughac spec` documents.
-- **kivuli 0.68** (git package): the UI. Import through its entry (`import kivuli { View, text };`); only the entry and `kivuli.testing` are public. Styling is one door, `.style([...])` of typed values (`Font`, `Spacing`, `Sizing`, `Background`, `Border`, `When(State, …)`, …). Read `../kivuli/README.md` or its source before using any API.
+- **Lugha v18** via `lughac` 0.18 (0.18.25 or later): only what its specification documents. The world comes only through what `main` is given (`Fs`, `Net`, `Clock`, `Env`, `Entropy`): the window holds a `World` (`window/world.la`), Rapidkoi's own files go through the data folder's `Dir` in the `Store`, and each module takes the narrowest capability it needs (DECISION-106). `lugha.toml` grants `ffi` to kivuli, wasmtime and sqlite.
+- **kivuli 0.69** (git package): the UI. Import through its entry (`import kivuli { View, text };`); only the entry and `kivuli.testing` are public. Styling is one door, `.style([...])` of typed values (`Font`, `Spacing`, `Sizing`, `Background`, `Border`, `When(State, …)`, …). Read `../kivuli/README.md` or its source before using any API.
 - **GTK 4** only through kivuli. rapidkoi never imports `gtk`.
-- **wasmtime** (C API 49) through `lugha-wasmtime` 0.1 (`wat_to_wasm` since 0.1.1). rapidkoi declares no wasmtime `extern`.
-- **Picture headers** through `lugha-imagesize` 0.1 (PRP-047): a picture's format and size before anything decodes it.
-- **CBOR** through `lugha-cbor` 0.1. **SQLite** through `lugha-sqlite` 0.2: one database per app, every connection `Guard.untrusted()` with `rapidkoi_` names reserved (Rapidkoi's own statements through `run_own`, `query_own`, `Step.Own`), every call in a `Cmd.task`; an app's writes one at a time.
+- **wasmtime** (C API 49) through `lugha-wasmtime` 0.2 (`wat_to_wasm`). rapidkoi declares no wasmtime `extern`.
+- **Picture headers** through `lugha-imagesize` 0.2 (PRP-047): a picture's format and size before anything decodes it.
+- **CBOR** through `lugha-cbor` 0.2. **SQLite** through `lugha-sqlite` 0.3: one database per app, opened with `fs` and its path (`data/databases.la`), its changed tables read with `changed()` after each call, every connection `Guard.untrusted()` with `rapidkoi_` names reserved (Rapidkoi's own statements through `run_own`, `query_own`, `Step.Own`), every call in a `Cmd.task`; an app's writes one at a time.
 - **The contract is version 11, the only one** (`docs/specs/contract-11.md`, DECISION-056, PRP-053, PRP-054, PRP-059, PRP-060): named-field state, links (with `kinds`), `on_` events, boxes (in columns, rows, layers, wrapping or fitting rows), texts (with `parts`: your name and times, filled in by Rapidkoi) and typing boxes (with `label`), styles (with gradients), roles, storage with blobs (`docs/specs/blobs.md`), `now`, a required icon. Older apps are refused, never run. Any change to it is a DECISIONS.md entry and a version bump, and the guest↔host contract carries its version from its first commit: published bundles can't be recompiled.
 - **The Rust SDK is `rapidkoi-rust`** (`../rapidkoi-rust`, a git dependency by tag, now `v0.5.0-pre.10`: contract 11, with parts, `now`, blobs, blob pictures and bodies, the file asks Rapidkoi answers since PRP-056, contract 10's gradients, layers, wraps and fitting rows, contract 11's icons, its recent places, apps' primary colours, notifications, All apps' asks with App info, a box's right-click: `on_context` and `menu`, widgets with places, a slider, and Settings' `you`, `publishers`, `set_name`, `start`, `backup_words` and `use_backup_words`) with the examples counter and styled. Notes is its own repository, `../notes` (core decision 27). A contract change is tagged there first; then the built-ins move to the tag and are repacked.
 
@@ -92,7 +93,7 @@ Needs: `lughac` (the owner installs it from `../lugha`), `libgtk-4-dev`, `libsql
 
 1. **The app is one kivuli program:** a `Model`, a `Msg` enum, a pure `update` and a pure `view`. State changed anywhere else doesn't render.
 2. **Never touch a GTK widget or import `gtk`.** kivuli owns the widgets.
-3. **`view` does no I/O, and `update` does no file, process or network I/O**: that goes through `Cmd` (`Cmd.task`) or a module returning `Result` called from one. Fetches, apps' requests and apps' database calls are checked, then run in tasks, and answered when the result arrives. The exceptions, in `update`: calling running guests (bounded by fuel), opening a local app file the person chose (≤ 32 MB), Rapidkoi's own small files in its data folder (`data/saving.la`, `data/states.la`), Forget removing a database and an app's kept copy (PRP-043, PRP-052), and reading the system's time zone offset (`time.local_offset`, in `window/zones.la` only; the C library caches it, PRP-053).
+3. **`view` does no I/O, and `update` does no file, process or network I/O**: that goes through `Cmd` (`Cmd.task`) or a module returning `Result` called from one. Fetches, apps' requests and apps' database calls are checked, then run in tasks, and answered when the result arrives. The exceptions, in `update`: calling running guests (bounded by fuel), opening a local app file the person chose (≤ 32 MB), Rapidkoi's own small files in its data folder (`data/saving.la`, `data/states.la`), Forget removing a database and an app's kept copy (PRP-043, PRP-052), and reading the system's time zone offset (`Clock.local_offset`, in `window/zones.la` only; the C library caches it, PRP-053).
 4. **`src/main.la` is wiring only**: everything worth testing lives in a module.
 5. **Follow the build path in order** (shell → links → a real app → storage and sync → live sessions → history). Steps 1–3 and storage are done; sync is parked by the owner. Never build part of a later step early.
 
@@ -108,7 +109,7 @@ Needs: `lughac` (the owner installs it from `../lugha`), `libgtk-4-dev`, `libsql
 
 ## ANTI-PATTERNS
 
-1. Never use a Lugha feature without checking `lughac spec`, or a kivuli API from memory.
+1. Never use a Lugha feature without checking the v18 specification (or `lughac skill`), or a kivuli API from memory.
 2. Never name a function `of` (a keyword), a method like a field (E0310), or a local after an imported module (E0311).
 3. Never reassign a captured variable in a closure (E0511): capture a `Ref` and `set`/`update` it.
 4. Never compare messages or views with `==`: test views through `kivuli.testing`.

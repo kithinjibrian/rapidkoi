@@ -430,19 +430,6 @@ Its first use is sync: what earlier entries call "the relay" (DECISION-068 to 07
 
 ## OPEN — Requires human input before implementation
 
-### DECISION-107 — Tests can't run a `Cmd.task` in place (kivuli)
-
-**Status:** open (blocks the port's tests: 13 files use `support.settle`)
-**Raised:** 2026-11-30, porting the tests to kivuli 0.69
-
-**Question:** `test/support.la`'s `settle` ran a command's tasks in place and sent each result through `update`, as kivuli would in the background, by matching `Cmd`'s `Task` variant and calling its job. In kivuli 0.69 a `Task` holds `fun(): (Job, fun(): Option<Msg>)`, and running the `Job` needs a `Waker`. Neither `Job` nor `Waker` is exported from kivuli's entry or `kivuli.testing`, so Rapidkoi can't run one without importing kivuli's internals, which CLAUDE.md rules out.
-
-**Recommended (Claude):** a helper in `kivuli.testing`, `run_tasks<Msg>(cmd: Cmd<Msg>): Msg[]`: runs every task in a command in place, in order, and returns their messages, dropping every other command. `settle` then becomes a loop over it, and no test needs kivuli's internals.
-
-**Meanwhile:** not worked around. `src/` is ported and the tests wait.
-
----
-
 ### DECISION-081 — Who Rapidkoi is for first, among developers
 
 **Status:** open
@@ -781,6 +768,17 @@ Its first use is sync: what earlier entries call "the relay" (DECISION-068 to 07
 ---
 
 ## RESOLVED
+
+### DECISION-107 — Tests can't run a `Cmd.task` in place (kivuli)
+
+**Status:** resolved: kivuli 0.69.1 (its PRP-075, tagged and pushed 2026-11-30, the owner's go-ahead) adds `kivuli.testing.run_tasks`
+**Raised:** 2026-11-30, porting the tests to kivuli 0.69
+
+**Question:** `test/support.la`'s `settle` ran a command's tasks in place and sent each result through `update`, as kivuli would in the background, by matching `Cmd`'s `Task` variant and calling its job. In kivuli 0.69 a `Task` holds `fun(): (Job, fun(): Option<Msg>)`, and running the `Job` needs a `Waker`. Neither `Job` nor `Waker` is exported from kivuli's entry or `kivuli.testing`, so Rapidkoi can't run one without importing kivuli's internals, which CLAUDE.md rules out.
+
+**Decision:** a helper in `kivuli.testing`, `run_tasks<Msg>(cmd: Cmd<Msg>): Msg[]`: runs every task in a command in place, in order, and returns their messages, dropping every other command. `settle` then becomes a loop over it, and no test needs kivuli's internals.
+
+**Outcome:** `support.settle` is a loop over `run_tasks`; Rapidkoi depends on kivuli 0.69.1.
 
 ### DECISION-106 — Where Rapidkoi's capabilities live (Lugha v18)
 
