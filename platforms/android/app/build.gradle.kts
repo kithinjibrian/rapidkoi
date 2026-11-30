@@ -18,9 +18,33 @@ android {
         versionName = "0.1.0"
     }
 
+    // The release is signed with the owner's upload key when the four
+    // RAPIDKOI_* variables say where it is and its passwords; otherwise it
+    // builds unsigned. The key and its passwords never live in this
+    // repository.
+    val keystore = System.getenv("RAPIDKOI_KEYSTORE")
+    val storePassword = System.getenv("RAPIDKOI_KEYSTORE_PASSWORD")
+    val keyAlias = System.getenv("RAPIDKOI_KEY_ALIAS")
+    val keyPassword = System.getenv("RAPIDKOI_KEY_PASSWORD")
+    val signed = listOf(keystore, storePassword, keyAlias, keyPassword).all { !it.isNullOrEmpty() }
+
+    signingConfigs {
+        if (signed) {
+            create("release") {
+                storeFile = file(keystore!!)
+                this.storePassword = storePassword
+                this.keyAlias = keyAlias
+                this.keyPassword = keyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
+            if (signed) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 
