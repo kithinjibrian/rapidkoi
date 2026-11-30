@@ -472,7 +472,9 @@ Its first use is sync: what earlier entries call "the relay" (DECISION-068 to 07
 **Raised:** 2026-11-30, after the port to Lugha v18: `lughac build -O 2 src/main.la -o main` ends with "Terminated" (SIGTERM, exit 143), whether run by the owner or in the background; the same build without `-O 2` finishes. One `-O 2` build finished earlier the same day (11:29), before the last `src/` changes and the lughac liveness fix.
 **Revisit when:** the owner looks into it.
 
-**Question:** Why is the optimised build terminated, and by what? Not yet looked into: the build's time, its memory, or something ending long commands.
+**Question:** Why is the optimised build terminated, and by what?
+
+**Found (2026-11-30):** `earlyoom`. The system journal shows it sent SIGTERM to every `lughac build -O 2` that day (13:45, 14:00, 14:03, 15:41, 15:43), and later to a Gradle daemon, each time with memory and swap both under its 10% limits. The machine has 7.2 GB of memory and 4 GB of swap, and the swap was already nearly full: Firefox, Claude Code sessions and an Angular dev server were holding it. The optimised build needs more memory than was left. That's not a lughac bug, though how much memory `-O 2` takes on Rapidkoi could be measured if it stays a problem.
 
 **Meanwhile:** `./main` is built without `-O 2`. DECISION-059 builds with `-O 2` for smaller stack frames, so a deeply nested app's screen may overflow the stack in this build; a crash on a deep screen is this decision, not a new bug. Not worked around.
 
