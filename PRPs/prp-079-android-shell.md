@@ -24,13 +24,13 @@ Nothing runs an app yet. `core` isn't linked, so an app's page is empty. The she
   - The words are the desktop's own: "Enter Address", "Site information", "Site settings", "Notifications", "All apps", "New tab", "Close", and the menu's four items.
 - **Creates:** `platforms/android/`, a Gradle project with one app module (`app/`) in Kotlin with Jetpack Compose, and its README. Changes CLAUDE.md (layout, commands, needs), `.gitignore` (Gradle's outputs), and the CHANGELOG.
 - **Decisions:** DECISION-105 (resolved): `platforms/android/` holds the Gradle app and, later, a Lugha bridge over core. DECISION-007 (resolved by it). No open decision applies.
-- **This machine has no JDK, Gradle or Android SDK** (checked 2026-11-30: only `adb`). The owner installs them: JDK 17, and the Android SDK command-line tools with platform 35 and its build-tools, or Android Studio, which brings both. The Gradle wrapper (`gradlew`) is made with the first build and committed.
+- **This machine has no JDK, Gradle or Android SDK** (checked 2026-11-30: only `adb`). The owner installs them: JDK 17, and the Android SDK command-line tools with platform 36 and its build-tools, or Android Studio, which brings both. The Gradle wrapper (`gradlew`) is made with the first build and committed.
 
 ## REQUIREMENTS
 
 ### Must Do
 - **The project:**
-  - `platforms/android/`, application id `org.rapidkoi.app` (as registered on Google Play; the Kotlin package stays `app.rapidkoi`), `minSdk` 29 (Android 10, the oldest lughac's Android target builds for), `targetSdk` and `compileSdk` 35.
+  - `platforms/android/`, application id `org.rapidkoi.app` (as registered on Google Play; the Kotlin package stays `app.rapidkoi`), `minSdk` 29 (Android 10, the oldest lughac's Android target builds for), `targetSdk` and `compileSdk` 36 (Google Play's minimum).
   - One activity, edge to edge.
   - The dark theme only, from Rapidkoi's own colours. The desktop ignores the system's theme too (DECISION-031).
 - **The shell's state is one Kotlin class with a pure `update`,** as the desktop's Elm architecture has it. The Compose screens only draw it and send its messages.

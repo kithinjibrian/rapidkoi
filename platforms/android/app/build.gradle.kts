@@ -6,7 +6,7 @@ plugins {
 
 android {
     namespace = "app.rapidkoi"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         // As registered on Google Play; fixed for good once uploaded. The
@@ -15,7 +15,7 @@ android {
         // Android 10: the oldest lughac's Android target builds for, so
         // core can be linked later without raising it.
         minSdk = 29
-        targetSdk = 35
+        targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
     }

@@ -7,7 +7,7 @@ stand-in state (PRP-079).
 
 ## Building
 
-You need JDK 17 and the Android SDK with platform 35 and its build-tools
+You need JDK 17 and the Android SDK with platform 36 and its build-tools
 (or Android Studio, which brings both), and `ANDROID_HOME` pointing at the
 SDK.
 
