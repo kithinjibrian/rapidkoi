@@ -430,23 +430,6 @@ Its first use is sync: what earlier entries call "the relay" (DECISION-068 to 07
 
 ## OPEN — Requires human input before implementation
 
-### DECISION-106 — Where Rapidkoi's capabilities live (Lugha v18)
-
-**Status:** open (blocks the port to Lugha v18)
-**Raised:** 2026-11-30, porting: `std.fs`, `std.env`, `std.net`, `args()` and `time.now_ms` are gone. The world comes only through values `main` is given (`Fs`, `Net`, `Clock`, `Env`, `Entropy`, `string[]`), and kivuli 0.69's `application(app, args, fs, net)` takes `main`'s `fs` and `net`. 14 of Rapidkoi's files import `std.fs`, `std.env` or `std.net`, and 12 call `time.now_ms`.
-
-**Question:** `update` is called by kivuli, not by `main`, so whatever it needs must reach it through the Model. How are the capabilities carried, and what do modules take?
-
-**Recommended (Claude):**
-- `main` takes `args`, `fs`, `net`, `clock`, `env` and `entropy`, and gives each command only what it uses (`pack`: `fs`; `keygen` and `publish`: `fs`, `env`, `entropy`; `serve`: `fs`, `net`).
-- Boot opens the data folder once as a `Dir` (from `env`'s `XDG_DATA_HOME` or `HOME`), and the Model holds one `World { data: Dir, fs: Fs, net: Net, clock: Clock, entropy: Entropy }`. All of these are `Sendable`, so tasks capture them as they capture values today.
-- Every module takes the narrowest one as an argument: `saving`, `states`, `store`, `blobs`, `kept` take `data: Dir` with paths relative to it, so the kernel keeps Rapidkoi's own files inside its data folder whatever a path is built from. Only opening a file the person chose (and the file asks) takes `fs`. `net` replaces `std.net`, and `clock` replaces `time.now_ms` and `time.local_offset`.
-- Tests take the stand-ins Lugha gives them (a fresh `Dir`, a `Clock` stopped at 2000-01-01), replacing `test/tmp/…` folders; a test needing a moving clock passes its own `Clock`.
-
-**Other options:** separate Model fields instead of one `World` (the same thing, spread out); or keeping path strings and passing `fs` everywhere (smaller diff, but loses the data folder's confinement).
-
----
-
 ### DECISION-081 — Who Rapidkoi is for first, among developers
 
 **Status:** open
@@ -785,6 +768,21 @@ Its first use is sync: what earlier entries call "the relay" (DECISION-068 to 07
 ---
 
 ## RESOLVED
+
+### DECISION-106 — Where Rapidkoi's capabilities live (Lugha v18)
+
+**Status:** resolved (the owner, 2026-11-30: "yes" to the recommendation); building in the port
+**Raised:** 2026-11-30, porting: `std.fs`, `std.env`, `std.net`, `args()` and `time.now_ms` are gone. The world comes only through values `main` is given (`Fs`, `Net`, `Clock`, `Env`, `Entropy`, `string[]`), and kivuli 0.69's `application(app, args, fs, net)` takes `main`'s `fs` and `net`. 14 of Rapidkoi's files import `std.fs`, `std.env` or `std.net`, and 12 call `time.now_ms`.
+
+**Question:** `update` is called by kivuli, not by `main`, so whatever it needs must reach it through the Model. How are the capabilities carried, and what do modules take?
+
+**Decision:**
+- `main` takes `args`, `fs`, `net`, `clock`, `env` and `entropy`, and gives each command only what it uses (`pack`: `fs`; `keygen` and `publish`: `fs`, `env`, `entropy`; `serve`: `fs`, `net`).
+- Boot opens the data folder once as a `Dir` (from `env`'s `XDG_DATA_HOME` or `HOME`), and the Model holds one `World { data: Dir, fs: Fs, net: Net, clock: Clock, entropy: Entropy }`. All of these are `Sendable`, so tasks capture them as they capture values today.
+- Every module takes the narrowest one as an argument: `saving`, `states`, `store`, `blobs`, `kept` take `data: Dir` with paths relative to it, so the kernel keeps Rapidkoi's own files inside its data folder whatever a path is built from. Only opening a file the person chose (and the file asks) takes `fs`. `net` replaces `std.net`, and `clock` replaces `time.now_ms` and `time.local_offset`.
+- Tests take the stand-ins Lugha gives them (a fresh `Dir`, a `Clock` stopped at 2000-01-01), replacing `test/tmp/…` folders; a test needing a moving clock passes its own `Clock`.
+
+**Other options:** separate Model fields instead of one `World` (the same thing, spread out); or keeping path strings and passing `fs` everywhere (smaller diff, but loses the data folder's confinement).
 
 ### DECISION-104 — A library depending on a C package can't be both tested and used (lughac)
 
