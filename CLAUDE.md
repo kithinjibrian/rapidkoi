@@ -65,7 +65,8 @@ lughac explain E0312                  # an error code
 lughac skill                          # how to write Lugha; the reference is ../lugha/docs/specs/Language v18 Specification.md: check it before using any feature
 
 # Rapidkoi for Android (platforms/android/; needs JDK 17 and the Android SDK, platform 36)
-(cd platforms/android && ./gradlew test assembleDebug)   # the state's tests and the debug APK
+(cd platforms/android && ./gradlew --no-daemon test)    # the state's tests
+./platforms/android/build.sh debug | release             # the debug APK (installed on a connected phone), or the signed bundle for Play
 
 # Rapidkoi's own apps (apps/: newtab, settings, allapps), on rapidkoi-rust by tag: cargo, never lughac
 cargo test --manifest-path apps/Cargo.toml

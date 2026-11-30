@@ -16,8 +16,10 @@ android {
         // core can be linked later without raising it.
         minSdk = 29
         targetSdk = 36
-        // Each bundle uploaded to Google Play needs a higher version code than the last.
-        versionCode = 2
+        // Each bundle uploaded to Google Play needs a higher version code
+        // than the last: build.sh passes one from the time, so every
+        // release build's is higher. Built by hand, it's 2.
+        versionCode = System.getenv("RAPIDKOI_VERSION_CODE")?.toIntOrNull() ?: 2
         versionName = "0.1.0"
     }
 

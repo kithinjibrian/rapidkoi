@@ -22,34 +22,32 @@ gradle wrapper --gradle-version 8.11.1
 Then:
 
 ```bash
-./gradlew test                  # the shell's state and its rules, no device
-./gradlew assembleDebug         # app/build/outputs/apk/debug/app-debug.apk
-adb install -r app/build/outputs/apk/debug/app-debug.apk
+./build.sh debug                # the debug APK, installed on a connected phone
+./build.sh release              # the signed bundle for Google Play
+./gradlew --no-daemon test      # the shell's state and its rules, no device
 ```
 
 ## A release for Google Play
 
 Play takes an app bundle signed with your upload key. Make the key once,
-outside this repository (it asks for its passwords; keep them, and the
-file, safe: a lost upload key has to be reset through Play):
+outside this repository (back the folder up off this computer: a lost upload key
+has to be reset through Play):
 
 ```bash
-mkdir -p ~/.rapidkoi-keys && chmod 700 ~/.rapidkoi-keys
-keytool -genkeypair -v -keystore ~/.rapidkoi-keys/upload.jks \
-    -keyalg RSA -keysize 4096 -validity 10000 -alias upload
-chmod 600 ~/.rapidkoi-keys/upload.jks
+mkdir -p ~/.rapidkoi-keys && chmod 700 ~/.rapidkoi-keys && cd ~/.rapidkoi-keys
+openssl rand -base64 32 | tr -d '\n' > upload.password && chmod 600 upload.password
+keytool -genkeypair -keystore upload.jks -storetype PKCS12 -keyalg RSA -keysize 4096 \
+    -validity 10000 -alias upload -dname "CN=Rapidkoi" \
+    -storepass:file upload.password -keypass:file upload.password
+chmod 600 upload.jks
 ```
 
-Then build, with the key's place and passwords in the environment, never in
-a file here (`read -s` keeps them off the screen and out of your history):
-
-```bash
-export RAPIDKOI_KEYSTORE=~/.rapidkoi-keys/upload.jks RAPIDKOI_KEY_ALIAS=upload
-read -s -p "Keystore password: " RAPIDKOI_KEYSTORE_PASSWORD; echo; export RAPIDKOI_KEYSTORE_PASSWORD
-read -s -p "Key password: " RAPIDKOI_KEY_PASSWORD; echo; export RAPIDKOI_KEY_PASSWORD
-./gradlew --no-daemon bundleRelease
-# app/build/outputs/bundle/release/app-release.aab
-```
+Then `./build.sh release` signs with it: it reads the password from
+`upload.password` without printing it, gives the bundle a version code from
+the time (so each upload's is higher than the last), and prints where the
+bundle is. Building by hand instead: set `RAPIDKOI_KEYSTORE`,
+`RAPIDKOI_KEYSTORE_PASSWORD`, `RAPIDKOI_KEY_ALIAS` and
+`RAPIDKOI_KEY_PASSWORD`, then `./gradlew bundleRelease`.
 
 Without the four variables, `bundleRelease` builds an unsigned bundle.
 
