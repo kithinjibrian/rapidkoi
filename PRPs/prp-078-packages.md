@@ -1,6 +1,6 @@
 ## FEATURE: Rapidkoi as packages: a GTK-free `core`, the `shell` app, the `tools` commands, and the tests' `testkit`, in one repository
 
-**Status:** approved 2026-11-30. From DECISION-105 (resolved): a Lugha core under a native UI on each platform, one repo of packages.
+**Status:** approved 2026-11-30; built (the owner: the suite passes, ./main checked by eye). From DECISION-105 (resolved): a Lugha core under a native UI on each platform, one repo of packages.
 
 ## OBJECTIVE
 Nothing changes for the person using Rapidkoi: `./main` opens and behaves exactly as now. What changes is where the code lives:
