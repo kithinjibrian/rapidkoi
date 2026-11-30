@@ -17,7 +17,6 @@
  * the same modules the first time they open.
  */
 import kivuli { Cmd };
-import std.time;
 import sqlite;
 import wasmtime { Engine };
 import guest.limits { SQLITE_HEAP };
@@ -25,6 +24,7 @@ import data.restoring { restore };
 import data.sessions { begin_session };
 import data.saving { mark };
 import data.store { Store };
+import window.world { World };
 import window.window { Model, with_pages, new_blank };
 import window.newtab;
 import window.navigate;
@@ -36,11 +36,11 @@ import boot.settle { settled };
  * new tab running `bundle`: stages 1 and 3 to 7. Tests start here with a
  * folder of their own.
  */
-fun start_with(argv: string[], s: Option<Store>, bundle: u8[]): (Model, Cmd<Msg>) {
-    let set = setup();
+fun start_with(argv: string[], w: World, s: Option<Store>, bundle: u8[]): (Model, Cmd<Msg>) {
+    let set = setup(w);
     let remembered = match s {
-        Some(st) => session(restore(set, st), st),
-        None => set,
+        .Some(st) => session(restore(set, st), st),
+        .None => set,
     };
     let ready = builtins(remembered, bundle);
     let (before, after, cmd) = first_window(ready, argv);
@@ -52,9 +52,9 @@ fun start_with(argv: string[], s: Option<Store>, bundle: u8[]): (Model, Cmd<Msg>
  * by every app's database, and the clock, so a place recorded before the
  * first tick has its time.
  */
-fun setup(): Model {
+fun setup(w: World): Model {
     sqlite.heap_limit(SQLITE_HEAP);
-    Model { now: time.now_ms(), ..with_pages(Engine.new(), []) }
+    Model { now: w.clock.now_ms(), ..with_pages(w, Engine.new(), []) }
 }
 
 /** Stage 4: the session that just ended becomes the previous one, for the new tab's Restore. */

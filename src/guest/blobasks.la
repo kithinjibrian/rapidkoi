@@ -19,29 +19,29 @@ import guest.limits { MAX_BLOB_KEY, MAX_BLOB_PIECE, MAX_SQL_VALUE };
  *     `Err(Invalid)` for a bad key, missing bytes, or a bad or missing owner
  */
 fun blob_step_of(e: Value): Result<Option<BatchStep>, ContractError> {
-    if let Some(k) = e.get("blob_set") {
+    if let .Some(k) = e.get("blob_set") {
         let key = key_of(k, "a blob_set")?;
         let bytes = match e.get("bytes") {
-            Some(Bytes(b)) => b,
+            .Some(.Bytes(b)) => b,
             _ => {
                 return Err(bad("a blob_set needs its bytes"));
             }
         };
         let owner = match e.get("owner") {
-            None | Some(Null) => None,
-            Some(o) => Some(owner_of(o)?),
+            .None | .Some(.Null) => None,
+            .Some(o) => Some(owner_of(o)?),
         };
         return Ok(Some(BatchStep.BlobSet(key, bytes, owner)));
     }
-    if let Some(k) = e.get("blob_delete") {
+    if let .Some(k) = e.get("blob_delete") {
         return Ok(Some(BatchStep.BlobDelete(key_of(k, "a blob_delete")?)));
     }
     // This gives a blob already stored, such as one a file was opened into, an owner row,
     // so unlike `blob_set` it means nothing without an owner.
-    if let Some(k) = e.get("blob_own") {
+    if let .Some(k) = e.get("blob_own") {
         let key = key_of(k, "a blob_own")?;
         return match e.get("owner") {
-            Some(o) if o != Value.Null => Ok(Some(BatchStep.BlobOwn(key, owner_of(o)?))),
+            .Some(o) if o != Value.Null => Ok(Some(BatchStep.BlobOwn(key, owner_of(o)?))),
             _ => Err(bad("a blob_own needs its owner")),
         };
     }
@@ -58,17 +58,17 @@ fun blob_step_of(e: Value): Result<Option<BatchStep>, ContractError> {
  */
 fun blob_get_of(e: Value): Result<BlobRead, ContractError> {
     let key = match e.get("key") {
-        Some(k) => key_of(k, "a blob_get")?,
-        None => {
+        .Some(k) => key_of(k, "a blob_get")?,
+        .None => {
             return Err(bad("a blob_get needs its key"));
         }
     };
     let from = count_of(e.get("from"), "from", 0)?;
     let len = count_of(e.get("len"), "len", MAX_BLOB_PIECE)?;
     let hash = match e.get("hash") {
-        None | Some(Null) => None,
-        Some(Bytes(h)) if h.len == 32 => Some(h),
-        Some(_) => {
+        .None | .Some(.Null) => None,
+        .Some(.Bytes(h)) if h.len == 32 => Some(h),
+        .Some(_) => {
             return Err(bad("a blob_get's hash is the 32 bytes an earlier piece gave"));
         }
     };
@@ -88,9 +88,9 @@ fun blob_get_of(e: Value): Result<BlobRead, ContractError> {
  *     `MAX_BLOB_KEY` bytes
  */
 fun blob_list_of(e: Value): Result<string, ContractError> = match e.get("prefix") {
-    None | Some(Null) => Ok(""),
-    Some(Text(p)) if p.len <= MAX_BLOB_KEY => Ok(p),
-    Some(_) => Err(bad("a blob_list's prefix is text of at most {MAX_BLOB_KEY} bytes")),
+    .None | .Some(.Null) => Ok(""),
+    .Some(.Text(p)) if p.len <= MAX_BLOB_KEY => Ok(p),
+    .Some(_) => Err(bad("a blob_list's prefix is text of at most {MAX_BLOB_KEY} bytes")),
 };
 
 /**
@@ -101,7 +101,7 @@ fun blob_list_of(e: Value): Result<string, ContractError> = match e.get("prefix"
  */
 fun key_of(k: Value, what: string): Result<string, ContractError> {
     let key = match k {
-        Text(s) => s,
+        .Text(s) => s,
         _ => {
             return Err(bad("{what}'s key must be text"));
         }
@@ -119,7 +119,7 @@ fun key_of(k: Value, what: string): Result<string, ContractError> {
 /** Reads an owner, `{table, key}`: a table's name and a value of its primary key. */
 fun owner_of(o: Value): Result<Owner, ContractError> {
     let table = match o.get("table") {
-        Some(Text(t)) if t.len > 0 && t.len <= MAX_BLOB_KEY => t,
+        .Some(.Text(t)) if t.len > 0 && t.len <= MAX_BLOB_KEY => t,
         _ => {
             return Err(bad("a blob_set's owner needs its table"));
         }
@@ -127,10 +127,10 @@ fun owner_of(o: Value): Result<Owner, ContractError> {
     // Only the app's database knows whether the table exists and what its key is called,
     // so neither is checked here.
     let key = match o.get("key") {
-        Some(Unsigned(n)) => Value.Unsigned(n),
-        Some(Negative(n)) => Value.Negative(n),
-        Some(Text(s)) if s.len <= MAX_SQL_VALUE => Value.Text(s),
-        Some(Bytes(b)) if b.len <= MAX_SQL_VALUE => Value.Bytes(b),
+        .Some(.Unsigned(n)) => Value.Unsigned(n),
+        .Some(.Negative(n)) => Value.Negative(n),
+        .Some(.Text(s)) if s.len <= MAX_SQL_VALUE => Value.Text(s),
+        .Some(.Bytes(b)) if b.len <= MAX_SQL_VALUE => Value.Bytes(b),
         _ => {
             return Err(bad("a blob_set's owner key is a number, text or bytes"));
         }
@@ -140,9 +140,9 @@ fun owner_of(o: Value): Result<Owner, ContractError> {
 
 /** Reads a count of bytes, a whole number of 0 or more, or `fallback` when it's absent. */
 fun count_of(v: Option<Value>, name: string, fallback: i64): Result<i64, ContractError> = match v {
-    None | Some(Null) => Ok(fallback),
-    Some(n) => match n.as_i64() {
-        Some(x) if x >= 0 => Ok(x),
+    .None | .Some(.Null) => Ok(fallback),
+    .Some(n) => match n.as_i64() {
+        .Some(x) if x >= 0 => Ok(x),
         _ => Err(bad("a blob_get's {name} is a whole number, 0 or more")),
     },
 };

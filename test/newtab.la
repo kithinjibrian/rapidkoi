@@ -7,16 +7,27 @@ import rapidkoi.bundles.loader { Origin, from_bytes, why };
 import rapidkoi.trust.verify { keyring };
 import rapidkoi.window.newtab { BUNDLE, open };
 import rapidkoi.window.tabs { AppPage, Pin, failed_page };
-import rapidkoi.data.store { store_at, save };
+import rapidkoi.data.store { save };
 import rapidkoi.data.pinfiles { pins_file };
 import rapidkoi.data.notificationsfile { notifications_file };
 import rapidkoi.data.remembered { Face };
 import rapidkoi.window.notifications { Notification, Kind, no_notifications, add as notify_add };
-import std.fs;
 import rapidkoi.shell { start, start_with, update };
 import rapidkoi.guest.nodes { Node };
 import rapidkoi.window.recent { Place };
-import support { newtab_stand_in, echo_opening, asking, ask, event_in, holds, png, write_counting };
+import support {
+    newtab_stand_in,
+    echo_opening,
+    asking,
+    ask,
+    event_in,
+    holds,
+    png,
+    write_counting,
+    stand_in,
+    world_in,
+    store_of,
+};
 import rapidkoi.window.window { Model, with_pages };
 import rapidkoi.ui.layout { view };
 import rapidkoi.window.actions { Msg };
@@ -25,7 +36,7 @@ import kivuli { Cmd };
 import wasmtime { Engine };
 
 fun fresh(): Model {
-    let (m, _) = start(["./main"], None);
+    let (m, _) = start(["./main"], stand_in(), None);
     m
 }
 
@@ -83,8 +94,8 @@ fun refusal(bytes: u8[], origin: Origin): string = match from_bytes(
     bytes,
     origin,
 ) {
-    Err(r) => why(r),
-    Ok(_) => "ok",
+    .Err(r) => why(r),
+    .Ok(_) => "ok",
 };
 
 @test
@@ -129,8 +140,8 @@ fun from_bytes_refuses_what_isnt_a_bundle() {
 
 /** Whether a decoded tree holds a picture labelled `label`. */
 fun pictured(n: Node, label: string): bool = match n {
-    Pictured(p, _) => p.label == Some(label),
-    Boxed(_, _, _, _, kids) => kids.any(fun(k: Node) = pictured(k, label)),
+    .Pictured(p, _) => p.label == Some(label),
+    .Boxed(_, _, _, _, kids) => kids.any(fun(k: Node) = pictured(k, label)),
     _ => false,
 };
 
@@ -138,15 +149,17 @@ fun pictured(n: Node, label: string): bool = match n {
 fun an_empty_tab_shows_the_wordmark() {
     // The wordmark is a picture (its gradient can't be drawn as text), named for screen readers.
     let shown = match fresh().newtab.map(fun(p: AppPage) = p.screen) {
-        Some(Running(_, _, d)) => pictured(d.root, "Rapidkoi"),
+        .Some(.Running(_, _, d)) => pictured(d.root, "Rapidkoi"),
         _ => false,
     };
     assert(shown);
 }
 
 @test
-fun an_app_tab_doesnt() {
-    let m = fresh();
+fun an_app_tab_doesnt(dir: Dir, net: Net, clock: Clock, entropy: Entropy) {
+    // A file to open.
+    dir.write_bytes("lugha.toml", [0]).unwrap();
+    let (m, _) = start(["./main"], world_in(dir, net, clock, entropy), None);
     let opened = step(step(m, Msg.Draft("lugha.toml")), Msg.Go);
     assert(!shows(opened, "Rapidkoi"));
     // The new-tab app is no tab, pin or recent place.
@@ -157,14 +170,17 @@ fun an_app_tab_doesnt() {
 @test
 fun a_stopped_new_tab_leaves_the_area_empty() {
     let broken = failed_page("newtab", "broken");
-    let m = Model { newtab: Some(broken), ..step(with_pages(Engine.new(), []), Msg.NewTab) };
+    let m = Model {
+        newtab: Some(broken),
+        ..step(with_pages(stand_in(), Engine.new(), []), Msg.NewTab),
+    };
     // Rapidkoi's own page failing isn't the person's to read.
     assert(!shows(m, "broken"));
 }
 
 @test
 fun with_no_new_tab_the_area_is_empty() {
-    let m = step(with_pages(Engine.new(), []), Msg.NewTab);
+    let m = step(with_pages(stand_in(), Engine.new(), []), Msg.NewTab);
     assert(!shows(m, "Rapidkoi"));
 }
 
@@ -176,15 +192,11 @@ fun only_a_built_in_app_chooses_its_controls() {
 }
 
 @test
-fun the_first_screen_already_shows_what_s_remembered() {
+fun the_first_screen_already_shows_what_s_remembered(dir: Dir) {
     // At launch Rapidkoi restores, builds the window, starts the apps and
     // answers them, in that order. A stand-in new tab asks for your pins when it opens,
     // and has its answer before the first screen.
-    let dir = "test/tmp/newtab-launch";
-    if fs.is_file("{dir}/pins") {
-        fs.remove_file("{dir}/pins").unwrap();
-    }
-    let s = store_at(dir);
+    let s = store_of(dir);
     save(
         s,
         "pins",
@@ -192,22 +204,21 @@ fun the_first_screen_already_shows_what_s_remembered() {
             Pin { name: "Quote", path: "rapidkoi://quote.dafifi.net", icon: None, origin: None },
         ]),
     ).unwrap();
-    let stand_in = newtab_stand_in(echo_opening(asking([ask("pins", "pins")])));
-    let (m, _) = start_with(["./main"], Some(s), stand_in);
+    let fixture = newtab_stand_in(echo_opening(asking([ask("pins", "pins")])));
+    let (m, _) = start_with(["./main"], stand_in(), Some(s), fixture);
     assert_eq(m.newtab.map(fun(p: AppPage) = p.asks.len), Some(0));
     // The answer became its state (the stand-in echoes what it's sent): your pin is in it.
     let answered = match m.newtab.map(fun(p: AppPage) = p.screen) {
-        Some(Running(_, state, _)) => holds(event_in(state), "Quote".to_bytes()),
+        .Some(.Running(_, state, _)) => holds(event_in(state), "Quote".to_bytes()),
         _ => false,
     };
     assert(answered);
-    fs.remove_file("{dir}/pins").unwrap();
 }
 
 /** The messages a command sends later, as kivuli would. */
 fun later(c: Cmd<Msg>): Msg[] = match c {
-    After(_, msg) => [msg],
-    Batch(cs) => {
+    .After(_, msg) => [msg],
+    .Batch(cs) => {
         let mut all: Msg[] = [];
         for inner of cs {
             for msg of later(inner) {
@@ -220,13 +231,9 @@ fun later(c: Cmd<Msg>): Msg[] = match c {
 };
 
 @test
-fun your_pins_are_the_dock_s_not_the_new_tab_s() {
+fun your_pins_are_the_dock_s_not_the_new_tab_s(dir: Dir) {
     // The new tab has no Pinned section: a pin opens from the dock.
-    let dir = "test/tmp/newtab-pins";
-    if fs.is_file("{dir}/pins") {
-        fs.remove_file("{dir}/pins").unwrap();
-    }
-    let s = store_at(dir);
+    let s = store_of(dir);
     save(
         s,
         "pins",
@@ -234,21 +241,25 @@ fun your_pins_are_the_dock_s_not_the_new_tab_s() {
             Pin { name: "Quote", path: "rapidkoi://quote.dafifi.net", icon: None, origin: None },
         ]),
     ).unwrap();
-    let (m, _) = start(["./main"], Some(s));
+    let (m, _) = start(["./main"], stand_in(), Some(s));
     assert(!shows(m, "PINNED"));
     assert_eq(
         click(view(m), "Open Quote"),
         Ok(Msg.OpenPinned("rapidkoi://quote.dafifi.net", None)),
     );
-    fs.remove_file("{dir}/pins").unwrap();
 }
 
 @test
-fun an_app_you_closed_is_on_recent_and_its_card_opens_it_again() {
+fun an_app_you_closed_is_on_recent_and_its_card_opens_it_again(
+    dir: Dir,
+    net: Net,
+    clock: Clock,
+    entropy: Entropy,
+) {
     // The real new tab's Recent comes from your recent places.
-    let path = "test/tmp/newtab-recent.wasm";
-    write_counting(path);
-    let (m, _) = start(["./main", path], None);
+    let path = "newtab-recent.wasm";
+    write_counting(dir, path);
+    let (m, _) = start(["./main", path], world_in(dir, net, clock, entropy), None);
     let closed = step(m, Msg.CloseTab(m.current.unwrap()));
     assert(shows(closed, "RECENT"));
     let name = closed.recent.places[0].name;
@@ -256,20 +267,15 @@ fun an_app_you_closed_is_on_recent_and_its_card_opens_it_again() {
     let pressed = click(view(closed), name).unwrap();
     let (_, c) = update(closed, pressed);
     assert_eq(later(c), [Msg.OpenPlace(path, None)]);
-    fs.remove_file(path).unwrap();
     // With no recent places, there's no Recent.
     assert(!shows(fresh(), "RECENT"));
 }
 
 @test
-fun a_notification_s_x_removes_it() {
+fun a_notification_s_x_removes_it(dir: Dir) {
     // The real new tab's × is a box, so it can be pressed: a text with
     // `on_press` is drawn as words only.
-    let dir = "test/tmp/newtab-notices";
-    if fs.is_file("{dir}/notifications") {
-        fs.remove_file("{dir}/notifications").unwrap();
-    }
-    let s = store_at(dir);
+    let s = store_of(dir);
     let note = Notification {
         id: 0,
         kind: Kind.App,
@@ -287,11 +293,10 @@ fun a_notification_s_x_removes_it() {
         "notifications",
         notifications_file(notify_add(no_notifications(), note, face, 1)),
     ).unwrap();
-    let (m, _) = start(["./main"], Some(s));
+    let (m, _) = start(["./main"], stand_in(), Some(s));
     assert(shows(m, "Your count is 1"));
     let pressed = click(view(m), "Dismiss").unwrap();
     let gone = step(m, pressed);
     assert_eq(gone.notifications.items.len, 0);
     assert(!shows(gone, "Your count is 1"));
-    fs.remove_file("{dir}/notifications").unwrap();
 }

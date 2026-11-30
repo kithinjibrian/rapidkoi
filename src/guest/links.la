@@ -22,14 +22,14 @@ import net.address { MAX_LINK_FIELDS, MAX_LINK_VALUE, name_ok };
  */
 fun read_link(v: Option<Value>): Result<LinkChange, ContractError> {
     let items = match v {
-        None => {
+        .None => {
             return Ok(LinkChange.Keep);
         }
-        Some(Null) => {
+        .Some(.Null) => {
             return Ok(LinkChange.Clear);
         }
-        Some(Array(xs)) => xs,
-        Some(_) => {
+        .Some(.Array(xs)) => xs,
+        .Some(_) => {
             return Err(nodes.invalid("update", "\"link\" must be a list of field names or null"));
         }
     };
@@ -39,12 +39,12 @@ fun read_link(v: Option<Value>): Result<LinkChange, ContractError> {
     let mut names: string[] = [];
     for item of items {
         let name = match item {
-            Text(s) => s,
+            .Text(s) => s,
             _ => {
                 return Err(nodes.invalid("update", "\"link\"'s field names must be text"));
             }
         };
-        if let Err(why) = name_ok(name, true) {
+        if let .Err(why) = name_ok(name, true) {
             return Err(nodes.invalid("update", "\"link\": {why}"));
         }
         if names.any(fun(n: string) = n == name) {
@@ -66,11 +66,11 @@ fun read_link(v: Option<Value>): Result<LinkChange, ContractError> {
  */
 fun read_kinds(v: Option<Value>): Result<(string, string)[], ContractError> {
     let entries = match v {
-        None => {
+        .None => {
             return Ok([]);
         }
-        Some(Map(es)) => es,
-        Some(_) => {
+        .Some(.Map(es)) => es,
+        .Some(_) => {
             return Err(nodes.invalid("update", "\"kinds\" must be a map of field paths to kinds"));
         }
     };
@@ -80,12 +80,12 @@ fun read_kinds(v: Option<Value>): Result<(string, string)[], ContractError> {
     let mut out: (string, string)[] = [];
     for e of entries {
         let (path, kind) = match (e.key, e.value) {
-            (Text(p), Text(k)) => (p, k),
+            (.Text(p), .Text(k)) => (p, k),
             _ => {
                 return Err(nodes.invalid("update", "\"kinds\" maps field paths to kinds, as text"));
             }
         };
-        if let Err(why) = name_ok(path, true) {
+        if let .Err(why) = name_ok(path, true) {
             return Err(nodes.invalid("update", "\"kinds\": {why}"));
         }
         if kind != "number" && kind != "text" && kind != "bool" {
@@ -114,28 +114,28 @@ fun fields_in(state: u8[], names: string[]): Result<(string, string)[], string> 
     for name of names {
         let found = at_path(Value.Map(entries), name.split("."));
         let value = match found {
-            None | Some(Null) => None,
-            Some(Unsigned(n)) => Some("{n}"),
+            .None | .Some(.Null) => None,
+            .Some(.Unsigned(n)) => Some("{n}"),
             // A number below i64's range is left out, because no link could give it back.
-            Some(Negative(_)) => found.and_then(fun(v: Value) = v.as_i64()).map(
+            .Some(.Negative(_)) => found.and_then(fun(v: Value) = v.as_i64()).map(
                 fun(n: i64) = "{n}",
             ),
-            Some(Text(s)) => Some(s),
-            Some(Bool(b)) => Some(if b { "true" } else { "false" }),
-            Some(Float(f)) => Some("{f}"),
-            Some(Array(_)) => {
+            .Some(.Text(s)) => Some(s),
+            .Some(.Bool(b)) => Some(if b { "true" } else { "false" }),
+            .Some(.Float(f)) => Some("{f}"),
+            .Some(.Array(_)) => {
                 return Err("This app put a list in its address");
             }
-            Some(Map(_)) => {
+            .Some(.Map(_)) => {
                 return Err("This app put a map in its address");
             }
-            Some(_) => {
+            .Some(_) => {
                 return Err(
                     "This app put something other than text, a number or true/false in its address",
                 );
             }
         };
-        if let Some(v) = value {
+        if let .Some(v) = value {
             if v.len > MAX_LINK_VALUE {
                 return Err("This app put more than 1 KB in its address");
             }
@@ -150,7 +150,7 @@ fun at_path(v: Value, segments: string[]): Option<Value> {
     let mut here = v;
     for seg of segments {
         here = match here {
-            Map(es) => es.iter().find(fun(e: Entry) = e.key.as_text() == Some(seg)).map(
+            .Map(es) => es.iter().find(fun(e: Entry) = e.key.as_text() == Some(seg)).map(
                 fun(e: Entry) = e.value,
             )?,
             _ => {
@@ -175,8 +175,8 @@ fun at_path(v: Value, segments: string[]): Option<Value> {
  */
 fun with_link(state: u8[], fields: (string, string)[], kinds: (string, string)[]): u8[] {
     let mut entries = match entries_of(state) {
-        Some(es) => es,
-        None => {
+        .Some(es) => es,
+        .None => {
             return state;
         }
     };
@@ -185,7 +185,7 @@ fun with_link(state: u8[], fields: (string, string)[], kinds: (string, string)[]
         let kind = kinds.iter().find(fun(k: (string, string)) = k.0 == name).map(
             fun(k: (string, string)) = k.1,
         );
-        if let Some(next) = set_path(entries, name.split("."), given, kind) {
+        if let .Some(next) = set_path(entries, name.split("."), given, kind) {
             entries = next;
             changed = true;
         }
@@ -212,12 +212,12 @@ fun set_path(
             let replaced = if segments.len == 1 {
                 match (e.value, kind) {
                     // An empty field whose kind the app declared can be set by a link.
-                    (Null, Some(k)) => of_kind(k, given),
+                    (.Null, .Some(k)) => of_kind(k, given),
                     _ => same_kind(e.value, given),
                 }
             } else {
                 match e.value {
-                    Map(inner) => {
+                    .Map(inner) => {
                         let mut rest: string[] = [];
                         for i in 1..segments.len {
                             rest.push(segments[i]);
@@ -228,11 +228,11 @@ fun set_path(
                 }
             };
             match replaced {
-                Some(v) => {
+                .Some(v) => {
                     hit = true;
                     out.push(Entry { key: e.key, value: v });
                 }
-                None => {
+                .None => {
                     return None;
                 }
             }
@@ -245,14 +245,14 @@ fun set_path(
 
 /** The link's text as a value of `like`'s kind: a number for a number, text for text, true/false for true/false. */
 fun same_kind(like: Value, given: string): Option<Value> = match like {
-    Unsigned(_) | Negative(_) => parse_i64(given).map(fun(n: i64) = Value.int(n)),
-    Text(_) => Some(Value.Text(given)),
-    Bool(_) => match given {
+    .Unsigned(_) | .Negative(_) => parse_i64(given).map(fun(n: i64) = Value.int(n)),
+    .Text(_) => Some(Value.Text(given)),
+    .Bool(_) => match given {
         "true" => Some(Value.Bool(true)),
         "false" => Some(Value.Bool(false)),
         _ => None,
     },
-    Float(_) => parse_f64(given).map(fun(f: f64) = Value.Float(f)),
+    .Float(_) => parse_f64(given).map(fun(f: f64) = Value.Float(f)),
     _ => None,
 };
 

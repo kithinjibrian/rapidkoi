@@ -7,6 +7,7 @@ import rapidkoi.net.downloads { fetch_all, arrive, kept_in, stamp };
 import rapidkoi.net.network { Reply };
 import rapidkoi.shell { update };
 import rapidkoi.window.window { Model, with_pages };
+import rapidkoi.window.world { World };
 import rapidkoi.window.tabs { AppPage, Tab, Program, open_program, state_of };
 import rapidkoi.window.downloaded { Kept };
 import rapidkoi.window.actions { Msg };
@@ -17,9 +18,24 @@ import kivuli { Cmd };
 import std.http { Request as Incoming, Response };
 import std.task { sleep };
 import wasmtime { Engine, Module };
-import support { guest_of, result_of, t, kv, leaf, parent, png, settle, event_in };
-import rapidkoi.data.store { store_at };
-import rapidkoi.data.databases { Call, path_for, call, clear };
+import support {
+    guest_of,
+    result_of,
+    t,
+    kv,
+    leaf,
+    parent,
+    png,
+    settle,
+    event_in,
+    stand_in,
+    world_in,
+    store_of,
+    reached,
+};
+import rapidkoi.data.store { Store };
+import rapidkoi.net.dialing { Network };
+import rapidkoi.data.databases { Call, name_for, call };
 import rapidkoi.guest.effectkinds { BatchStep };
 import rapidkoi.bundles.bundle { Manifest };
 
@@ -56,11 +72,6 @@ fun serving(r: Incoming): Response {
     http.text(404, "")
 }
 
-fun server(port: i64) {
-    spawn http.serve("127.0.0.1:{port}", serving);
-    sleep(100);
-}
-
 fun image(src: string, props: (string, Value)[]): Value = leaf("image", [("src", t(src))] + props);
 
 /** An echo app from `http://localhost:PORT` showing `pictures`, with `assets` in its bundle. */
@@ -74,19 +85,19 @@ fun showing(port: i64, pictures: Value[], assets: (string, u8[])[]): Model {
         Program { engine: engine, module: module, assets: assets },
         [],
     );
-    with_pages(engine, [p])
+    with_pages(stand_in(), engine, [p])
 }
 
 fun page(m: Model): AppPage = m.tabs[0].page;
 
 fun stopped(m: Model): string = match page(m).screen {
-    Stopped(why, _) => why,
+    .Stopped(why, _) => why,
     _ => "running",
 };
 
 fun tasks(c: Cmd<Msg>): i64 = match c {
-    Task(_) => 1,
-    Batch(cs) => {
+    .Task(_) => 1,
+    .Batch(cs) => {
         let mut n = 0;
         for one of cs {
             n += tasks(one);
@@ -114,74 +125,110 @@ fun a_screen_s_pictures_download_six_at_a_time() {
 }
 
 @test
-fun every_picture_arrives_and_each_result_starts_the_next() {
-    server(18951);
-    let mut pictures: Value[] = [];
-    for i in 1..9 {
-        pictures.push(image("http://localhost:18951/{i}.png", []));
-    }
-    let (m, cmd) = fetch_all(showing(18951, pictures, []));
-    let done = settle(m, cmd, update);
-    for i in 1..9 {
-        match kept_in(page(done), "http://localhost:18951/{i}.png") {
-            Some(Here(bytes, decoded, _)) => {
-                assert_eq(bytes, png(i, 10));
-                assert_eq(decoded, i * 10 * 4);
-            }
-            _ => panic("picture {i} isn't here"),
+fun every_picture_arrives_and_each_result_starts_the_next(net: Net, clock: Clock) {
+    let r = scope s {
+        let server = s.spawn(http.serve(net, "127.0.0.1:18951", serving));
+        sleep(100);
+        let mut pictures: Value[] = [];
+        for i in 1..9 {
+            pictures.push(image("http://localhost:18951/{i}.png", []));
         }
-    }
+        let (m, cmd) = fetch_all(reaching(showing(18951, pictures, []), net, clock));
+        let done = settle(m, cmd, update);
+        for i in 1..9 {
+            match kept_in(page(done), "http://localhost:18951/{i}.png") {
+                .Some(.Here(bytes, decoded, _)) => {
+                    assert_eq(bytes, png(i, 10));
+                    assert_eq(decoded, i * 10 * 4);
+                }
+                _ => panic("picture {i} isn't here"),
+            }
+        }
+        server.cancel("done");
+    };
+    r.unwrap();
 }
+
+/** The same window, reaching the network through the test's own `Net`. */
+fun reaching(m: Model, net: Net, clock: Clock): Model = Model { network: reached(net, clock), ..m };
 
 @test
-fun a_picture_that_comes_sends_on_load() {
-    server(18952);
-    let m = showing(18952, [image("http://localhost:18952/3.png", [("on_load", t("shown"))])], []);
-    let (started, cmd) = fetch_all(m);
-    let done = settle(started, cmd, update);
-    assert_eq(got(done), event_for(Happened.Message(t("shown"), None)));
+fun a_picture_that_comes_sends_on_load(net: Net, clock: Clock) {
+    let r = scope s {
+        let server = s.spawn(http.serve(net, "127.0.0.1:18952", serving));
+        sleep(100);
+        let m = showing(
+            18952,
+            [image("http://localhost:18952/3.png", [("on_load", t("shown"))])],
+            [],
+        );
+        let (started, cmd) = fetch_all(reaching(m, net, clock));
+        let done = settle(started, cmd, update);
+        assert_eq(got(done), event_for(Happened.Message(t("shown"), None)));
+        server.cancel("done");
+    };
+    r.unwrap();
 }
 
-fun fails_with(port: i64, src: string, why: string) {
-    let m = showing(port, [image(src, [("on_fail", t("broken"))])], []);
+fun fails_with(reach: Network, port: i64, src: string, why: string) {
+    let m = Model { network: reach, ..showing(port, [image(src, [("on_fail", t("broken"))])], []) };
     let (started, cmd) = fetch_all(m);
     let done = settle(started, cmd, update);
     match kept_in(page(done), src) {
-        Some(Gone) => {}
+        .Some(.Gone) => {}
         _ => panic("{src} should be gone"),
     }
     assert_eq(got(done), event_for(Happened.Message(t("broken"), Some(why))));
 }
 
 @test
-fun a_picture_that_can_t_be_shown_sends_its_on_fail_with_why() {
-    server(18953);
-    fails_with(
-        18953,
-        "http://localhost:18953/missing.png",
-        "The server answered 404 for this picture",
-    );
-    fails_with(
-        18953,
-        "http://localhost:18953/huge.png",
-        "This picture is too large (5000 × 10 px; at most 4096 × 4096)",
-    );
-    fails_with(
-        18953,
-        "http://localhost:18953/a.webp",
-        "This picture is WebP, which Rapidkoi can't show yet",
-    );
-    fails_with(18953, "http://localhost:18953/0.txt", "The server answered 404 for this picture");
+fun a_picture_that_can_t_be_shown_sends_its_on_fail_with_why(net: Net, clock: Clock) {
+    let reach = reached(net, clock);
+    let r = scope s {
+        let server = s.spawn(http.serve(net, "127.0.0.1:18953", serving));
+        sleep(100);
+        fails_with(
+            reach,
+            18953,
+            "http://localhost:18953/missing.png",
+            "The server answered 404 for this picture",
+        );
+        fails_with(
+            reach,
+            18953,
+            "http://localhost:18953/huge.png",
+            "This picture is too large (5000 × 10 px; at most 4096 × 4096)",
+        );
+        fails_with(
+            reach,
+            18953,
+            "http://localhost:18953/a.webp",
+            "This picture is WebP, which Rapidkoi can't show yet",
+        );
+        fails_with(
+            reach,
+            18953,
+            "http://localhost:18953/0.txt",
+            "The server answered 404 for this picture",
+        );
+        server.cancel("done");
+    };
+    r.unwrap();
 }
 
 @test
-fun no_message_given_means_nothing_sent() {
-    server(18954);
-    let m = showing(18954, [image("http://localhost:18954/missing.png", [])], []);
-    let before = got(m);
-    let (started, cmd) = fetch_all(m);
-    let done = settle(started, cmd, update);
-    assert_eq(got(done), before);
+fun no_message_given_means_nothing_sent(net: Net, clock: Clock) {
+    let r = scope s {
+        let server = s.spawn(http.serve(net, "127.0.0.1:18954", serving));
+        sleep(100);
+        let m = showing(18954, [image("http://localhost:18954/missing.png", [])], []);
+        let before = got(m);
+        let (started, cmd) = fetch_all(reaching(m, net, clock));
+        let done = settle(started, cmd, update);
+        assert_eq(got(done), before);
+        server.cancel("done");
+    };
+    r.unwrap();
 }
 
 @test
@@ -219,7 +266,7 @@ fun a_result_for_a_closed_page_or_a_source_no_longer_wanted_is_dropped() {
         id,
         load + 1,
         "http://localhost:18956/1.png",
-        Reply.Got(200, #{}, png(1, 10)),
+        Reply.Got(200, Map {}, png(1, 10)),
     );
     assert_eq(kept_in(page(stale), "http://localhost:18956/1.png") == Some(Kept.Coming), true);
     let other = arrive(
@@ -227,7 +274,7 @@ fun a_result_for_a_closed_page_or_a_source_no_longer_wanted_is_dropped() {
         id,
         load,
         "http://localhost:18956/9.png",
-        Reply.Got(200, #{}, png(1, 10)),
+        Reply.Got(200, Map {}, png(1, 10)),
     );
     assert_eq(kept_in(page(other), "http://localhost:18956/9.png").is_none(), true);
 }
@@ -250,38 +297,44 @@ fun past_256_mb_the_least_recently_shown_pictures_off_screen_go_first() {
     assert_eq(stamp(page(after)) > 3, true);
 }
 
-/** The same page with a data folder under /tmp for its blobs, and its database's path. */
-fun with_store(m: Model, name: string): (Model, string) {
-    let s = store_at("/tmp/rapidkoi-test-downloads-{name}");
-    let path = path_for(s, page(m)).unwrap();
-    let _ = clear(path);
-    (Model { store: Some(s), ..m }, path)
+/** The same window with a data folder in the test's own folder for its blobs, and the app's database. */
+fun with_store(w: World, dir: Dir, m: Model): (Model, Db) {
+    let s = store_of(dir);
+    let db = Db { fs: w.fs, s: s, name: name_for(page(m)).unwrap() };
+    (Model { store: Some(s), world: w, ..m }, db)
 }
 
-/** Stores `bytes` under `key` in the app's database at `path`. */
-fun stored(path: string, key: string, bytes: u8[]) {
-    match call(path, Call.Write([BatchStep.BlobSet(key, bytes, None)])) {
-        Answer(_, _) => {}
-        Failed(why) => panic(why),
+/** An app's database: what a test stores its blobs through. */
+struct Db {
+    fs: Fs,
+    s: Store,
+    name: string,
+}
+
+/** Stores `bytes` under `key` in the app's database. */
+fun stored(db: Db, key: string, bytes: u8[]) {
+    match call(db.fs, db.s, db.name, Call.Write([BatchStep.BlobSet(key, bytes, None)])) {
+        .Answer(_, _) => {}
+        .Failed(why) => panic(why),
     }
 }
 
 @test
-fun a_stored_blob_shows_as_a_picture() {
-    let (m, path) = with_store(
+fun a_stored_blob_shows_as_a_picture(dir: Dir, net: Net, clock: Clock, entropy: Entropy) {
+    let (m, db) = with_store(
+        world_in(dir, net, clock, entropy),
+        dir,
         showing(18960, [image("blob:photo-1", [("on_load", t("shown"))])], []),
-        "shown",
     );
-    stored(path, "photo-1", png(3, 10));
+    stored(db, "photo-1", png(3, 10));
     let (started, cmd) = fetch_all(m);
     assert_eq(tasks(cmd), 1);
     let done = settle(started, cmd, update);
     match kept_in(page(done), "blob:photo-1") {
-        Some(Here(bytes, decoded, _)) => assert_eq((bytes, decoded), (png(3, 10), 3 * 10 * 4)),
+        .Some(.Here(bytes, decoded, _)) => assert_eq((bytes, decoded), (png(3, 10), 3 * 10 * 4)),
         _ => panic("the blob's picture isn't here"),
     }
     assert_eq(got(done), event_for(Happened.Message(t("shown"), None)));
-    clear(path).unwrap();
 }
 
 /** A blob picture that fails with `why`, its app running on. */
@@ -289,7 +342,7 @@ fun blob_fails(m: Model, src: string, why: string) {
     let (started, cmd) = fetch_all(m);
     let done = settle(started, cmd, update);
     match kept_in(page(done), src) {
-        Some(Gone) => {}
+        .Some(.Gone) => {}
         _ => panic("{src} should be gone"),
     }
     assert_eq(got(done), event_for(Happened.Message(t("broken"), Some(why))));
@@ -297,12 +350,18 @@ fun blob_fails(m: Model, src: string, why: string) {
 }
 
 @test
-fun a_blob_that_can_t_be_shown_sends_its_on_fail_with_why() {
+fun a_blob_that_can_t_be_shown_sends_its_on_fail_with_why(
+    dir: Dir,
+    net: Net,
+    clock: Clock,
+    entropy: Entropy,
+) {
+    let w = world_in(dir, net, clock, entropy);
     let broken = fun(src: string) = image(src, [("on_fail", t("broken"))]);
-    let (m, path) = with_store(showing(18961, [broken("blob:missing")], []), "missing");
+    let (m, _) = with_store(w, dir, showing(18961, [broken("blob:missing")], []));
     blob_fails(m, "blob:missing", "This app has no blob with that key");
-    let (n, at) = with_store(showing(18961, [broken("blob:notes.txt")], []), "text");
-    stored(at, "notes.txt", "just text".to_bytes());
+    let (n, db) = with_store(w, dir, showing(18961, [broken("blob:notes.txt")], []));
+    stored(db, "notes.txt", "just text".to_bytes());
     blob_fails(n, "blob:notes.txt", "This picture isn't a PNG or JPEG");
     // The new tab and the built-in apps have no data folder, so there is nothing to read.
     blob_fails(
@@ -310,8 +369,6 @@ fun a_blob_that_can_t_be_shown_sends_its_on_fail_with_why() {
         "blob:any",
         "This app keeps no files here",
     );
-    clear(path).unwrap();
-    clear(at).unwrap();
 }
 
 @test

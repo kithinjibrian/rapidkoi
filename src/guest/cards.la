@@ -48,15 +48,15 @@ fun card_tree(bytes: u8[]): Result<Node, ContractError> {
 
 /** Says whether a screen holds a place, which only a widget's card may. */
 fun has_place(n: Node): bool = match n {
-    Place(_, _, _) => true,
-    Boxed(_, _, _, _, kids) => kids.any(fun(k: Node) = has_place(k)),
+    .Place(_, _, _) => true,
+    .Boxed(_, _, _, _, kids) => kids.any(fun(k: Node) = has_place(k)),
     _ => false,
 };
 
 /** Returns the fields of each of a card's places, in the places' numbered order. */
 fun places_of(n: Node): (string, string)[][] = match n {
-    Place(_, fields, inner) => [fields] + places_of(inner),
-    Boxed(_, _, _, _, kids) => kids.fold(
+    .Place(_, fields, inner) => [fields] + places_of(inner),
+    .Boxed(_, _, _, _, kids) => kids.fold(
         [],
         fun(out: (string, string)[][], k: Node) = out + places_of(k),
     ),
@@ -65,8 +65,8 @@ fun places_of(n: Node): (string, string)[][] = match n {
 
 /** Says whether a screen places one of Rapidkoi's slots, which only Rapidkoi's own apps may. */
 fun has_slot(n: Node): bool = match n {
-    Slot(_) => true,
-    Boxed(_, _, _, _, kids) => kids.any(fun(k: Node) = has_slot(k)),
+    .Slot(_) => true,
+    .Boxed(_, _, _, _, kids) => kids.any(fun(k: Node) = has_slot(k)),
     _ => false,
 };
 
@@ -91,7 +91,7 @@ fun held(
         return Err(invalid(here, "a widget's card is deeper than {MAX_WIDGET_DEPTH} nodes"));
     }
     match n {
-        Boxed(look, facts, press, context, kids) => {
+        .Boxed(look, facts, press, context, kids) => {
             if press.is_some() || context.is_some() {
                 return Err(invalid(here, "a widget's card can't be pressed or right-clicked"));
             }
@@ -107,7 +107,7 @@ fun held(
             }
             Ok(Node.Boxed(look, facts, press, context, out))
         }
-        Place(_, fields, inner) => {
+        .Place(_, fields, inner) => {
             if in_place {
                 return Err(invalid(here, "a widget's card can't have a place inside a place"));
             }
@@ -120,17 +120,17 @@ fun held(
             count.set(count.get() - 1);
             Ok(Node.Place(k, fields, held(inner, here, depth, count, places, true)?))
         }
-        Words(_, _, facts) | Parts(_, _, facts) => plain(facts, here).map(fun(_) = n),
-        Field(_, _) => Err(invalid(here, "a widget's card can't have a typing box")),
-        Slider(_, _) => Err(invalid(here, "a widget's card can't have a slider")),
-        Pictured(_, _) => Err(invalid(here, "a widget's card can't have a picture")),
-        Slot(_) => Err(invalid(here, "a widget's card can't hold Rapidkoi's slots")),
-        Unsupported(kind) => Err(invalid(here, "a widget's card can't have a {kind}")),
+        .Words(_, _, facts) | .Parts(_, _, facts) => plain(facts, here).map(fun(_) = n),
+        .Field(_, _) => Err(invalid(here, "a widget's card can't have a typing box")),
+        .Slider(_, _) => Err(invalid(here, "a widget's card can't have a slider")),
+        .Pictured(_, _) => Err(invalid(here, "a widget's card can't have a picture")),
+        .Slot(_) => Err(invalid(here, "a widget's card can't hold Rapidkoi's slots")),
+        .Unsupported(kind) => Err(invalid(here, "a widget's card can't have a {kind}")),
     }
 }
 
 /** Refuses a role: a card's pieces say nothing to a screen reader beyond their words. */
 fun plain(f: Facts, here: string): Result<(), ContractError> = match f.role {
-    Some(_) => Err(invalid(here, "a widget's card has no roles")),
-    None => Ok(()),
+    .Some(_) => Err(invalid(here, "a widget's card has no roles")),
+    .None => Ok(()),
 };

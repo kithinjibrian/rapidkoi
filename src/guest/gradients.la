@@ -39,29 +39,29 @@ fun read_gradient(
         return Err(bad(here, shape));
     }
     let stops = match v.get("stops") {
-        Some(Array(xs)) => read_stops(xs, here, name, colour)?,
+        .Some(.Array(xs)) => read_stops(xs, here, name, colour)?,
         _ => {
             return Err(bad(here, shape));
         }
     };
     match (v.get("linear"), v.get("ellipse")) {
-        (Some(a), None) => match a {
+        (.Some(a), .None) => match a {
             // An angle is a whole number of degrees, so a float is refused even when it's whole.
-            Float(_) => Err(bad(here, "{name}'s angle must be 0–359")),
+            .Float(_) => Err(bad(here, "{name}'s angle must be 0–359")),
             _ => match a.as_i64() {
-                Some(deg) if deg >= 0 && deg <= 359 => Ok(Blend.Linear(deg, stops)),
+                .Some(deg) if deg >= 0 && deg <= 359 => Ok(Blend.Linear(deg, stops)),
                 _ => Err(bad(here, "{name}'s angle must be 0–359")),
             },
         },
-        (None, Some(Array(xs))) => {
+        (.None, .Some(.Array(xs))) => {
             if xs.len != 4 {
                 return Err(bad(here, "{name}'s ellipse must be [x, y, across, down]"));
             }
             let mut ns: f64[] = [];
             for x of xs {
                 match number(x) {
-                    Some(n) => ns.push(n),
-                    None => {
+                    .Some(n) => ns.push(n),
+                    .None => {
                         return Err(bad(here, "{name}'s ellipse must be [x, y, across, down]"));
                     }
                 }
@@ -78,7 +78,7 @@ fun read_gradient(
             }
             Ok(Blend.Ellipse(ns[0], ns[1], ns[2], ns[3], stops))
         },
-        (None, Some(_)) => Err(bad(here, "{name}'s ellipse must be [x, y, across, down]")),
+        (.None, .Some(_)) => Err(bad(here, "{name}'s ellipse must be [x, y, across, down]")),
         _ => Err(bad(here, shape)),
     }
 }
@@ -97,9 +97,9 @@ fun read_stops(
     let mut last = 0.0;
     for x of xs {
         let (c, at) = match x {
-            Array(pair) if pair.len == 2 => match number(pair[1]) {
-                Some(n) => (pair[0], n),
-                None => {
+            .Array(pair) if pair.len == 2 => match number(pair[1]) {
+                .Some(n) => (pair[0], n),
+                .None => {
                     return Err(bad(here, "{name}'s stops must be [colour, 0 to 1]"));
                 }
             },
@@ -122,8 +122,8 @@ fun read_stops(
 
 /** Reads a number as a float, whether CBOR sent a float or an integer. */
 fun number(v: Value): Option<f64> = match v {
-    Float(x) => Some(x),
-    _ => v.as_i64().map(fun(n: i64) = n as f64),
+    .Float(x) => Some(x),
+    _ => v.as_i64().map(fun(n: i64) = n.round<f64>()),
 };
 
 fun bad(here: string, problem: string): ContractError = ContractError.Invalid(here, problem);

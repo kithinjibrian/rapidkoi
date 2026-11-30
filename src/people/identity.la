@@ -12,7 +12,7 @@
  * Doesn't decide which generation an app's key uses: that's
  * `people.account`.
  */
-import std.crypto { random_bytes, hkdf_sha256, ed25519_public, ed25519_sign };
+import std.crypto { hkdf_sha256, ed25519_public, ed25519_sign };
 import cbor { Value, Entry, Limits, decode, encode };
 import data.store { Store, StoreError, load, save, remove, reason as store_reason };
 import trust.keys { hex };
@@ -21,7 +21,7 @@ import people.words { words_of };
 /** This computer's master secret. It's never sent anywhere, and shown only as backup words. */
 struct Master {
     secret: u8[],
-}
+} with Eq
 
 /** Why an identity couldn't be made or used. */
 enum IdentityError {
@@ -67,19 +67,18 @@ const LABEL: string = "rapidkoi identity v1";
  * Returns this computer's master secret, making it the first time: 16
  * random bytes, saved owner-only and marked not yet backed up.
  *
+ * @param entropy the secure generator the secret comes from
  * @returns `Err(Store)` when the identity file can't be read or saved,
- *     `Err(Crypto)` when no random bytes could be had, and `Err(Broken)`
+ *     and `Err(Broken)`
  *     when the file is damaged or from a newer Rapidkoi. A broken file is
  *     left alone, because replacing it would make you a stranger to every
  *     app.
  */
-fun master(s: Store): Result<Master, IdentityError> {
+fun master(s: Store, entropy: Entropy): Result<Master, IdentityError> {
     match load(s, FILE, 4096).map_err(IdentityError.Store)? {
-        Some(bytes) => read(bytes),
-        None => {
-            let secret = random_bytes(SECRET_BYTES).map_err(
-                fun(e) = IdentityError.Crypto(e.message()),
-            )?;
+        .Some(bytes) => read(bytes),
+        .None => {
+            let secret = entropy.bytes(SECRET_BYTES);
             write(s, secret, Backup { backed_up: false, reminded: false })?;
             Ok(Master { secret: secret })
         }
@@ -96,8 +95,8 @@ fun master(s: Store): Result<Master, IdentityError> {
 fun existing(s: Store): Result<Option<Master>, IdentityError> = match load(s, FILE, 4096).map_err(
     IdentityError.Store,
 )? {
-    Some(bytes) => Ok(Some(read(bytes)?)),
-    None => Ok(None),
+    .Some(bytes) => Ok(Some(read(bytes)?)),
+    .None => Ok(None),
 };
 
 /**
@@ -110,14 +109,14 @@ fun existing(s: Store): Result<Option<Master>, IdentityError> = match load(s, FI
  */
 fun retire_old(s: Store): Result<bool, IdentityError> {
     let bytes = match load(s, FILE, 4096).map_err(IdentityError.Store)? {
-        Some(b) => b,
-        None => {
+        .Some(b) => b,
+        .None => {
             return Ok(false);
         }
     };
     let format = match decode(bytes, LIMITS) {
-        Ok(v) => v.get("format").and_then(fun(n: Value) = n.as_i64()),
-        Err(_) => None,
+        .Ok(v) => v.get("format").and_then(fun(n: Value) = n.as_i64()),
+        .Err(_) => None,
     };
     if format != Some(1) {
         return Ok(false);
@@ -138,8 +137,8 @@ fun retire_old(s: Store): Result<bool, IdentityError> {
 fun backup_of(s: Store): Result<Option<Backup>, IdentityError> = match load(s, FILE, 4096).map_err(
     IdentityError.Store,
 )? {
-    Some(bytes) => Ok(Some(file_of(bytes)?.1)),
-    None => Ok(None),
+    .Some(bytes) => Ok(Some(file_of(bytes)?.1)),
+    .None => Ok(None),
 };
 
 /**
@@ -148,7 +147,7 @@ fun backup_of(s: Store): Result<Option<Backup>, IdentityError> = match load(s, F
  * shows as the menu's reminder dot.
  */
 fun unbacked(s: Store): bool = match backup_of(s) {
-    Ok(Some(b)) => !b.backed_up,
+    .Ok(.Some(b)) => !b.backed_up,
     _ => false,
 };
 
@@ -158,8 +157,8 @@ fun unbacked(s: Store): bool = match backup_of(s) {
  *
  * @returns errors as `master`
  */
-fun note_backup(s: Store, b: Backup): Result<(), IdentityError> {
-    let m = master(s)?;
+fun note_backup(s: Store, entropy: Entropy, b: Backup): Result<(), IdentityError> {
+    let m = master(s, entropy)?;
     write(s, m.secret, b)
 }
 
@@ -242,9 +241,9 @@ fun user_label(key: u8[]): string = "User {hex(key).slice(0, 4)}";
 
 /** Returns a plain sentence for an identity error. */
 fun reason(e: IdentityError): string = match e {
-    Store(s) => "Rapidkoi couldn't keep your identity: {store_reason(s)}",
-    Crypto(why) => "Rapidkoi couldn't work out your key: {why}",
-    Broken(why) => "Rapidkoi couldn't read your identity ({why}); it left the file as it was",
+    .Store(s) => "Rapidkoi couldn't keep your identity: {store_reason(s)}",
+    .Crypto(why) => "Rapidkoi couldn't work out your key: {why}",
+    .Broken(why) => "Rapidkoi couldn't read your identity ({why}); it left the file as it was",
 };
 
 /** One app's 32-byte Ed25519 seed, derived with HKDF-SHA256 from the master secret and the app's identity. */
@@ -287,13 +286,13 @@ fun file_of(bytes: u8[]): Result<(Master, Backup), IdentityError> {
         return Err(IdentityError.Broken("it isn't Rapidkoi's identity file"));
     }
     let secret = match v.get("master") {
-        Some(Bytes(b)) if b.len == SECRET_BYTES => b,
+        .Some(.Bytes(b)) if b.len == SECRET_BYTES => b,
         _ => {
             return Err(IdentityError.Broken("its master secret isn't {SECRET_BYTES} bytes"));
         }
     };
     let flag = fun(name: string): bool = match v.get(name) {
-        Some(Bool(b)) => b,
+        .Some(.Bool(b)) => b,
         _ => false,
     };
     Ok(

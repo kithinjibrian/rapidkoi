@@ -1,29 +1,43 @@
 // Blobs in an app's database, end to end through `databases.call`:
 // keys committed with the rows, owners, reads checked by hash, lists, the
-// reserved table, limits, the size and Clear. Real SQLite and files, under
-// /tmp rather than test/tmp: every write syncs to disk several times, and on
-// a disk shared with the whole suite's processes each sync waited ~600 ms
-// (measured with strace), past the 10 s a test may take. /tmp is usually
-// memory, where a sync costs nothing; elsewhere these tests are only slower.
-import rapidkoi.data.databases { Call, Queried, path_for, call, size_of, clear };
+// reserved table, limits, the size and Clear. Real SQLite and files, in each
+// test's own folder, which stands in for the data folder.
+import rapidkoi.data.databases {
+    Call,
+    Queried,
+    name_for,
+    call as db_call,
+    size_of as db_size,
+    clear as db_clear,
+};
 import rapidkoi.data.blobs { folder_for };
-import rapidkoi.data.store { store_at };
+import rapidkoi.data.store { Store };
 import rapidkoi.guest.effectkinds { Query, BatchStep, Owner, BlobRead };
 import rapidkoi.guest.limits { MAX_ROWS, MAX_BLOB, MAX_BLOB_PIECE };
 import rapidkoi.window.tabs { failed_page };
 import cbor { Value };
-import support { t };
-import std.fs;
+import support { t, store_of, TestFs };
 import std.crypto { sha256 };
 
-fun db(name: string): string {
-    let path = path_for(
-        store_at("/tmp/rapidkoi-test-blobmap-{name}"),
-        failed_page("rapidkoi://localhost:8000", ""),
-    ).unwrap();
-    let _ = clear(path);
-    path
+/** An app's database in the test's folder: what each call goes through. */
+struct Db {
+    fs: Fs,
+    s: Store,
+    name: string,
 }
+
+/** The database of an app at `rapidkoi://localhost:8000`, in the test's folder. */
+fun db(dir: Dir, name: string): Db = Db {
+    fs: TestFs { root: dir },
+    s: store_of(dir),
+    name: name_for(failed_page("rapidkoi://localhost:8000", "")).unwrap(),
+};
+
+fun call(d: Db, c: Call): Queried = db_call(d.fs, d.s, d.name, c);
+
+fun clear(d: Db): Result<(), string> = db_clear(d.s, d.name);
+
+fun size_of(d: Db): i64 = db_size(d.fs, d.s, d.name);
 
 fun sql(s: string, params: Value[]): BatchStep = BatchStep.Statement(Query {
     sql: s,
@@ -38,14 +52,14 @@ fun set(key: string, bytes: u8[], owner: Option<(string, Value)>): BatchStep = B
 );
 
 /** A write's answer, or a panic with why it failed. */
-fun wrote(path: string, steps: BatchStep[]): Value = match call(path, Call.Write(steps)) {
-    Answer(v, _) => v,
-    Failed(why) => panic(why),
+fun wrote(path: Db, steps: BatchStep[]): Value = match call(path, Call.Write(steps)) {
+    .Answer(v, _) => v,
+    .Failed(why) => panic(why),
 };
 
 /** Why a call failed, or `""` when it didn't. */
 fun why(q: Queried): string = match q {
-    Failed(w) => w,
+    .Failed(w) => w,
     _ => "",
 };
 
@@ -57,26 +71,26 @@ fun read(key: string): Call = Call.BlobGet(BlobRead {
 });
 
 /** A blob's bytes, or `None` when the read failed. */
-fun bytes_of(path: string, key: string): Option<u8[]> = match call(path, read(key)) {
-    Answer(v, _) => match v.get("bytes") {
-        Some(Bytes(b)) => Some(b),
+fun bytes_of(path: Db, key: string): Option<u8[]> = match call(path, read(key)) {
+    .Answer(v, _) => match v.get("bytes") {
+        .Some(.Bytes(b)) => Some(b),
         _ => None,
     },
     _ => None,
 };
 
-fun files(path: string): i64 = match fs.list_dir(folder_for(path)) {
-    Ok(names) => names.len,
-    Err(_) => 0,
+fun files(dir: Dir, path: Db): i64 = match dir.list(folder_for(path.name)) {
+    .Ok(names) => names.len,
+    .Err(_) => 0,
 };
 
-fun notes(path: string) {
+fun notes(path: Db) {
     wrote(path, [sql("CREATE TABLE notes (id TEXT PRIMARY KEY, body TEXT, photo TEXT)", [])]);
 }
 
 @test
-fun a_blob_and_its_row_commit_together() {
-    let path = db("together");
+fun a_blob_and_its_row_commit_together(dir: Dir) {
+    let path = db(dir, "together");
     notes(path);
     let v = wrote(path, [
         set("photo-1", [1, 2, 3], Some(("notes", t("n1")))),
@@ -85,20 +99,20 @@ fun a_blob_and_its_row_commit_together() {
     // `changes` counts the app's steps only, never Rapidkoi's own.
     assert_eq(v.get("changes") == Some(Value.int(1)), true);
     match call(path, read("photo-1")) {
-        Answer(got, _) => {
+        .Answer(got, _) => {
             assert_eq(got.get("bytes") == Some(Value.Bytes([1, 2, 3])), true);
             assert_eq(got.get("size") == Some(Value.int(3)), true);
             assert_eq(got.get("hash") == Some(Value.Bytes(sha256([1, 2, 3]))), true);
         }
-        Failed(w) => panic(w),
+        .Failed(w) => panic(w),
     }
-    assert_eq(files(path), 1);
+    assert_eq(files(dir, path), 1);
     clear(path).unwrap();
 }
 
 @test
-fun a_failed_batch_keeps_neither_and_its_file_is_swept_later() {
-    let path = db("failed");
+fun a_failed_batch_keeps_neither_and_its_file_is_swept_later(dir: Dir) {
+    let path = db(dir, "failed");
     notes(path);
     let failed = call(
         path,
@@ -108,26 +122,26 @@ fun a_failed_batch_keeps_neither_and_its_file_is_swept_later() {
     assert_eq(bytes_of(path, "photo-1"), None);
     // The next write sweeps the file no key names.
     wrote(path, [set("other", [6], None)]);
-    assert_eq(files(path), 1);
+    assert_eq(files(dir, path), 1);
     clear(path).unwrap();
 }
 
 @test
-fun a_deleted_key_takes_its_file_unless_another_key_shares_it() {
-    let path = db("delete");
+fun a_deleted_key_takes_its_file_unless_another_key_shares_it(dir: Dir) {
+    let path = db(dir, "delete");
     wrote(path, [set("a", [1], None), set("b", [1], None), set("c", [2], None)]);
-    assert_eq(files(path), 2);
+    assert_eq(files(dir, path), 2);
     wrote(path, [BatchStep.BlobDelete("a"), BatchStep.BlobDelete("c")]);
     assert_eq((bytes_of(path, "a"), bytes_of(path, "b")), (None, Some([1])));
-    assert_eq(files(path), 1);
+    assert_eq(files(dir, path), 1);
     // Deleting a key that isn't there is nothing to do.
     wrote(path, [BatchStep.BlobDelete("missing")]);
     clear(path).unwrap();
 }
 
 @test
-fun a_blob_goes_with_its_owner_row() {
-    let path = db("owners");
+fun a_blob_goes_with_its_owner_row(dir: Dir) {
+    let path = db(dir, "owners");
     notes(path);
     wrote(path, [
         sql("INSERT INTO notes VALUES ('n1', '', 'p1'), ('n2', '', 'p2')", []),
@@ -142,8 +156,8 @@ fun a_blob_goes_with_its_owner_row() {
         path,
         Call.Read(Query { sql: "DELETE FROM notes WHERE id = 'n2'", params: [], max_rows: 1 }),
     ) {
-        Answer(_, tables) => tables,
-        Failed(why) => panic(why),
+        .Answer(_, tables) => tables,
+        .Failed(why) => panic(why),
     };
     assert_eq(bytes_of(path, "p2"), None);
     assert_eq(changed.any(fun(t: string) = t == "rapidkoi_blobs"), true);
@@ -151,8 +165,8 @@ fun a_blob_goes_with_its_owner_row() {
 }
 
 @test
-fun a_migration_in_one_batch_keeps_its_blobs() {
-    let path = db("migration");
+fun a_migration_in_one_batch_keeps_its_blobs(dir: Dir) {
+    let path = db(dir, "migration");
     notes(path);
     wrote(path, [
         sql("INSERT INTO notes VALUES ('n1', '', 'p1')", []),
@@ -176,8 +190,8 @@ fun a_migration_in_one_batch_keeps_its_blobs() {
 }
 
 @test
-fun a_changed_key_drops_its_blobs() {
-    let path = db("keys");
+fun a_changed_key_drops_its_blobs(dir: Dir) {
+    let path = db(dir, "keys");
     notes(path);
     wrote(path, [
         sql("INSERT INTO notes VALUES ('n1', '', 'p1')", []),
@@ -189,10 +203,10 @@ fun a_changed_key_drops_its_blobs() {
 }
 
 @test
-fun a_table_whose_key_changed_shape_keeps_its_blobs() {
+fun a_table_whose_key_changed_shape_keeps_its_blobs(dir: Dir) {
     // With a two-column key Rapidkoi can't tell which row owns a blob, and
     // losing data is worse than keeping it.
-    let path = db("shape");
+    let path = db(dir, "shape");
     notes(path);
     wrote(path, [
         sql("INSERT INTO notes VALUES ('n2', '', 'p2')", []),
@@ -208,8 +222,8 @@ fun a_table_whose_key_changed_shape_keeps_its_blobs() {
 }
 
 @test
-fun an_owner_must_be_a_table_with_a_one_column_key() {
-    let path = db("bad-owner");
+fun an_owner_must_be_a_table_with_a_one_column_key(dir: Dir) {
+    let path = db(dir, "bad-owner");
     wrote(path, [sql("CREATE TABLE pairs (a TEXT, b TEXT, PRIMARY KEY (a, b))", [])]);
     let must = "A blob's owner table must exist, with a primary key of one column";
     assert_eq(why(call(path, Call.Write([set("k", [1], Some(("pairs", t("x"))))]))), must);
@@ -224,8 +238,8 @@ fun an_owner_must_be_a_table_with_a_one_column_key() {
 }
 
 @test
-fun the_apps_sql_cant_touch_rapidkois_table() {
-    let path = db("reserved");
+fun the_apps_sql_cant_touch_rapidkois_table(dir: Dir) {
+    let path = db(dir, "reserved");
     wrote(path, [set("k", [1], None)]);
     let denied = "This app's SQL asked for something apps can't do";
     let sneak = fun(s: string) = why(
@@ -238,15 +252,15 @@ fun the_apps_sql_cant_touch_rapidkois_table() {
     // A write that changes blobs names only `rapidkoi_blobs` as changed, so
     // `data.queries` knows to refresh the app's pictures.
     match call(path, Call.Write([set("k2", [2], None)])) {
-        Answer(_, tables) => assert_eq(tables, ["rapidkoi_blobs"]),
-        Failed(w) => panic(w),
+        .Answer(_, tables) => assert_eq(tables, ["rapidkoi_blobs"]),
+        .Failed(w) => panic(w),
     }
     clear(path).unwrap();
 }
 
 @test
-fun a_table_renamed_into_rapidkois_name_is_never_adopted() {
-    let path = db("impostor");
+fun a_table_renamed_into_rapidkois_name_is_never_adopted(dir: Dir) {
+    let path = db(dir, "impostor");
     wrote(path, [sql("CREATE TABLE mine (x)", []), sql("INSERT INTO mine VALUES (1)", [])]);
     wrote(path, [sql("ALTER TABLE mine RENAME TO rapidkoi_blobs", [])]);
     let not_ours = "This app's database has a table Rapidkoi uses for its own";
@@ -257,21 +271,21 @@ fun a_table_renamed_into_rapidkois_name_is_never_adopted() {
 }
 
 @test
-fun reads_in_pieces_are_checked_by_hash() {
-    let path = db("pieces");
+fun reads_in_pieces_are_checked_by_hash(dir: Dir) {
+    let path = db(dir, "pieces");
     wrote(path, [set("k", [1, 2, 3, 4, 5], None)]);
     let first = match call(path, Call.BlobGet(BlobRead { key: "k", from: 0, len: 2, hash: None })) {
-        Answer(v, _) => v,
-        Failed(w) => panic(w),
+        .Answer(v, _) => v,
+        .Failed(w) => panic(w),
     };
     let hash = match first.get("hash") {
-        Some(Bytes(h)) => h,
+        .Some(.Bytes(h)) => h,
         _ => panic("no hash"),
     };
     let next = Call.BlobGet(BlobRead { key: "k", from: 2, len: 2, hash: Some(hash) });
     match call(path, next) {
-        Answer(v, _) => assert_eq(v.get("bytes") == Some(Value.Bytes([3, 4])), true),
-        Failed(w) => panic(w),
+        .Answer(v, _) => assert_eq(v.get("bytes") == Some(Value.Bytes([3, 4])), true),
+        .Failed(w) => panic(w),
     }
     wrote(path, [set("k", [9, 9, 9, 9, 9], None)]);
     assert_eq(why(call(path, next)), "This blob changed while it was being read");
@@ -284,11 +298,11 @@ fun reads_in_pieces_are_checked_by_hash() {
 }
 
 @test
-fun a_list_gives_keys_by_prefix() {
-    let path = db("list");
+fun a_list_gives_keys_by_prefix(dir: Dir) {
+    let path = db(dir, "list");
     match call(path, Call.BlobList("")) {
-        Answer(v, _) => assert_eq(v.get("blobs") == Some(Value.Array([])), true),
-        Failed(w) => panic(w),
+        .Answer(v, _) => assert_eq(v.get("blobs") == Some(Value.Array([])), true),
+        .Failed(w) => panic(w),
     }
     notes(path);
     wrote(path, [
@@ -298,9 +312,9 @@ fun a_list_gives_keys_by_prefix() {
         set("avatar", [1], None),
     ]);
     match call(path, Call.BlobList("photo-")) {
-        Answer(v, _) => {
+        .Answer(v, _) => {
             let found = match v.get("blobs") {
-                Some(Array(xs)) => xs,
+                .Some(.Array(xs)) => xs,
                 _ => [],
             };
             assert_eq(found.len, 2);
@@ -312,14 +326,14 @@ fun a_list_gives_keys_by_prefix() {
             );
             assert_eq(v.get("cut") == Some(Value.int(0)), true);
         }
-        Failed(w) => panic(w),
+        .Failed(w) => panic(w),
     }
     clear(path).unwrap();
 }
 
 @test
-fun a_blob_over_the_limit_fails_its_batch() {
-    let path = db("limits");
+fun a_blob_over_the_limit_fails_its_batch(dir: Dir) {
+    let path = db(dir, "limits");
     notes(path);
     let big: u8[] = [0; MAX_BLOB + 1];
     let failed = call(
@@ -331,33 +345,33 @@ fun a_blob_over_the_limit_fails_its_batch() {
         path,
         Call.Read(Query { sql: "SELECT count(*) FROM notes", params: [], max_rows: 1 }),
     ) {
-        Answer(v, _) => assert_eq(
+        .Answer(v, _) => assert_eq(
             v.get("rows") == Some(Value.Array([Value.Array([Value.int(0)])])),
             true,
         ),
-        Failed(w) => panic(w),
+        .Failed(w) => panic(w),
     }
     clear(path).unwrap();
 }
 
 @test
-fun the_size_counts_blobs_and_clear_removes_them() {
-    let path = db("size");
+fun the_size_counts_blobs_and_clear_removes_them(dir: Dir) {
+    let path = db(dir, "size");
     wrote(path, [sql("CREATE TABLE t (x)", [])]);
     let before = size_of(path);
     let blob: u8[] = [7; 100_000];
     wrote(path, [set("k", blob, None)]);
     assert_eq(size_of(path) >= before + 100_000, true);
     clear(path).unwrap();
-    assert_eq(fs.exists(folder_for(path)), false);
+    assert_eq(dir.exists(folder_for(path.name)), false);
     assert_eq(size_of(path), 0);
 }
 
 @test
-fun an_opened_file_s_blob_is_given_an_owner_later() {
+fun an_opened_file_s_blob_is_given_an_owner_later(dir: Dir) {
     // A file the person opens becomes a blob with no owner, and gets one when
     // its note is saved.
-    let path = db("own");
+    let path = db(dir, "own");
     notes(path);
     wrote(path, [set("photo", [1, 2], None)]);
     wrote(path, [

@@ -8,7 +8,7 @@ import rapidkoi.window.actions { Msg, TabAction };
 import rapidkoi.window.tabs { AppPage, Tab, open_module };
 import kivuli.testing { click, is_disabled, pick, texts };
 import wasmtime { Engine, Module };
-import support { echo, crashing };
+import support { echo, crashing, stand_in };
 import kivuli { View };
 import cbor;
 import rapidkoi.ui.render;
@@ -23,14 +23,14 @@ fun app(engine: Engine, name: string): AppPage = open_module(
 /** A window with two echo apps open and a notice showing. */
 fun busy(): Model {
     let engine = Engine.new();
-    let m = with_pages(engine, [app(engine, "a"), app(engine, "b")]);
+    let m = with_pages(stand_in(), engine, [app(engine, "a"), app(engine, "b")]);
     Model { notice: Some(Notice { short: "Something happened", full: "Something happened" }), ..m }
 }
 
 @test
 fun a_fresh_window_shows_only_the_new_tab() {
     // The empty tab runs the built-in New tab app, whose screen is the page.
-    let (m, _) = start(["main"], None);
+    let (m, _) = start(["main"], stand_in(), None);
     // With nothing remembered it draws only its wordmark, a picture with no text.
     let page = texts(newtab_view(m));
     // The frame's only other texts are its cards', which are built even while
@@ -98,8 +98,8 @@ fun the_menu_works_on_home_and_on_apps() {
 
 /** Whether a view is a scrolled area, under its modifiers. */
 fun scrolled<M>(v: View<M>): bool = match v {
-    Styled(inner, _) => scrolled(inner),
-    Scroll(_, _) => true,
+    .Styled(inner, _) => scrolled(inner),
+    .Scroll(_, _) => true,
     _ => false,
 };
 
@@ -111,7 +111,7 @@ fun a_running_app_gets_the_area_and_rapidkoi_s_own_screens_scroll() {
     assert_eq(scrolled(layout.content_area(running)), false);
     let engine = Engine.new();
     let broken = Module.from_text(engine, crashing()).unwrap();
-    let m = with_pages(engine, [open_module("x", "x.wasm", engine, broken)]);
+    let m = with_pages(stand_in(), engine, [open_module("x", "x.wasm", engine, broken)]);
     let (stopped, _) = update(m, Msg.Tab(0, render.Msg.Event(cbor.Value.Text("add"), None)));
     assert_eq(scrolled(layout.content_area(stopped)), true);
 }

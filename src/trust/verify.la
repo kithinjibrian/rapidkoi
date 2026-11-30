@@ -16,7 +16,6 @@
  * doesn't run apps.
  */
 import std.crypto { sha256, equal };
-import std.time;
 import trust.index {
     Version,
     IndexError,
@@ -37,7 +36,7 @@ enum Standing {
     Trusted,
     /** A signed file whose key isn't trusted for the host it names. */
     NotConfirmed,
-}
+} with Eq
 
 /** What Rapidkoi knows about a signed app's publisher, for the marker and About. */
 struct Trust {
@@ -55,7 +54,7 @@ struct Trust {
     since: i64,
     /** The key first trusted for this app, kept through signed rotations, which says who the app is; an untrusted file's own key. */
     origin: u8[],
-}
+} with Eq
 
 /** A key change no signed trail explains: what the person is asked about. */
 struct Change {
@@ -65,7 +64,7 @@ struct Change {
     old: u8[],
     /** The key the site has now. */
     new: u8[],
-}
+} with Eq
 
 /** Why a site couldn't be verified. */
 enum VerifyError {
@@ -119,7 +118,7 @@ struct Identity {
     name: Option<string>,
     /** Whether its address opens this app when the host has several. */
     default: bool,
-}
+} with Eq
 
 /** The identities Rapidkoi trusts. Its fields are `Ref`s, so every copy shares the same ones. */
 struct Keyring {
@@ -137,7 +136,7 @@ struct Verified {
     opened: Opened,
     /** Who signed it. */
     trust: Trust,
-}
+} with Eq
 
 /** Where a site keeps Rapidkoi's files. */
 const SITE: string = "/.well-known/rapidkoi";
@@ -173,7 +172,7 @@ struct Record {
     from: Option<Identity>,
     /** The identity to trust now: its key and the sequence reached. */
     now: Identity,
-}
+} with Eq
 
 /**
  * Verifies a site and returns its current build, recording what it trusts
@@ -181,14 +180,16 @@ struct Record {
  *
  * @param host the address's host, with its port, such as `localhost:8000`
  * @param get fetches a path on the site, as (status, body), or says why it couldn't
+ * @param now the time, in milliseconds since 1970: when a key first used is trusted since
  * @returns the build and its trust, or the first check that failed
  */
 fun verify_site(
     ring: Keyring,
     host: string,
     get: fun(string): Result<(i64, u8[]), string>,
+    now: i64,
 ): Result<Verified, VerifyError> {
-    let (v, r) = check_site(known_for(ring, host), host, get)?;
+    let (v, r) = check_site(known_for(ring, host), host, get, now)?;
     record(ring, r);
     Ok(v)
 }
@@ -214,13 +215,15 @@ fun record(ring: Keyring, r: Record) = remember(ring, r.from, r.now);
  * Safe to run in a background task.
  *
  * @param known_all the identities trusted for `host`, from `known_for`; any for other hosts are ignored
+ * @param now the time, in milliseconds since 1970: when a key first used is trusted since
  * @returns the build, its trust and what to record, or the first check that failed
  */
 fun check_site(
     known_all: Identity[],
     host: string,
     get: fun(string): Result<(i64, u8[]), string>,
-): Result<(Verified, Record), VerifyError> = check_site_at(known_all, host, get, None);
+    now: i64,
+): Result<(Verified, Record), VerifyError> = check_site_at(known_all, host, get, None, now);
 
 /**
  * Verifies a site as `check_site` does, but opens the version a link
@@ -229,6 +232,7 @@ fun check_site(
  * the current one.
  *
  * @param wanted the link's version, if it names one
+ * @param now the time, in milliseconds since 1970: when a key first used is trusted since
  * @returns the build, its trust and what to record, or the first check that failed
  */
 fun check_site_at(
@@ -236,11 +240,12 @@ fun check_site_at(
     host: string,
     get: fun(string): Result<(i64, u8[]), string>,
     wanted: Option<string>,
+    now: i64,
 ): Result<(Verified, Record), VerifyError> {
     // First, the key file.
     let fetched = get("{SITE}/key");
     let kf_bytes = match fetched {
-        Ok((404, _)) => {
+        .Ok((404, _)) => {
             return Err(VerifyError.Unsigned);
         }
         _ => body("key file", fetched)?,
@@ -254,8 +259,8 @@ fun check_site_at(
     // one whose key a trail of signed rotations leads from. On first use
     // there is none.
     let from = match first(known, fun(k: Identity) = equal(k.key, kf.key)) {
-        Some(k) => Some(k),
-        None => first(known, fun(k: Identity) = follow(k.key, kf).is_ok()),
+        .Some(k) => Some(k),
+        .None => first(known, fun(k: Identity) = follow(k.key, kf).is_ok()),
     };
     if known.len > 0 && from.is_none() {
         return Err(VerifyError.Unapproved(Change { host: host, old: known[0].key, new: kf.key }));
@@ -272,12 +277,12 @@ fun check_site_at(
         fun(w: string) = first(ix.versions, fun(v: Version) = v.version == w),
     );
     let v = match listed {
-        Some(v) => v,
-        None => first(ix.versions, fun(v: Version) = v.version == ix.current).ok_or(
+        .Some(v) => v,
+        .None => first(ix.versions, fun(v: Version) = v.version == ix.current).ok_or(
             VerifyError.NoCurrent(ix.current),
         )?,
     };
-    if let Some(why) = v.withdrawn {
+    if let .Some(why) = v.withdrawn {
         return Err(VerifyError.Withdrawn(v.version, why));
     }
     // Last, the build the index names.
@@ -305,14 +310,14 @@ fun check_site_at(
             key: key,
             sequence: ix.sequence,
             separate: separate,
-            since: from.map(fun(k: Identity) = k.since).unwrap_or(time.now_ms()),
+            since: from.map(fun(k: Identity) = k.since).unwrap_or(now),
             // A rotation keeps who the app is; a first use starts it here.
             origin: from.map(fun(k: Identity) = k.origin).unwrap_or(key),
             // A name already kept, which may be one the person gave, wins
             // over the build's own.
             name: match from.and_then(fun(k: Identity) = k.name) {
-                Some(n) => Some(n),
-                None => named(opened.bundle.manifest.name),
+                .Some(n) => Some(n),
+                .None => named(opened.bundle.manifest.name),
             },
             default: from.map(fun(k: Identity) = k.default).unwrap_or(false),
         },
@@ -338,9 +343,10 @@ fun check_site_at(
 
 /**
  * Trusts a site's new key as a separate app, under the name the person
- * gave it. The old key stays trusted too, as another app.
+ * gave it, from `now` (milliseconds since 1970). The old key stays trusted
+ * too, as another app.
  */
-fun separate(ring: Keyring, c: Change, name: string) {
+fun separate(ring: Keyring, c: Change, name: string, now: i64) {
     ring.known.update(fun(all: Identity[]) {
         let mut next = all;
         next.push(Identity {
@@ -348,7 +354,7 @@ fun separate(ring: Keyring, c: Change, name: string) {
             key: c.new,
             sequence: 0,
             separate: true,
-            since: time.now_ms(),
+            since: now,
             origin: c.new,
             name: Some(name),
             default: false,
@@ -380,19 +386,19 @@ fun standing_of(ring: Keyring, s: Signed): Trust {
 
 /** Returns a plain sentence for a verify error. */
 fun reason(e: VerifyError): string = match e {
-    Unsigned => "The site has no key: it isn't signed",
-    Fetch(what, why) => "The app's {what} couldn't be fetched ({why})",
-    Index(i) => index_reason(i),
-    WrongHost(found, wanted) => "The app's key file is for {found}, not {wanted}",
-    Unapproved(c) => "{c.host} is now signed by a different key",
-    Older(got, seen) => "The site sent an older index than one already seen (sequence {got}, after {seen})",
-    NoCurrent(v) => "The app's index names {v} as current but doesn't list it",
-    Withdrawn(v, why) => "Version {v} was withdrawn by its publisher: {why}",
-    Size => "The app's build isn't the size its index says",
-    Hash => "The app's build doesn't match its index's hash",
-    Build(b) => bundle_reason(b),
-    BuildKey => "The app's build isn't signed by its site's key",
-    BuildHost(h) => "The app's build is for {h}, not this site",
+    .Unsigned => "The site has no key: it isn't signed",
+    .Fetch(what, why) => "The app's {what} couldn't be fetched ({why})",
+    .Index(i) => index_reason(i),
+    .WrongHost(found, wanted) => "The app's key file is for {found}, not {wanted}",
+    .Unapproved(c) => "{c.host} is now signed by a different key",
+    .Older(got, seen) => "The site sent an older index than one already seen (sequence {got}, after {seen})",
+    .NoCurrent(v) => "The app's index names {v} as current but doesn't list it",
+    .Withdrawn(v, why) => "Version {v} was withdrawn by its publisher: {why}",
+    .Size => "The app's build isn't the size its index says",
+    .Hash => "The app's build doesn't match its index's hash",
+    .Build(b) => bundle_reason(b),
+    .BuildKey => "The app's build isn't signed by its site's key",
+    .BuildHost(h) => "The app's build is for {h}, not this site",
 };
 
 /** An app's own name, kept with its identity only when it has 1 to 64 characters, as the trust file requires. */
@@ -406,7 +412,7 @@ fun named(name: string): Option<string> = if name != "" && name.char_count() <= 
 fun remember(ring: Keyring, from: Option<Identity>, now: Identity) {
     // The same key, sequence, separateness and name changes nothing, so
     // no save is due.
-    if let Some(f) = from {
+    if let .Some(f) = from {
         if f.host == now.host && equal(
             f.key,
             now.key,
@@ -415,7 +421,7 @@ fun remember(ring: Keyring, from: Option<Identity>, now: Identity) {
         }
     }
     ring.count.update(fun(n: i64) = n + 1);
-    if let Some(f) = from {
+    if let .Some(f) = from {
         if !equal(f.key, now.key) {
             ring.moved.update(fun(all: (string, u8[], u8[])[]) {
                 let mut next = all;
@@ -428,8 +434,8 @@ fun remember(ring: Keyring, from: Option<Identity>, now: Identity) {
         let mut next: Identity[] = [];
         for k of all {
             let replaced = match from {
-                Some(f) => k.host == f.host && equal(k.key, f.key) && k.separate == f.separate,
-                None => false,
+                .Some(f) => k.host == f.host && equal(k.key, f.key) && k.separate == f.separate,
+                .None => false,
             };
             if !replaced {
                 next.push(k);
@@ -442,9 +448,9 @@ fun remember(ring: Keyring, from: Option<Identity>, now: Identity) {
 
 /** A 200 response's body, or why not. */
 fun body(what: string, r: Result<(i64, u8[]), string>): Result<u8[], VerifyError> = match r {
-    Ok((200, b)) => Ok(b),
-    Ok((status, _)) => Err(VerifyError.Fetch(what, "the server answered {status}")),
-    Err(why) => Err(VerifyError.Fetch(what, why)),
+    .Ok((200, b)) => Ok(b),
+    .Ok((status, _)) => Err(VerifyError.Fetch(what, "the server answered {status}")),
+    .Err(why) => Err(VerifyError.Fetch(what, why)),
 };
 
 fun first<T>(xs: T[], f: fun(T): bool): Option<T> {

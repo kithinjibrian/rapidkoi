@@ -23,7 +23,7 @@ struct Request {
     headers: (string, string)[],
     /** The body, at most `MAX_BODY_UP` bytes. */
     body: u8[],
-}
+} with Eq
 
 /** What one app may reach. */
 struct Allowed {
@@ -65,7 +65,7 @@ enum NetworkError {
     NoAddress(string),
     /** The name couldn't be looked up: the name, the resolver's reason. */
     Lookup(string, string),
-}
+} with Eq
 
 /** What came back for one request, answered to the app. */
 enum Reply {
@@ -73,7 +73,7 @@ enum Reply {
     Got(i64, Map<string, string>, u8[]),
     /** It wasn't sent, or didn't come back: the sentence the app gets. */
     Failed(string),
-}
+} with Eq
 
 /**
  * Checks a server a manifest declares: a host name with at least one dot,
@@ -83,7 +83,7 @@ enum Reply {
  * @returns `Ok`, or a sentence saying why not
  */
 fun check_server(name: string): Result<(), string> = match parse("https://{name}") {
-    Ok(a) if shown(a) == name || "{shown(a)}:443" == name => Ok(()),
+    .Ok(a) if shown(a) == name || "{shown(a)}:443" == name => Ok(()),
     _ => Err("\"{name}\" isn't a server name (like api.example.com)"),
 };
 
@@ -122,14 +122,14 @@ fun check_request(r: Request, a: Allowed): Result<Request, NetworkError> {
         return Err(NetworkError.BadUrl);
     }
     let at = match parse("{scheme}://{server}") {
-        Ok(at) => at,
-        Err(NotSecure(_)) => {
+        .Ok(at) => at,
+        .Err(.NotSecure(_)) => {
             return Err(NetworkError.NotHttps);
         }
-        Err(IpAddress(_)) => {
+        .Err(.IpAddress(_)) => {
             return Err(NetworkError.IpAddress);
         }
-        Err(_) => {
+        .Err(_) => {
             return Err(NetworkError.BadUrl);
         }
     };
@@ -197,19 +197,19 @@ fun url_text(s: string): bool {
 
 /** Returns a plain sentence for a refused request, naming the app. */
 fun reason(e: NetworkError, app: string): string = match e {
-    NotListed(h) => "{h} isn't one of {app}'s servers",
-    Off(h) => "You turned off {h} for {app}",
-    Local => "Apps from the internet can't reach this computer",
-    NotHttps => "Requests to other computers use HTTPS",
-    IpAddress => "Requests go to a server's name, not its IP address",
-    BadUrl => "That isn't a web address",
-    BadMethod(m) => "Requests can't use {m}",
-    BadHeader(h) => "Requests can't set {h}",
-    TooLarge => "A request's body is at most 1 MB",
-    TooMany => "Too many requests at once; try again",
-    PointsLocal(h) => "{h} points to this computer or your local network, so Rapidkoi won't connect to it",
-    NoAddress(h) => "{h} has no address",
-    Lookup(h, why) => "Couldn't look up {h}: {why}",
+    .NotListed(h) => "{h} isn't one of {app}'s servers",
+    .Off(h) => "You turned off {h} for {app}",
+    .Local => "Apps from the internet can't reach this computer",
+    .NotHttps => "Requests to other computers use HTTPS",
+    .IpAddress => "Requests go to a server's name, not its IP address",
+    .BadUrl => "That isn't a web address",
+    .BadMethod(m) => "Requests can't use {m}",
+    .BadHeader(h) => "Requests can't set {h}",
+    .TooLarge => "A request's body is at most 1 MB",
+    .TooMany => "Too many requests at once; try again",
+    .PointsLocal(h) => "{h} points to this computer or your local network, so Rapidkoi won't connect to it",
+    .NoAddress(h) => "{h} has no address",
+    .Lookup(h, why) => "Couldn't look up {h}: {why}",
 };
 
 /**
@@ -240,15 +240,15 @@ fun check_addresses(host: string, addresses: string[]): Result<string[], Network
  * an address counts as local, so it's refused rather than guessed.
  */
 fun local_address(ip: string): bool {
-    if let Some(v) = ipv4(ip) {
+    if let .Some(v) = ipv4(ip) {
         return local_v4(v);
     }
     // A zone (`fe80::1%eth0`) only follows a link-local address, so the
     // address before it is enough to judge.
     let bare = ip.split("%")[0];
     match ipv6(bare) {
-        Some(g) => local_v6(g),
-        None => true,
+        .Some(g) => local_v6(g),
+        .None => true,
     }
 }
 

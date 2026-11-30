@@ -11,7 +11,17 @@
  */
 import kivuli { Cmd };
 import std.crypto { equal };
-import trust.verify { Keyring, Trust, Identity, Standing, known_for, check_site_at };
+import trust.verify {
+    Keyring,
+    Trust,
+    Identity,
+    Standing,
+    known_for,
+    check_site_at,
+    keyring_of,
+    identities,
+};
+import net.dialing { Network };
 import bundles.loader { Checked, Origin, checked_file, checked_bytes, vetted };
 import data.kept { kept_for, has, files, read_meta, size_of, remove, reason as kept_reason };
 import data.databases;
@@ -34,18 +44,23 @@ import window.actions { Msg, Confirm };
  */
 fun open_info(m: Model, path: string, origin: Option<u8[]>): (Model, Cmd<Msg>) {
     let a = match m.apps.items.iter().find(fun(y: App) = same(y, path, origin)) {
-        Some(a) => a,
-        None => {
+        .Some(a) => a,
+        .None => {
             return (m, Cmd.none());
         }
     };
     let page = page_for(m.ring, a);
     let held = m.store;
-    let ring = m.ring;
+    // The task gets a copy of whom you trust, not the keyring, so looking
+    // at an app can never change it.
+    let ids = identities(m.ring);
+    let (fs, reach) = (m.world.fs, m.network);
+    // The page holds a program, which stays with the window: the task gets its trust.
+    let before = page.trust;
     (
         Model { info: Some(Info { app: a, page: page, ready: false, at: InfoPage.Main }), ..m },
-        Cmd.task(
-            fun(): Facts = read_facts(held, ring, a, page),
+        Cmd.task<Facts>(
+            fun(): Facts = read_facts(fs, reach, held, ids, a, before),
             fun(f: Facts) = Msg.InfoRead(path, origin, f),
         ),
     )
@@ -56,7 +71,7 @@ fun open_info(m: Model, path: string, origin: Option<u8[]>): (Model, Cmd<Msg>) {
  * answer for another is dropped.
  */
 fun arrived(m: Model, path: string, origin: Option<u8[]>, f: Facts): Model = match m.info {
-    Some(i) if same(i.app, path, origin) => Model {
+    .Some(i) if same(i.app, path, origin) => Model {
         info: Some(Info { page: with_facts(i.page, f), ready: true, ..i }),
         ..m,
     },
@@ -65,8 +80,8 @@ fun arrived(m: Model, path: string, origin: Option<u8[]>, f: Facts): Model = mat
 
 /** Shows `page` in App info's right column. */
 fun went(m: Model, page: InfoPage): Model = match m.info {
-    Some(i) => Model { info: Some(Info { at: page, ..i }), ..m },
-    None => m,
+    .Some(i) => Model { info: Some(Info { at: page, ..i }), ..m },
+    .None => m,
 };
 
 /** Closes App info, and its Forget question with it. */
@@ -78,7 +93,7 @@ fun close_info(m: Model): Model = Model {
 
 /** Pins App info's app at the dock's end (`on`) or unpins it. */
 fun pinned(m: Model, on: bool): Model = match m.info {
-    Some(i) => {
+    .Some(i) => {
         let origin = i.app.origin;
         if on && !is_pinned(m, i.app.path, origin) {
             let mut more = m.pinned;
@@ -95,7 +110,7 @@ fun pinned(m: Model, on: bool): Model = match m.info {
             m
         }
     }
-    None => m,
+    .None => m,
 };
 
 /**
@@ -107,8 +122,8 @@ fun pinned(m: Model, on: bool): Model = match m.info {
  */
 fun forget_info(m: Model): Model {
     let i = match m.info {
-        Some(i) => i,
-        None => {
+        .Some(i) => i,
+        .None => {
             return Model { confirm: None, ..m };
         }
     };
@@ -133,23 +148,23 @@ fun forget_info(m: Model): Model {
  * why, when it couldn't.
  */
 fun copy_removed_of(m: Model, a: AppPage): Option<string> = match (m.store, a.trust) {
-    (Some(s), Some(t)) => match remove(kept_for(s, t.host, t.origin)) {
-        Ok(()) => None,
-        Err(e) => Some(kept_reason(e)),
+    (.Some(s), .Some(t)) => match remove(kept_for(s, t.host, t.origin)) {
+        .Ok(()) => None,
+        .Err(e) => Some(kept_reason(e)),
     },
     _ => None,
 };
 
 /** Removes app page `a`'s database. Returns why, when it couldn't. */
 fun data_cleared_of(m: Model, a: AppPage): Option<string> = match m.store {
-    Some(s) => match databases.path_for(s, a) {
-        Some(path) => match databases.clear(path) {
-            Ok(()) => None,
-            Err(why) => Some(why),
+    .Some(s) => match databases.name_for(a) {
+        .Some(name) => match databases.clear(s, name) {
+            .Ok(()) => None,
+            .Err(why) => Some(why),
         },
-        None => None,
+        .None => None,
     },
-    None => None,
+    .None => None,
 };
 
 /**
@@ -165,14 +180,16 @@ fun page_for(ring: Keyring, a: App): AppPage = AppPage {
 
 /** An app's host: as your apps keep it, or else its address's for a signed app. */
 fun host_of(a: App): Option<string> = match (a.host, a.origin) {
-    (Some(h), _) => Some(h),
-    (None, Some(_)) if is_address(a.path) => parse(a.path).ok().map(shown),
+    (.Some(h), _) => Some(h),
+    (.None, .Some(_)) if is_address(a.path) => parse(a.path).ok().map(shown),
     _ => None,
 };
 
 /** An app's trust as the keyring has it: the identity with its first key, trusted. */
 fun trusted(ring: Keyring, a: App): Option<Trust> = match (host_of(a), a.origin) {
-    (Some(h), Some(o)) => known_for(ring, h).iter().find(fun(k: Identity) = equal(k.origin, o)).map(
+    (.Some(h), .Some(o)) => known_for(ring, h).iter().find(
+        fun(k: Identity) = equal(k.origin, o),
+    ).map(
         fun(k: Identity) = Trust {
             host: h,
             key: k.key,
@@ -190,8 +207,8 @@ fun trusted(ring: Keyring, a: App): Option<Trust> = match (host_of(a), a.origin)
 fun with_facts(p: AppPage, f: Facts): AppPage = AppPage {
     manifest: f.manifest,
     trust: match f.trust {
-        Some(t) => Some(t),
-        None => p.trust,
+        .Some(t) => Some(t),
+        .None => p.trust,
     },
     cached: f.cached,
     data_size: f.data,
@@ -204,25 +221,42 @@ fun with_facts(p: AppPage, f: Facts): AppPage = AppPage {
  * Settings' bundle, a local file, or a signed app's kept copy; and its
  * database's size. Other built-in apps give no manifest. It reads the
  * disk, so run it in a task.
+ *
+ * @param ids whom you trust, a copy: what's read is never recorded
+ * @param before the app's trust as App info started, kept when nothing read gives one
  */
-fun read_facts(held: Option<Store>, ring: Keyring, a: App, page: AppPage): Facts {
+fun read_facts(
+    fs: Fs,
+    reach: Network,
+    held: Option<Store>,
+    ids: Identity[],
+    a: App,
+    before: Option<Trust>,
+): Facts {
+    let ring = keyring_of(ids);
     let mut f = no_facts();
     if a.path == settings_app.SETTINGS_KEY {
         f = from_checked(
             checked_bytes(ring, "settings.rkb", settings_app.BUNDLE, Origin.BuiltIn).ok(),
         );
     } else if !is_address(a.path) && !a.path.starts_with("builtin:") {
-        f = from_checked(checked_file(ring, a.path).ok());
+        f = from_checked(checked_file(fs, reach, ring, a.path).ok());
     } else {
         match (held, host_of(a), a.origin) {
-            (Some(s), Some(h), Some(o)) => {
+            (.Some(s), .Some(h), .Some(o)) => {
                 let k = kept_for(s, h, o);
                 if has(k) {
                     // It's checked as a site is, but the result isn't
                     // recorded, so looking at an app never changes whom you
                     // trust.
                     f = from_checked(
-                        check_site_at(known_for(ring, h), h, files(k), None).ok().and_then(
+                        check_site_at(
+                            known_for(ring, h),
+                            h,
+                            files(k),
+                            None,
+                            reach.clock.now_ms(),
+                        ).ok().and_then(
                             fun(vr) = vetted(vr.0.opened, Some(vr.0.trust), Origin.External).ok(),
                         ),
                     );
@@ -243,26 +277,27 @@ fun read_facts(held: Option<Store>, ring: Keyring, a: App, page: AppPage): Facts
         }
     }
     let trust = match f.trust {
-        Some(t) => Some(t),
-        None => page.trust,
+        .Some(t) => Some(t),
+        .None => before,
     };
     let data = match held {
-        Some(s) => databases.path_for(s, AppPage { trust: trust, ..page }).map(
-            fun(path: string) = databases.size_of(path),
-        ),
-        None => None,
+        .Some(s) => databases.name_for(AppPage {
+            trust: trust,
+            ..failed(a.face.name, a.path, ""),
+        }).map(fun(name: string) = databases.size_of(fs, s, name)),
+        .None => None,
     };
     Facts { data: data, ..f }
 }
 
 /** A checked app's manifest and trust. */
 fun from_checked(c: Option<Checked>): Facts = match c {
-    Some(x) => Facts { manifest: x.manifest, trust: x.trust, ..no_facts() },
-    None => no_facts(),
+    .Some(x) => Facts { manifest: x.manifest, trust: x.trust, ..no_facts() },
+    .None => no_facts(),
 };
 
 /** Whether pin `p` is app `a`'s; a pin or app with no first key matches any at the path. */
 fun same_pin(p: Pin, a: App): bool = p.path == a.path && match (p.origin, a.origin) {
-    (Some(x), Some(y)) => equal(x, y),
+    (.Some(x), .Some(y)) => equal(x, y),
     _ => true,
 };

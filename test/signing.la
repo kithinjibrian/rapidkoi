@@ -8,8 +8,8 @@ import std.crypto { ed25519_keypair, sha256 };
 import cbor { Value, Entry, Limits, decode, encode };
 import support { png };
 
-fun key(host: string): SecretKey {
-    let (secret, pk) = ed25519_keypair().unwrap();
+fun key(entropy: Entropy, host: string): SecretKey {
+    let (secret, pk) = ed25519_keypair(entropy).unwrap();
     SecretKey { host: host, secret: secret, public_key: pk }
 }
 
@@ -33,8 +33,8 @@ fun sample(): Bundle = Bundle {
 };
 
 fun why(bytes: u8[]): string = match read_any(bytes) {
-    Err(e) => reason(e),
-    Ok(_) => "ok",
+    .Err(e) => reason(e),
+    .Ok(_) => "ok",
 };
 
 /** The signed bundle's CBOR map with one top-level field replaced. */
@@ -51,19 +51,19 @@ fun field(bytes: u8[], name: string): Value = decode(bytes, Limits.default()).un
 ).unwrap();
 
 @test
-fun a_signed_bundle_round_trips() {
-    let k = key("notes.acme.com");
+fun a_signed_bundle_round_trips(entropy: Entropy) {
+    let k = key(entropy, "notes.acme.com");
     let bytes = write_signed(sample(), k).unwrap();
     let o = read_any(bytes).unwrap();
     assert_eq(o.bundle.manifest == sample().manifest, true);
     assert_eq(o.bundle.module, sample().module);
     match o.signed {
-        Some(s) => {
+        .Some(s) => {
             assert_eq(s.host, "notes.acme.com");
             assert_eq(s.key, k.public_key);
             assert_eq(s.hash, sha256(bytes));
         }
-        None => panic("expected a signed bundle"),
+        .None => panic("expected a signed bundle"),
     }
 }
 
@@ -74,20 +74,20 @@ fun format_1_still_reads_unsigned() {
 }
 
 @test
-fun permissions_are_signed_with_the_manifest() {
+fun permissions_are_signed_with_the_manifest(entropy: Entropy) {
     // A changed permission changes a byte of the manifest, so it breaks the
     // signature like any other change.
     let declared = Bundle {
         manifest: Manifest { permissions: ["read_pins"], ..sample().manifest },
         ..sample(),
     };
-    let o = read_any(write_signed(declared, key("a.example")).unwrap()).unwrap();
+    let o = read_any(write_signed(declared, key(entropy, "a.example")).unwrap()).unwrap();
     assert_eq(o.bundle.manifest.permissions, ["read_pins"]);
 }
 
 @test
-fun a_changed_byte_anywhere_is_refused() {
-    let bytes = write_signed(sample(), key("a.example")).unwrap();
+fun a_changed_byte_anywhere_is_refused(entropy: Entropy) {
+    let bytes = write_signed(sample(), key(entropy, "a.example")).unwrap();
     let mut m = field(bytes, "manifest").as_bytes().unwrap();
     m[m.len - 1] = m[m.len - 1] ^ 1;
     assert_eq(
@@ -116,8 +116,8 @@ fun a_changed_byte_anywhere_is_refused() {
 }
 
 @test
-fun assets_must_match_the_signed_list() {
-    let bytes = write_signed(sample(), key("a.example")).unwrap();
+fun assets_must_match_the_signed_list(entropy: Entropy) {
+    let bytes = write_signed(sample(), key(entropy, "a.example")).unwrap();
     let extra = Value.Map([
         Entry { key: Value.Text("icon.png"), value: Value.Bytes(png(128, 128)) },
         Entry { key: Value.Text("x.png"), value: Value.Bytes(png(8, 8)) },
@@ -133,9 +133,9 @@ fun assets_must_match_the_signed_list() {
 }
 
 @test
-fun another_key_than_the_signer_is_refused() {
-    let bytes = write_signed(sample(), key("a.example")).unwrap();
-    let other = key("a.example");
+fun another_key_than_the_signer_is_refused(entropy: Entropy) {
+    let bytes = write_signed(sample(), key(entropy, "a.example")).unwrap();
+    let other = key(entropy, "a.example");
     assert_eq(
         why(with(bytes, "key", Value.Bytes(other.public_key))),
         "This bundle's signature doesn't match its contents",
@@ -143,10 +143,10 @@ fun another_key_than_the_signer_is_refused() {
 }
 
 @test
-fun hosts_are_checked() {
+fun hosts_are_checked(entropy: Entropy) {
     assert_eq(
-        write_signed(sample(), key("Bad Host")).map_err(reason),
+        write_signed(sample(), key(entropy, "Bad Host")).map_err(reason),
         Err("This bundle's host isn't a host name: \"Bad Host\""),
     );
-    assert_eq(write_signed(sample(), key("localhost:8000")).is_ok(), true);
+    assert_eq(write_signed(sample(), key(entropy, "localhost:8000")).is_ok(), true);
 }

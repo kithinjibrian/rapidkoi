@@ -36,13 +36,15 @@ import rapidkoi.bundles.signing { write_signed, read_any };
 import rapidkoi.trust.keys { SecretKey, hex };
 import rapidkoi.bundles.bundle { Bundle, Manifest };
 import std.crypto { ed25519_keypair, sha256 };
-import std.time;
 
 const HOST: string = "localhost:8000";
 const SITE: string = "/.well-known/rapidkoi";
 
-fun key(host: string): SecretKey {
-    let (secret, pk) = ed25519_keypair().unwrap();
+/** When the checks run, in milliseconds since 1970. */
+const NOW: i64 = 1_700_000_000_000;
+
+fun key(entropy: Entropy, host: string): SecretKey {
+    let (secret, pk) = ed25519_keypair(entropy).unwrap();
     SecretKey { host: host, secret: secret, public_key: pk }
 }
 
@@ -131,16 +133,16 @@ fun fresh(k: SecretKey, version: string): Site {
     s
 }
 
-fun why(ring: Keyring, s: Site): string = match verify_site(ring, HOST, getter(s)) {
-    Err(e) => reason(e),
-    Ok(_) => "ok",
+fun why(ring: Keyring, s: Site): string = match verify_site(ring, HOST, getter(s), NOW) {
+    .Err(e) => reason(e),
+    .Ok(_) => "ok",
 };
 
 @test
-fun a_site_opens_verified() {
-    let k = key(HOST);
+fun a_site_opens_verified(entropy: Entropy) {
+    let k = key(entropy, HOST);
     let ring = keyring();
-    let v = verify_site(ring, HOST, getter(fresh(k, "1.0.0"))).unwrap();
+    let v = verify_site(ring, HOST, getter(fresh(k, "1.0.0")), NOW).unwrap();
     assert_eq(v.opened.bundle.manifest.version, "1.0.0");
     assert_eq(
         (v.trust.host, v.trust.key, v.trust.standing, v.trust.separate),
@@ -150,14 +152,14 @@ fun a_site_opens_verified() {
     let signed = read_any(write_signed(app("1.0.0"), k).unwrap()).unwrap().signed.unwrap();
     assert_eq(standing_of(ring, signed).standing, Standing.Trusted);
     let stranger = read_any(
-        write_signed(app("1.0.0"), key(HOST)).unwrap(),
+        write_signed(app("1.0.0"), key(entropy, HOST)).unwrap(),
     ).unwrap().signed.unwrap();
     assert_eq(standing_of(ring, stranger).standing, Standing.NotConfirmed);
 }
 
 @test
-fun a_tampered_build_or_index_is_refused() {
-    let k = key(HOST);
+fun a_tampered_build_or_index_is_refused(entropy: Entropy) {
+    let k = key(entropy, HOST);
     let s = fresh(k, "1.0.0");
     let builds = s.files.get().filter(fun(f: (string, u8[])) = f.0.contains("/builds/"));
     let mut b = builds[0].1;
@@ -174,64 +176,67 @@ fun a_tampered_build_or_index_is_refused() {
 }
 
 @test
-fun trust_is_only_recorded_when_everything_passes() {
+fun trust_is_only_recorded_when_everything_passes(entropy: Entropy) {
     let ring = keyring();
-    let s = fresh(key(HOST), "1.0.0");
+    let s = fresh(key(entropy, HOST), "1.0.0");
     put(s, "{SITE}/index", [0]);
     assert_eq(why(ring, s) != "ok", true);
     // The failed key wasn't trusted, so another key is a first use, not a change.
-    assert_eq(why(ring, fresh(key(HOST), "1.0.0")), "ok");
+    assert_eq(why(ring, fresh(key(entropy, HOST), "1.0.0")), "ok");
 }
 
 @test
-fun a_swapped_key_without_a_trail_is_an_unapproved_change() {
+fun a_swapped_key_without_a_trail_is_an_unapproved_change(entropy: Entropy) {
     let ring = keyring();
-    let old = key(HOST);
-    verify_site(ring, HOST, getter(fresh(old, "1.0.0"))).unwrap();
-    let new = key(HOST);
+    let old = key(entropy, HOST);
+    verify_site(ring, HOST, getter(fresh(old, "1.0.0")), NOW).unwrap();
+    let new = key(entropy, HOST);
     let s = fresh(new, "1.0.0");
-    match verify_site(ring, HOST, getter(s)) {
-        Err(Unapproved(c)) => {
+    match verify_site(ring, HOST, getter(s), NOW) {
+        .Err(.Unapproved(c)) => {
             assert_eq((c.host, c.old, c.new), (HOST, old.public_key, new.public_key));
             assert_eq(
                 reason(VerifyError.Unapproved(c)),
                 "localhost:8000 is now signed by a different key",
             );
             // "Open as a separate app": the new key opens, marked separate.
-            separate(ring, c, "Other");
-            let v = verify_site(ring, HOST, getter(s)).unwrap();
+            separate(ring, c, "Other", NOW);
+            let v = verify_site(ring, HOST, getter(s), NOW).unwrap();
             assert_eq(v.trust.separate, true);
         }
         _ => panic("expected an unapproved change"),
     }
     // The old publisher's site still opens as before.
-    assert_eq(verify_site(ring, HOST, getter(fresh(old, "1.0.0"))).unwrap().trust.separate, false);
+    assert_eq(
+        verify_site(ring, HOST, getter(fresh(old, "1.0.0")), NOW).unwrap().trust.separate,
+        false,
+    );
 }
 
 @test
-fun a_rotation_signed_by_the_old_key_is_accepted() {
+fun a_rotation_signed_by_the_old_key_is_accepted(entropy: Entropy) {
     let ring = keyring();
-    let old = key(HOST);
+    let old = key(entropy, HOST);
     let s = fresh(old, "1.0.0");
-    verify_site(ring, HOST, getter(s)).unwrap();
-    let new = key(HOST);
+    verify_site(ring, HOST, getter(s), NOW).unwrap();
+    let new = key(entropy, HOST);
     publish_to(s, new, new, "1.1.0", 2, [rotate(old, new.public_key).unwrap()]);
-    let v = verify_site(ring, HOST, getter(s)).unwrap();
+    let v = verify_site(ring, HOST, getter(s), NOW).unwrap();
     assert_eq((v.trust.key, v.trust.separate), (new.public_key, false));
     // The old key is no longer the one trusted: going back is a change.
-    match verify_site(ring, HOST, getter(fresh(old, "1.0.0"))) {
-        Err(Unapproved(_)) => {}
+    match verify_site(ring, HOST, getter(fresh(old, "1.0.0")), NOW) {
+        .Err(.Unapproved(_)) => {}
         _ => panic("expected an unapproved change"),
     }
 }
 
 @test
-fun the_index_never_goes_back() {
+fun the_index_never_goes_back(entropy: Entropy) {
     let ring = keyring();
-    let k = key(HOST);
+    let k = key(entropy, HOST);
     let s = Site { files: Ref.new([]) };
     publish_to(s, k, k, "1.1.0", 5, []);
-    verify_site(ring, HOST, getter(s)).unwrap();
+    verify_site(ring, HOST, getter(s), NOW).unwrap();
     publish_to(s, k, k, "1.0.0", 3, []);
     assert_eq(
         why(ring, s),
@@ -242,8 +247,8 @@ fun the_index_never_goes_back() {
 }
 
 @test
-fun a_withdrawn_current_version_is_refused() {
-    let k = key(HOST);
+fun a_withdrawn_current_version_is_refused(entropy: Entropy) {
+    let k = key(entropy, HOST);
     let s = Site { files: Ref.new([]) };
     let ix = publish_to(s, k, k, "1.0.0", 1, []);
     put(
@@ -258,23 +263,23 @@ fun a_withdrawn_current_version_is_refused() {
 }
 
 @test
-fun a_build_for_another_host_or_key_is_refused() {
-    let k = key(HOST);
+fun a_build_for_another_host_or_key_is_refused(entropy: Entropy) {
+    let k = key(entropy, HOST);
     let s = Site { files: Ref.new([]) };
     publish_to(s, k, SecretKey { host: "localhost:9000", ..k }, "1.0.0", 1, []);
     assert_eq(why(keyring(), s), "The app's build is for localhost:9000, not this site");
-    publish_to(s, k, key(HOST), "1.0.0", 1, []);
+    publish_to(s, k, key(entropy, HOST), "1.0.0", 1, []);
     assert_eq(why(keyring(), s), "The app's build isn't signed by its site's key");
 }
 
 @test
-fun keys_and_files_that_are_missing_or_foreign() {
+fun keys_and_files_that_are_missing_or_foreign(entropy: Entropy) {
     let s = Site { files: Ref.new([]) };
-    match verify_site(keyring(), HOST, getter(s)) {
-        Err(Unsigned) => {}
+    match verify_site(keyring(), HOST, getter(s), NOW) {
+        .Err(.Unsigned) => {}
         _ => panic("expected an unsigned site"),
     }
-    let k = key(HOST);
+    let k = key(entropy, HOST);
     let t = fresh(k, "1.0.0");
     put(
         t,
@@ -287,19 +292,19 @@ fun keys_and_files_that_are_missing_or_foreign() {
     assert_eq(why(keyring(), u).starts_with("The app's key file can't be read"), true);
     let failing = fun(_: string): Result<(i64, u8[]), string> = Err("Connection refused");
     assert_eq(
-        match verify_site(keyring(), HOST, failing) {
-            Err(e) => reason(e),
-            Ok(_) => "ok",
+        match verify_site(keyring(), HOST, failing, NOW) {
+            .Err(e) => reason(e),
+            .Ok(_) => "ok",
         },
         "The app's key file couldn't be fetched (Connection refused)",
     );
 }
 
 @test
-fun a_keyring_goes_out_and_back_in() {
+fun a_keyring_goes_out_and_back_in(entropy: Entropy) {
     let ring = keyring();
-    let k = key(HOST);
-    verify_site(ring, HOST, getter(fresh(k, "1.0.0"))).unwrap();
+    let k = key(entropy, HOST);
+    verify_site(ring, HOST, getter(fresh(k, "1.0.0")), NOW).unwrap();
     let ids = identities(ring);
     assert_eq(ids, [
         Identity {
@@ -317,54 +322,59 @@ fun a_keyring_goes_out_and_back_in() {
     // A keyring made from them trusts the same key: a swapped one asks.
     let again = keyring_of(ids);
     assert_eq(why(again, fresh(k, "1.0.0")), "ok");
-    match verify_site(again, HOST, getter(fresh(key(HOST), "1.0.0"))) {
-        Err(Unapproved(_)) => {}
+    match verify_site(again, HOST, getter(fresh(key(entropy, HOST), "1.0.0")), NOW) {
+        .Err(.Unapproved(_)) => {}
         _ => panic("expected an unapproved change"),
     }
 }
 
 @test
-fun the_change_count_moves_only_when_trust_does() {
+fun the_change_count_moves_only_when_trust_does(entropy: Entropy) {
     let ring = keyring();
-    let k = key(HOST);
+    let k = key(entropy, HOST);
     let s = Site { files: Ref.new([]) };
     publish_to(s, k, k, "1.0.0", 1, []);
     assert_eq(changes(ring), 0);
-    verify_site(ring, HOST, getter(s)).unwrap();
+    verify_site(ring, HOST, getter(s), NOW).unwrap();
     assert_eq(changes(ring), 1);
     // The same key and sequence again: nothing new to save.
-    verify_site(ring, HOST, getter(s)).unwrap();
+    verify_site(ring, HOST, getter(s), NOW).unwrap();
     assert_eq(changes(ring), 1);
     publish_to(s, k, k, "1.1.0", 2, []);
-    verify_site(ring, HOST, getter(s)).unwrap();
+    verify_site(ring, HOST, getter(s), NOW).unwrap();
     assert_eq(changes(ring), 2);
     // A failure records nothing.
     put(s, "{SITE}/index", [0]);
     assert_eq(why(ring, s) != "ok", true);
     assert_eq(changes(ring), 2);
-    separate(ring, Change { host: HOST, old: k.public_key, new: key(HOST).public_key }, "Other");
+    separate(
+        ring,
+        Change { host: HOST, old: k.public_key, new: key(entropy, HOST).public_key },
+        "Other",
+        NOW,
+    );
     assert_eq(changes(ring), 3);
 }
 
 @test
-fun a_rotation_is_recorded_as_a_move() {
+fun a_rotation_is_recorded_as_a_move(entropy: Entropy) {
     let ring = keyring();
-    let old = key(HOST);
+    let old = key(entropy, HOST);
     let s = fresh(old, "1.0.0");
-    verify_site(ring, HOST, getter(s)).unwrap();
+    verify_site(ring, HOST, getter(s), NOW).unwrap();
     assert_eq(moves(ring).len, 0);
-    let new = key(HOST);
+    let new = key(entropy, HOST);
     publish_to(s, new, new, "1.1.0", 2, [rotate(old, new.public_key).unwrap()]);
-    verify_site(ring, HOST, getter(s)).unwrap();
+    verify_site(ring, HOST, getter(s), NOW).unwrap();
     assert_eq(moves(ring), [(HOST, old.public_key, new.public_key)]);
 }
 
 @test
-fun checking_over_a_snapshot_records_nothing_until_told() {
+fun checking_over_a_snapshot_records_nothing_until_told(entropy: Entropy) {
     let ring = keyring();
-    let k = key(HOST);
+    let k = key(entropy, HOST);
     let s = fresh(k, "1.0.0");
-    let (v, r) = check_site(known_for(ring, HOST), HOST, getter(s)).unwrap();
+    let (v, r) = check_site(known_for(ring, HOST), HOST, getter(s), NOW).unwrap();
     assert_eq(v.trust.key, k.public_key);
     // Nothing recorded yet: the keyring is as it was.
     assert_eq((identities(ring).len, changes(ring)), (0, 0));
@@ -376,59 +386,57 @@ fun checking_over_a_snapshot_records_nothing_until_told() {
 }
 
 @test
-fun a_snapshot_is_checked_like_the_keyring() {
+fun a_snapshot_is_checked_like_the_keyring(entropy: Entropy) {
     let ring = keyring();
-    let old = key(HOST);
-    verify_site(ring, HOST, getter(fresh(old, "1.0.0"))).unwrap();
+    let old = key(entropy, HOST);
+    verify_site(ring, HOST, getter(fresh(old, "1.0.0")), NOW).unwrap();
     // A swapped key over a snapshot: the same unapproved change.
-    match check_site(known_for(ring, HOST), HOST, getter(fresh(key(HOST), "1.0.0"))) {
-        Err(Unapproved(_)) => {}
+    match check_site(known_for(ring, HOST), HOST, getter(fresh(key(entropy, HOST), "1.0.0")), NOW) {
+        .Err(.Unapproved(_)) => {}
         _ => panic("expected an unapproved change"),
     }
     // A rotation over a snapshot, recorded: the move is recorded too.
     let s = fresh(old, "1.0.0");
-    let new = key(HOST);
+    let new = key(entropy, HOST);
     publish_to(s, new, new, "1.1.0", 2, [rotate(old, new.public_key).unwrap()]);
-    let (_, r) = check_site(known_for(ring, HOST), HOST, getter(s)).unwrap();
+    let (_, r) = check_site(known_for(ring, HOST), HOST, getter(s), NOW).unwrap();
     record(ring, r);
     assert_eq(moves(ring), [(HOST, old.public_key, new.public_key)]);
 }
 
 @test
-fun first_use_dates_the_trust_and_later_changes_keep_it() {
+fun first_use_dates_the_trust_and_later_changes_keep_it(entropy: Entropy) {
     let ring = keyring();
-    let before = time.now_ms();
-    let old = key(HOST);
+    let old = key(entropy, HOST);
     let s = fresh(old, "1.0.0");
-    verify_site(ring, HOST, getter(s)).unwrap();
-    let since = identities(ring)[0].since;
-    assert_eq(since >= before && since <= time.now_ms(), true);
-    // A higher sequence, then a rotation: the same date.
+    verify_site(ring, HOST, getter(s), NOW).unwrap();
+    assert_eq(identities(ring)[0].since, NOW);
+    // A higher sequence, then a rotation, later: the same date.
     publish_to(s, old, old, "1.1.0", 2, []);
-    verify_site(ring, HOST, getter(s)).unwrap();
-    let new = key(HOST);
+    verify_site(ring, HOST, getter(s), NOW + 60_000).unwrap();
+    let new = key(entropy, HOST);
     publish_to(s, new, new, "1.2.0", 3, [rotate(old, new.public_key).unwrap()]);
-    verify_site(ring, HOST, getter(s)).unwrap();
+    verify_site(ring, HOST, getter(s), NOW + 120_000).unwrap();
     let after = identities(ring);
-    assert_eq((after.len, after[0].key, after[0].since), (1, new.public_key, since));
+    assert_eq((after.len, after[0].key, after[0].since), (1, new.public_key, NOW));
 }
 
 @test
-fun an_app_s_origin_is_its_first_key_kept_through_rotations() {
+fun an_app_s_origin_is_its_first_key_kept_through_rotations(entropy: Entropy) {
     let ring = keyring();
-    let old = key(HOST);
+    let old = key(entropy, HOST);
     let s = fresh(old, "1.0.0");
-    let first = verify_site(ring, HOST, getter(s)).unwrap();
+    let first = verify_site(ring, HOST, getter(s), NOW).unwrap();
     assert_eq((first.trust.origin, identities(ring)[0].origin), (old.public_key, old.public_key));
-    let new = key(HOST);
+    let new = key(entropy, HOST);
     publish_to(s, new, new, "1.1.0", 2, [rotate(old, new.public_key).unwrap()]);
-    let after = verify_site(ring, HOST, getter(s)).unwrap();
+    let after = verify_site(ring, HOST, getter(s), NOW).unwrap();
     // The key moved on; who the app is, didn't.
     assert_eq((after.trust.key, after.trust.origin), (new.public_key, old.public_key));
     // A separate publisher is its own app: its own origin.
-    let other = key(HOST);
-    separate(ring, Change { host: HOST, old: new.public_key, new: other.public_key }, "Other");
-    let them = verify_site(ring, HOST, getter(fresh(other, "1.0.0"))).unwrap();
+    let other = key(entropy, HOST);
+    separate(ring, Change { host: HOST, old: new.public_key, new: other.public_key }, "Other", NOW);
+    let them = verify_site(ring, HOST, getter(fresh(other, "1.0.0")), NOW).unwrap();
     assert_eq(them.trust.origin, other.public_key);
 }
 
@@ -441,7 +449,7 @@ fun two_versions(k: SecretKey, why: Option<string>): Site {
         ix = add(ix, v, sha256(bytes), bytes.len).unwrap();
         put(s, "{SITE}/builds/{hex(sha256(bytes))}.rkb", bytes);
     }
-    if let Some(w) = why {
+    if let .Some(w) = why {
         ix = withdraw(ix, "1.0.0", w).unwrap();
     }
     put(s, "{SITE}/index", sign_index(ix, k).unwrap());
@@ -454,19 +462,20 @@ fun opened_at(s: Site, wanted: Option<string>): string = match check_site_at(
     HOST,
     getter(s),
     wanted,
+    NOW,
 ) {
-    Ok((v, _)) => v.opened.bundle.manifest.version,
-    Err(e) => reason(e),
+    .Ok((v, _)) => v.opened.bundle.manifest.version,
+    .Err(e) => reason(e),
 };
 
 @test
-fun a_link_opens_the_version_it_names_while_it_is_listed() {
+fun a_link_opens_the_version_it_names_while_it_is_listed(entropy: Entropy) {
     // A version no longer listed opens the current one instead.
-    let s = two_versions(key(HOST), None);
+    let s = two_versions(key(entropy, HOST), None);
     assert_eq(opened_at(s, Some("1.0.0")), "1.0.0");
     assert_eq(opened_at(s, Some("0.9.0")), "1.1.0");
     assert_eq(opened_at(s, None), "1.1.0");
-    let withdrawn = two_versions(key(HOST), Some("Broken saves"));
+    let withdrawn = two_versions(key(entropy, HOST), Some("Broken saves"));
     assert_eq(
         opened_at(withdrawn, Some("1.0.0")),
         "Version 1.0.0 was withdrawn by its publisher: Broken saves",

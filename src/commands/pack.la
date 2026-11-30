@@ -7,14 +7,14 @@
  *
  * Never runs the module and opens no window.
  */
-import std.fs;
 import bundles.bundle { Bundle, Manifest, write };
 import bundles.controlset { Controls };
 import bundles.rules { reason };
 import bundles.widgetlist { Widget };
 import guest.limits { CONTRACT_VERSION };
-import std.env;
 import commands.publish { pack_project, icon_name };
+import commands.desk { Desk };
+import data.folders { read_path, write_path, exists_path };
 
 /** What the command line asked for. */
 struct Request {
@@ -44,18 +44,18 @@ struct Request {
  * @param argv the program's arguments: `argv[0]` its path, `argv[1]` "pack"
  * @returns the exit code: 0 on success, 1 on any error
  */
-fun run(argv: string[]): i32 {
+fun run(argv: string[], d: Desk, console: Console): i32 {
     let mut rest: string[] = [];
     for i in 2..argv.len {
         rest.push(argv[i]);
     }
-    match make(rest) {
-        Ok(summary) => {
-            println(summary);
+    match make(d, rest) {
+        .Ok(summary) => {
+            console.println(summary);
             0
         }
-        Err(e) => {
-            eprintln("rapidkoi pack: {e}");
+        .Err(e) => {
+            console.eprintln("rapidkoi pack: {e}");
             1
         }
     }
@@ -70,12 +70,12 @@ fun run(argv: string[]): i32 {
  *     icon, an existing OUT without `--force`, an unreadable file, a broken
  *     bundle rule, or a failed write
  */
-fun make(args: string[]): Result<string, string> {
+fun make(d: Desk, args: string[]): Result<string, string> {
     // With no module named, the current folder's rapidkoi.toml says what to
     // pack.
     if args.len == 0 || args.len == 1 && args[0] == "--force" {
-        let dir = env.current_dir().map_err(fun(e: string) = "can't find the current folder: {e}")?;
-        return pack_project(dir, args.len == 1);
+        let dir = d.fs.cwd().path().map_err(fun(e: string) = "can't find the current folder: {e}")?;
+        return pack_project(d, dir, args.len == 1);
     }
     let r = parse(args)?;
     // Rapidkoi refuses an app without an icon, so a missing one is reported
@@ -83,20 +83,20 @@ fun make(args: string[]): Result<string, string> {
     let icon_file = r.icon.ok_or(
         "Give the app an icon: --icon icon.png (a square PNG of at least 128 px, or an SVG)",
     )?;
-    if fs.exists(r.out) && !r.force {
+    if exists_path(d.fs, r.out) && !r.force {
         return Err("{r.out} exists; add --force to replace it");
     }
-    let module = load(r.module)?;
+    let module = load(d, r.module)?;
     let icon = icon_name(icon_file);
-    let mut assets: (string, u8[])[] = [(icon, load(icon_file)?)];
+    let mut assets: (string, u8[])[] = [(icon, load(d, icon_file)?)];
     let mut banners: (string, string)[] = [];
     for b of r.banners {
         let name = "banner/{b.0}.png";
-        assets.push((name, load(b.1)?));
+        assets.push((name, load(d, b.1)?));
         banners.push((b.0, name));
     }
     for a of r.assets {
-        assets.push((a.0, load(a.1)?));
+        assets.push((a.0, load(d, a.1)?));
     }
     let manifest = Manifest {
         contract: CONTRACT_VERSION as i64,
@@ -115,12 +115,12 @@ fun make(args: string[]): Result<string, string> {
     let bytes = write(Bundle { manifest: manifest, module: module, assets: assets }).map_err(
         reason,
     )?;
-    write_bytes(r.out, bytes).map_err(fun(e: string) = "can't write {r.out}: {e}")?;
+    write_path(d.fs, r.out, bytes).map_err(fun(e: string) = "can't write {r.out}: {e}")?;
     let noun = if assets.len == 1 { "asset" } else { "assets" };
     Ok("packed {r.out}: {r.name} {r.version}, {module.len / 1024} KB module, {assets.len} {noun}")
 }
 
-fun load(file: string): Result<u8[], string> = read_bytes(file).map_err(
+fun load(d: Desk, file: string): Result<u8[], string> = read_path(d.fs, file).map_err(
     fun(e: string) = "can't read {file}: {e}",
 );
 

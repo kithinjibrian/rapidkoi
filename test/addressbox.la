@@ -11,7 +11,7 @@ import rapidkoi.window.actions { Msg, Confirm };
 import rapidkoi.window.tabs { AppPage, open_module };
 import kivuli.testing { click, press, type_into, submit, texts };
 import wasmtime { Engine, Module };
-import support { echo, said };
+import support { echo, said, stand_in };
 
 fun app(engine: Engine, name: string): AppPage = open_module(
     name,
@@ -28,7 +28,7 @@ fun step(m: Model, msg: Msg): Model {
 /** Home, with apps "alpha" (tab 0) and "beta" (tab 1) open. */
 fun home(): Model {
     let engine = Engine.new();
-    step(with_pages(engine, [app(engine, "alpha"), app(engine, "beta")]), Msg.Home)
+    step(with_pages(stand_in(), engine, [app(engine, "alpha"), app(engine, "beta")]), Msg.Home)
 }
 
 @test
@@ -82,7 +82,7 @@ fun the_settings_card_steps_aside_while_a_dialog_asks() {
     // ⚙'s card is a popover, drawn above the window, so a dialog in the
     // window would sit under it.
     let engine = Engine.new();
-    let open = step(with_pages(engine, [app(engine, "Notes")]), Msg.TogglePanel);
+    let open = step(with_pages(stand_in(), engine, [app(engine, "Notes")]), Msg.TogglePanel);
     assert_eq(addressbox.card_open(open), true);
     let asking = step(open, Msg.Ask(Confirm.Forget(open.current.unwrap())));
     assert_eq(addressbox.card_open(asking), false);
@@ -103,14 +103,16 @@ fun rapidkoi_s_own_apps_show_its_chip_not_the_shield() {
     // "Rapidkoi", then the address. No shield, which would say "Local file,
     // not signed" about Rapidkoi's own apps.
     let engine = Engine.new();
-    let all = with_pages(engine, [AppPage { path: "builtin:allapps", ..app(engine, "All apps") }]);
+    let all = with_pages(stand_in(), engine, [
+        AppPage { path: "builtin:allapps", ..app(engine, "All apps") },
+    ]);
     let v = addressbox.field(all);
     assert(texts(v).any(fun(s: string) = s == "Rapidkoi"));
     assert(click(v, "Site information").is_err());
     // All apps is the dock's own button, so it is never pinned.
     assert(click(v, "Pin").is_err());
     // Settings can be pinned: a first run pins it.
-    let settings = with_pages(engine, [
+    let settings = with_pages(stand_in(), engine, [
         AppPage { path: "builtin:settings", ..app(engine, "Settings") },
     ]);
     assert(click(addressbox.field(settings), "Pin").is_ok());
@@ -118,7 +120,7 @@ fun rapidkoi_s_own_apps_show_its_chip_not_the_shield() {
     // Anyone else's app keeps its shield.
     assert(
         click(
-            addressbox.field(with_pages(engine, [app(engine, "notes")])),
+            addressbox.field(with_pages(stand_in(), engine, [app(engine, "notes")])),
             "Site information",
         ).is_ok(),
     );

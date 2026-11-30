@@ -1,6 +1,7 @@
 // Answering an app's asks: keys and sign-in, your name, permissions and
 // approvals, preferences and the time. An echo guest's state is the answer it
-// got, so each test reads exactly what Rapidkoi sent. Writes only to test/tmp/.
+// got, so each test reads exactly what Rapidkoi sent. Each test writes only in
+// its own folder.
 import rapidkoi.shell { update };
 import rapidkoi.window.window { Model, with_pages };
 import rapidkoi.ui.layout { view };
@@ -29,33 +30,30 @@ import rapidkoi.people.people {
 };
 import rapidkoi.guest.events { Happened, event_for };
 import rapidkoi.data.preferences { prefs_value };
-import rapidkoi.data.store { Store, store_at };
-import std.time;
+import rapidkoi.data.store { Store };
+import rapidkoi.window.world { World };
 import cbor { Value, Entry, encode, decode, Limits };
 import std.crypto { ed25519_verify };
-import std.fs;
 import wasmtime { Engine, Module };
-import support { echo_init, echo_opening, event_in, t, kv, leaf, fixed, counter_tree, result_of };
+import support {
+    echo_init,
+    echo_opening,
+    event_in,
+    t,
+    kv,
+    leaf,
+    fixed,
+    counter_tree,
+    result_of,
+    stand_in,
+    world_in,
+    store_of,
+    Y2K_MS,
+    StillClock,
+};
 import kivuli.testing { texts };
 
 const HOST: string = "notes.acme.com";
-
-fun clean(path: string) {
-    if fs.is_dir(path) {
-        for name of fs.list_dir(path).unwrap() {
-            clean("{path}/{name}");
-        }
-        fs.remove_dir(path).unwrap();
-    } else if fs.exists(path) {
-        fs.remove_file(path).unwrap();
-    }
-}
-
-fun folder(name: string): Store {
-    let dir = "test/tmp/effects-{name}";
-    clean(dir);
-    store_at(dir)
-}
 
 /** An init result asking for `effects`. */
 fun asking(wanted: Value[]): u8[] = encode(
@@ -92,9 +90,9 @@ fun page(wanted: Value[], signed: bool): AppPage {
 }
 
 /** A window on `s` showing `p`, its effects answered. */
-fun answered(s: Store, p: AppPage): Model {
+fun answered(w: World, s: Store, p: AppPage): Model {
     let engine = Engine.new();
-    answer_all(restore(with_pages(engine, [p]), s)).0
+    answer_all(restore(with_pages(w, engine, [p]), s)).0
 }
 
 /** The answer the echo page got last: the event its state holds. */
@@ -104,19 +102,26 @@ fun got(m: Model): u8[] = event_in(state_of(m.tabs[0].page).unwrap_or([]));
 fun answer(msg: Value, value: Value): u8[] = event_for(Happened.Answer(msg, value));
 
 @test
-fun a_signed_app_gets_its_own_public_key() {
-    let s = folder("key");
-    let m = answered(s, page([kv([("kind", t("identity")), ("msg", t("me"))])], true));
-    let pk = public_key(master(s).unwrap(), HOST, [3; 32], 0).unwrap();
+fun a_signed_app_gets_its_own_public_key(dir: Dir, net: Net, clock: Clock, entropy: Entropy) {
+    let w = world_in(dir, net, clock, entropy);
+    let s = store_of(dir);
+    let m = answered(w, s, page([kv([("kind", t("identity")), ("msg", t("me"))])], true));
+    let pk = public_key(master(s, entropy).unwrap(), HOST, [3; 32], 0).unwrap();
     assert_eq(got(m), answer(t("me"), Value.Bytes(pk)));
     assert_eq(m.tabs[0].page.asks.len, 0);
-    clean(s.dir);
 }
 
 @test
-fun a_sign_in_signature_checks_with_that_key_over_the_host() {
-    let s = folder("sign");
+fun a_sign_in_signature_checks_with_that_key_over_the_host(
+    dir: Dir,
+    net: Net,
+    clock: Clock,
+    entropy: Entropy,
+) {
+    let w = world_in(dir, net, clock, entropy);
+    let s = store_of(dir);
     let m = answered(
+        w,
         s,
         page(
             [
@@ -129,29 +134,34 @@ fun a_sign_in_signature_checks_with_that_key_over_the_host() {
             true,
         ),
     );
-    let pk = public_key(master(s).unwrap(), HOST, [3; 32], 0).unwrap();
+    let pk = public_key(master(s, entropy).unwrap(), HOST, [3; 32], 0).unwrap();
     let reply = decode(got(m), Limits.default()).unwrap();
     let sig = reply.get("value").unwrap().as_bytes().unwrap();
     assert_eq(ed25519_verify(pk, sign_in_message(HOST, [5, 6, 7]), sig), true);
-    clean(s.dir);
 }
 
 @test
-fun an_unsigned_app_gets_nothing() {
-    let s = folder("unsigned");
-    let m = answered(s, page([kv([("kind", t("identity")), ("msg", t("me"))])], false));
+fun an_unsigned_app_gets_nothing(dir: Dir, net: Net, clock: Clock, entropy: Entropy) {
+    let w = world_in(dir, net, clock, entropy);
+    let s = store_of(dir);
+    let m = answered(w, s, page([kv([("kind", t("identity")), ("msg", t("me"))])], false));
     assert_eq(got(m), answer(t("me"), Value.Null));
     // No master secret is made for an unsigned app.
-    assert_eq(fs.exists("{s.dir}/identity"), false);
-    clean(s.dir);
+    assert_eq(dir.exists("identity"), false);
 }
 
 @test
-fun sign_in_off_gets_nothing_and_a_forgotten_app_gets_a_newer_key() {
-    let s = folder("choices");
+fun sign_in_off_gets_nothing_and_a_forgotten_app_gets_a_newer_key(
+    dir: Dir,
+    net: Net,
+    clock: Clock,
+    entropy: Entropy,
+) {
+    let w = world_in(dir, net, clock, entropy);
+    let s = store_of(dir);
     let engine = Engine.new();
     let base = restore(
-        with_pages(engine, [page([kv([("kind", t("identity")), ("msg", t("me"))])], true)]),
+        with_pages(w, engine, [page([kv([("kind", t("identity")), ("msg", t("me"))])], true)]),
         s,
     );
     let out = Model {
@@ -163,11 +173,11 @@ fun sign_in_off_gets_nothing_and_a_forgotten_app_gets_a_newer_key() {
     };
     assert_eq(got(answer_all(out).0), answer(t("me"), Value.Null));
     let again = restore(
-        with_pages(engine, [page([kv([("kind", t("identity")), ("msg", t("me"))])], true)]),
+        with_pages(w, engine, [page([kv([("kind", t("identity")), ("msg", t("me"))])], true)]),
         s,
     );
     // Generation 2 from an older file, then forgotten: reopened, it's at 3.
-    let mm = master(s).unwrap();
+    let mm = master(s, entropy).unwrap();
     let carried = with_person(again.people, Person {
         generation: 2,
         ..person(again.people, HOST, [3; 32]),
@@ -181,7 +191,6 @@ fun sign_in_off_gets_nothing_and_a_forgotten_app_gets_a_newer_key() {
             true,
         );
     }
-    clean(s.dir);
 }
 
 /** A page whose screen says hello by name. */
@@ -211,7 +220,7 @@ fun greeting(): AppPage {
 @test
 fun an_app_shows_your_name_without_knowing_it() {
     let engine = Engine.new();
-    let m = with_pages(engine, [greeting()]);
+    let m = with_pages(stand_in(), engine, [greeting()]);
     let named = Model { people: People { first: "Brian", last: "Kithinji", ..m.people }, ..m };
     assert_eq(texts(view(named)).any(fun(x: string) = x == "Hello, Brian Kithinji!"), true);
     // With no name set, the parts are left empty.
@@ -221,8 +230,9 @@ fun an_app_shows_your_name_without_knowing_it() {
 }
 
 @test
-fun a_resumed_app_asks_again_when_opened() {
-    let s = folder("resumed");
+fun a_resumed_app_asks_again_when_opened(dir: Dir, net: Net, clock: Clock, entropy: Entropy) {
+    let w = world_in(dir, net, clock, entropy);
+    let s = store_of(dir);
     let ask = encode(
         Value.Map([
             Entry { key: t("state"), value: kv([]) },
@@ -253,10 +263,9 @@ fun a_resumed_app_asks_again_when_opened() {
     // An app resumed from saved state skips init, but `on_open` still runs, so it asks there.
     let (resumed, _) = with_saved(p, encode(kv([])), 1);
     assert_eq(resumed.asks.len, 1);
-    let m = answer_all(restore(with_pages(engine, [resumed]), s)).0;
-    let pk = public_key(master(s).unwrap(), HOST, [3; 32], 0).unwrap();
+    let m = answer_all(restore(with_pages(w, engine, [resumed]), s)).0;
+    let pk = public_key(master(s, entropy).unwrap(), HOST, [3; 32], 0).unwrap();
     assert_eq(got(m), answer(t("me"), Value.Bytes(pk)));
-    clean(s.dir);
 }
 
 /** An echo page asking `kind` (with `extra` fields) at init, its manifest declaring `declared`. */
@@ -287,18 +296,18 @@ fun holding(kind: string, extra: (string, Value)[], declared: string[]): AppPage
 /** A window with your pins showing `p`, its effects answered: the model and the commands. */
 fun asked(p: AppPage): (Model, Cmd<Msg>) = answer_all(Model {
     pinned: [Pin { name: "Quote", path: "rapidkoi://quote.dafifi.net", icon: None, origin: None }],
-    ..with_pages(Engine.new(), [p]),
+    ..with_pages(stand_in(), Engine.new(), [p]),
 });
 
 fun stopped_why(m: Model): string = match m.tabs[0].page.screen {
-    Stopped(why, _) => why,
+    .Stopped(why, _) => why,
     _ => "running",
 };
 
 /** Every message a command sends after a delay. */
 fun later(c: Cmd<Msg>): Msg[] = match c {
-    After(_, msg) => [msg],
-    Batch(cs) => {
+    .After(_, msg) => [msg],
+    .Batch(cs) => {
         let mut all: Msg[] = [];
         for inner of cs {
             for msg of later(inner) {
@@ -351,7 +360,7 @@ fun open_pin_and_continue_open_through_the_window() {
 fun set(p: AppPage, permission: Permission, s: Setting): (Model, Cmd<Msg>) = answer_all(Model {
     pinned: [Pin { name: "Quote", path: "rapidkoi://quote.dafifi.net", icon: None, origin: None }],
     people: with_setting(nobody(), key_of(p), permission, s),
-    ..with_pages(Engine.new(), [p]),
+    ..with_pages(stand_in(), Engine.new(), [p]),
 });
 
 @test
@@ -422,7 +431,7 @@ fun an_approval_waits_while_a_card_is_open() {
         ],
         people: with_setting(nobody(), key_of(p), Permission.ReadPins, Setting.Ask),
         panel: Some(PanelPage.Permissions),
-        ..with_pages(Engine.new(), [p]),
+        ..with_pages(stand_in(), Engine.new(), [p]),
     };
     let (open, _) = answer_all(m);
     assert_eq((open.approval, open.tabs[0].page.asks.len), (None, 1));
@@ -442,7 +451,7 @@ fun the_new_tab_reads_and_restores_the_last_session() {
     };
     let (m, _) = answer_all(Model {
         previous: Some(o),
-        ..with_pages(Engine.new(), [holding("session", [], ["restore_session"])]),
+        ..with_pages(stand_in(), Engine.new(), [holding("session", [], ["restore_session"])]),
     });
     assert_eq(got(m), answer(t("got"), session_of(m)));
     let (_, c) = asked(holding("restore_session", [], ["restore_session"]));
@@ -464,18 +473,12 @@ fun any_app_reads_the_person_s_choices() {
 @test
 fun any_app_learns_the_time_in_utc_to_the_second() {
     // The time in UTC says nothing of where you are, so it needs no permission.
-    let before = time.now_ms() / 1000 * 1000;
-    let (m, _) = asked(holding("now", [], []));
-    let after = time.now_ms() / 1000 * 1000;
-    let mut seen = false;
-    let mut at = before;
-    while at <= after {
-        if got(m) == answer(t("got"), Value.int(at)) {
-            seen = true;
-        }
-        at += 1000;
-    }
-    assert(seen);
+    // The clock stands a second and a half past 2000-01-01: the app gets the
+    // second, rounded down.
+    let p = holding("now", [], []);
+    let w = World { clock: StillClock { ms: Y2K_MS + 1500 }, ..stand_in() };
+    let (m, _) = answer_all(Model { world: w, ..with_pages(w, Engine.new(), [p]) });
+    assert_eq(got(m), answer(t("got"), Value.int(Y2K_MS + 1000)));
 }
 
 @test

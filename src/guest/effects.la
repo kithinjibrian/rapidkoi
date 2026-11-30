@@ -23,7 +23,6 @@ import data.preferences { prefs_value, apply };
 import guest.contract { reply };
 import guest.effectkinds { Effect };
 import cbor { Value };
-import std.time;
 import kivuli { Cmd };
 import window.actions { Msg, Approval, Answer };
 import net.requests;
@@ -80,7 +79,7 @@ fun answer_all(m: Model): (Model, Cmd<Msg>) {
         // app list's, and those aren't worth batching.
         for c of cmds {
             match c {
-                Nothing => {}
+                .Nothing => {}
                 _ => sends.push(c),
             }
         }
@@ -95,19 +94,19 @@ enum Slot {
 }
 
 fun get(m: Model, slot: Slot): Option<AppPage> = match slot {
-    InTab(id) => find(m, id),
-    NewTab => m.newtab,
+    .InTab(id) => find(m, id),
+    .NewTab => m.newtab,
 };
 
 fun put(m: Model, slot: Slot, f: fun(AppPage): AppPage): Model = match slot {
-    InTab(id) => with_tab(m, id, f),
-    NewTab => Model { newtab: m.newtab.map(f), ..m },
+    .InTab(id) => with_tab(m, id, f),
+    .NewTab => Model { newtab: m.newtab.map(f), ..m },
 };
 
 /** The tab a page is in; the new tab is in none. */
 fun tab_of(slot: Slot): Option<i64> = match slot {
-    InTab(id) => Some(id),
-    NewTab => None,
+    .InTab(id) => Some(id),
+    .NewTab => None,
 };
 
 /** A page stopped with `why`, its asks dropped. */
@@ -124,8 +123,8 @@ fun answer_slot(m: Model, slot: Slot): (Model, Cmd<Msg>[]) {
     let mut answered = 0;
     while true {
         let p = match get(at, slot) {
-            Some(p) => p,
-            None => {
+            .Some(p) => p,
+            .None => {
                 return (at, sends);
             }
         };
@@ -140,11 +139,11 @@ fun answer_slot(m: Model, slot: Slot): (Model, Cmd<Msg>[]) {
         let ask = p.asks[0];
         // Filling a widget it didn't declare stops it, as an undeclared
         // permission does.
-        if let Some(why) = undeclared(p, ask) {
+        if let .Some(why) = undeclared(p, ask) {
             return (put(at, slot, fun(page: AppPage) = stop(page, why)), sends);
         }
         let mut grant = true;
-        if let Some(wanted) = needed(ask) {
+        if let .Some(wanted) = needed(ask) {
             // An ask it didn't declare breaks the contract, so it stops the
             // app as any other breach does.
             if !holds(p, wanted) {
@@ -152,14 +151,14 @@ fun answer_slot(m: Model, slot: Slot): (Model, Cmd<Msg>[]) {
                 return (put(at, slot, fun(page: AppPage) = stop(page, why)), sends);
             }
             match setting_of(at.people, key_of(p), wanted) {
-                Allowed => (),
-                Blocked => {
+                .Allowed => (),
+                .Blocked => {
                     grant = false;
                 }
                 // You answer first. There's one dialog at a time: until it's
                 // answered, this page's asks wait, and so do any other
                 // page's that need approval.
-                Ask => {
+                .Ask => {
                     // Only the page in front asks you; one behind waits until
                     // it's shown. A card you're in may be the settings you're
                     // changing, so the dialog waits until it closes.
@@ -184,7 +183,7 @@ fun answer_slot(m: Model, slot: Slot): (Model, Cmd<Msg>[]) {
         // app list's, and those aren't worth batching.
         for c of cmds {
             match c {
-                Nothing => {}
+                .Nothing => {}
                 _ => sends.push(c),
             }
         }
@@ -207,43 +206,43 @@ fun answer_head(m: Model, slot: Slot, p: AppPage, grant: bool): (Model, Cmd<Msg>
         later.push(p.asks[i]);
     }
     let (got, value, msg) = match ask {
-        Fetch(msg, r, blob) => match slot {
-            InTab(id) => {
+        .Fetch(msg, r, blob) => match slot {
+            .InTab(id) => {
                 let (held, now, send) = requests.ask(m, id, msg, r, blob);
                 sends.push(send);
                 (held, now, msg)
             }
             // The new tab has no server of its own to reach.
-            NewTab => (m, Some(reply(Reply.Failed("The new tab can't make requests"))), msg),
+            .NewTab => (m, Some(reply(Reply.Failed("The new tab can't make requests"))), msg),
         },
         // The app's own data and the person's files.
-        Sql(msg, _) | SqlBatch(msg, _) | BlobGet(msg, _) | BlobList(msg, _) | FileOpen(msg, _) | FileSave(msg, _, _) | FileSaveAs(msg, _) => {
+        .Sql(msg, _) | .SqlBatch(msg, _) | .BlobGet(msg, _) | .BlobList(msg, _) | .FileOpen(msg, _) | .FileSave(msg, _, _) | .FileSaveAs(msg, _) => {
             let (held, now, send) = storing.ask(m, tab_of(slot), ask);
             sends.push(send);
             (held, now, msg)
         }
-        Notify(msg, _, _, _) | Withdraw(msg, _) | Notifications(msg) | OpenNotification(msg, _) | DismissNotification(msg, _) => {
+        .Notify(msg, _, _, _) | .Withdraw(msg, _) | .Notifications(msg) | .OpenNotification(msg, _) | .DismissNotification(msg, _) => {
             let (held, now, send) = answer_notice(m, p, ask, grant);
             sends.push(send);
             (held, now, msg)
         }
         // Whether it declared the widget was checked in `answer_slot`.
-        Widget(msg, _, _, _, _) => (answer_widget(m, p, ask), None, msg),
-        Apps(msg) | OpenApp(msg, _) | PinApp(msg, _) | UnpinApp(msg, _) | AppInfo(msg, _) | ForgetApp(msg, _) => {
+        .Widget(msg, _, _, _, _) => (answer_widget(m, p, ask), None, msg),
+        .Apps(msg) | .OpenApp(msg, _) | .PinApp(msg, _) | .UnpinApp(msg, _) | .AppInfo(msg, _) | .ForgetApp(msg, _) => {
             let (held, now, send) = answer_app(m, p, ask, grant);
             sends.push(send);
             (held, now, msg)
         }
-        You(msg) | Publishers(msg) | SetName(msg, _, _) => {
+        .You(msg) | .Publishers(msg) | .SetName(msg, _, _) => {
             let (held, now) = answer_settings(m, ask, grant);
             (held, now, msg)
         }
-        Pins(msg) => (m, Some(if grant { pins_of(m) } else { Value.Array([]) }), msg),
-        LeftOff(msg) => (m, Some(if grant { left_off_of(m) } else { Value.Null }), msg),
-        Recent(msg) => (m, Some(if grant { recent_of(m) } else { recent_of(nowhere(m)) }), msg),
-        OpenRecent(msg, index) => {
+        .Pins(msg) => (m, Some(if grant { pins_of(m) } else { Value.Array([]) }), msg),
+        .LeftOff(msg) => (m, Some(if grant { left_off_of(m) } else { Value.Null }), msg),
+        .Recent(msg) => (m, Some(if grant { recent_of(m) } else { recent_of(nowhere(m)) }), msg),
+        .OpenRecent(msg, index) => {
             if grant {
-                if let Some(open) = recent_msg(m, index) {
+                if let .Some(open) = recent_msg(m, index) {
                     sends.push(Cmd.after(0, open));
                 }
             }
@@ -251,44 +250,44 @@ fun answer_head(m: Model, slot: Slot, p: AppPage, grant: bool): (Model, Cmd<Msg>
         }
         // Opening is the window's own message, sent after this update, so
         // it keeps one tab per app and reuses the empty tab, as a click does.
-        OpenPin(msg, index) => {
+        .OpenPin(msg, index) => {
             if grant {
-                if let Some(open) = pin_msg(m, index) {
+                if let .Some(open) = pin_msg(m, index) {
                     sends.push(Cmd.after(0, open));
                 }
             }
             (m, None, msg)
         }
-        Continue(msg) => {
+        .Continue(msg) => {
             if grant {
-                if let Some(open) = continue_msg(m) {
+                if let .Some(open) = continue_msg(m) {
                     sends.push(Cmd.after(0, open));
                 }
             }
             (m, None, msg)
         }
-        Session(msg) => (m, Some(if grant { session_of(m) } else { Value.Null }), msg),
+        .Session(msg) => (m, Some(if grant { session_of(m) } else { Value.Null }), msg),
         // Restoring is the window's own message too, for the same reason.
-        RestoreSession(msg) => {
+        .RestoreSession(msg) => {
             if grant {
                 sends.push(Cmd.after(0, Msg.RestoreSession));
             }
             (m, None, msg)
         }
         // Every app may read these: three coarse choices, never the colours.
-        Preferences(msg) => (m, Some(prefs_value(m.prefs)), msg),
+        .Preferences(msg) => (m, Some(prefs_value(m.prefs)), msg),
         // Every app may read the time. It's UTC, rounded down to the second,
         // so it says nothing about where the person is.
-        Now(msg) => (m, Some(Value.int(time.now_ms() / 1000 * 1000)), msg),
+        .Now(msg) => (m, Some(Value.int(m.world.clock.now_ms() / 1000 * 1000)), msg),
         // Only Rapidkoi's Settings app may change these. A change applies at
         // once, and a bad one stops the app.
-        SetPreference(msg, name, v) => {
+        .SetPreference(msg, name, v) => {
             if !grant {
                 (m, None, msg)
             } else {
                 match apply(m.prefs, name, v) {
-                    Ok(next) => (with_prefs(m, next), None, msg),
-                    Err(why) => {
+                    .Ok(next) => (with_prefs(m, next), None, msg),
+                    .Err(why) => {
                         return (put(m, slot, fun(page: AppPage) = stop(page, why)), sends);
                     }
                 }
@@ -296,19 +295,19 @@ fun answer_head(m: Model, slot: Slot, p: AppPage, grant: bool): (Model, Cmd<Msg>
         }
         // Once an app has your key, remind you to back up your words if you
         // haven't.
-        Identity(msg) | Sign(msg, _) => {
+        .Identity(msg) | .Sign(msg, _) => {
             let (held, v) = respond(m, p, ask);
             (if v == Value.Null { held } else { reminded(held) }, Some(v), msg)
         }
         // Rapidkoi shows its own card over the asking tab, so the backup
         // words never reach the app.
-        BackupCard(msg, restore) => match tab_of(slot) {
-            Some(id) if grant => (card(m, id, restore), None, msg),
+        .BackupCard(msg, restore) => match tab_of(slot) {
+            .Some(id) if grant => (card(m, id, restore), None, msg),
             _ => (m, None, msg),
         },
     };
     let done = match value {
-        Some(v) => put(got, slot, fun(page: AppPage) {
+        .Some(v) => put(got, slot, fun(page: AppPage) {
             let next = handle(AppPage { asks: [], ..page }, render.Msg.Answer(msg, v));
             let mut queue = later;
             for a of next.asks {
@@ -317,7 +316,7 @@ fun answer_head(m: Model, slot: Slot, p: AppPage, grant: bool): (Model, Cmd<Msg>
             AppPage { asks: queue, ..next }
         }),
         // Sent, or nothing to answer: a request's answer comes when its result arrives.
-        None => put(got, slot, fun(page: AppPage) = AppPage { asks: later, ..page }),
+        .None => put(got, slot, fun(page: AppPage) = AppPage { asks: later, ..page }),
     };
     (done, sends)
 }
@@ -330,15 +329,15 @@ fun answer_head(m: Model, slot: Slot, p: AppPage, grant: bool): (Model, Cmd<Msg>
  */
 fun tell_changes(before: Model, after: Model): Model {
     let id = match after.current {
-        Some(id) if before.current == Some(id) => id,
+        .Some(id) if before.current == Some(id) => id,
         _ => {
             return after;
         }
     };
     let slot = if is_blank(after, id) { Slot.NewTab } else { Slot.InTab(id) };
     let p = match get(after, slot) {
-        Some(p) => p,
-        None => {
+        .Some(p) => p,
+        .None => {
             return after;
         }
     };
@@ -382,8 +381,8 @@ fun tell_prefs(before: Model, after: Model): Model {
 
 /** Whether a page is the one you're looking at: its tab, or the new tab on the empty tab. */
 fun in_front(m: Model, slot: Slot): bool = match slot {
-    InTab(id) => m.current == Some(id),
-    NewTab => m.current.map(fun(id: i64) = is_blank(m, id)).unwrap_or(false),
+    .InTab(id) => m.current == Some(id),
+    .NewTab => m.current.map(fun(id: i64) = is_blank(m, id)).unwrap_or(false),
 };
 
 /**
@@ -393,24 +392,24 @@ fun in_front(m: Model, slot: Slot): bool = match slot {
  */
 fun approve(m: Model, a: Answer): (Model, Cmd<Msg>) {
     let waiting = match m.approval {
-        Some(w) => w,
-        None => {
+        .Some(w) => w,
+        .None => {
             return (m, Cmd.none());
         }
     };
     let slot = match waiting.tab {
-        Some(id) => Slot.InTab(id),
-        None => Slot.NewTab,
+        .Some(id) => Slot.InTab(id),
+        .None => Slot.NewTab,
     };
     let cleared = Model { approval: None, ..m };
     let p = match get(cleared, slot) {
-        Some(p) if p.asks.len > 0 => p,
+        .Some(p) if p.asks.len > 0 => p,
         _ => {
             return (cleared, Cmd.none());
         }
     };
     let folks = match a {
-        Always => with_setting(cleared.people, key_of(p), waiting.permission, Setting.Allowed),
+        .Always => with_setting(cleared.people, key_of(p), waiting.permission, Setting.Allowed),
         _ => cleared.people,
     };
     let (next, sends) = answer_head(Model { people: folks, ..cleared }, slot, p, a != Answer.Deny);
@@ -423,8 +422,8 @@ fun approve(m: Model, a: Answer): (Model, Cmd<Msg>) {
  */
 fun respond(m: Model, p: AppPage, ask: Effect): (Model, Value) {
     let t = match p.trust {
-        Some(t) => t,
-        None => {
+        .Some(t) => t,
+        .None => {
             return (m, Value.Null);
         }
     };
@@ -434,29 +433,29 @@ fun respond(m: Model, p: AppPage, ask: Effect): (Model, Value) {
     }
     let (held, secret) = secret(m);
     let mm = match secret {
-        Some(mm) => mm,
-        None => {
+        .Some(mm) => mm,
+        .None => {
             return (held, Value.Null);
         }
     };
     // The generation moves past every key the app had before it was
     // forgotten, so a forgotten app can't recognise you again.
     let g = match generation_for(m.people, mm, t.host, t.origin) {
-        Ok(g) => g,
-        Err(e) => {
+        .Ok(g) => g,
+        .Err(e) => {
             return (Model { notice: Some(identity_trouble(e)), ..held }, Value.Null);
         }
     };
     let made = match ask {
-        Identity(_) => public_key(mm, t.host, t.origin, g),
-        Sign(_, challenge) => sign_in(mm, t.host, t.origin, g, challenge),
+        .Identity(_) => public_key(mm, t.host, t.origin, g),
+        .Sign(_, challenge) => sign_in(mm, t.host, t.origin, g, challenge),
         _ => {
             return (held, Value.Null);
         }
     };
     match made {
-        Ok(bytes) => (held, Value.Bytes(bytes)),
-        Err(e) => (Model { notice: Some(identity_trouble(e)), ..held }, Value.Null),
+        .Ok(bytes) => (held, Value.Bytes(bytes)),
+        .Err(e) => (Model { notice: Some(identity_trouble(e)), ..held }, Value.Null),
     }
 }
 

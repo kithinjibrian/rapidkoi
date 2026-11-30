@@ -42,10 +42,10 @@ fun notifications_file(n: Notifications): u8[] = file("notifications", "notifica
             entry("sent", Value.int(x.sent)),
             entry("read", Value.Bool(x.read)),
         ];
-        if let Some(o) = x.origin {
+        if let .Some(o) = x.origin {
             fields.push(entry("origin", Value.Bytes(o)));
         }
-        if let Some(k) = x.key {
+        if let .Some(k) = x.key {
             fields.push(entry("key", Value.Text(k)));
         }
         Value.Map(fields)
@@ -74,7 +74,7 @@ fun read_notifications(bytes: u8[]): Result<Notifications, Unreadable> {
         MAX_NOTIFICATIONS_FILE,
     )?.get("notifications").ok_or(Unreadable.Broken("there are no notifications"))?;
     let xs = match v.get("items") {
-        Some(Array(xs)) if xs.len <= MAX_NOTICES => xs,
+        .Some(.Array(xs)) if xs.len <= MAX_NOTICES => xs,
         _ => {
             return Err(
                 Unreadable.Broken("its notifications aren't a list of at most {MAX_NOTICES}"),
@@ -95,7 +95,7 @@ fun read_notifications(bytes: u8[]): Result<Notifications, Unreadable> {
     }
     let mut apps: Face[] = [];
     match v.get("apps") {
-        Some(Array(ys)) if ys.len <= MAX_NOTICES => {
+        .Some(.Array(ys)) if ys.len <= MAX_NOTICES => {
             for y of ys {
                 let path = text(y, "path").unwrap_or("");
                 if path == "" || path.len > MAX_ADDRESS || apps.any(fun(a: Face) = a.path == path) {
@@ -109,7 +109,7 @@ fun read_notifications(bytes: u8[]): Result<Notifications, Unreadable> {
                 });
             }
         }
-        None => {}
+        .None => {}
         _ => {
             return Err(Unreadable.Broken("its apps aren't a list"));
         }
@@ -120,13 +120,13 @@ fun read_notifications(bytes: u8[]): Result<Notifications, Unreadable> {
 /** One notification, every field checked. */
 fun item_of(x: Value): Result<Notification, Unreadable> {
     let id = match x.get("id").and_then(fun(n: Value) = n.as_i64()) {
-        Some(n) if n >= 1 => n,
+        .Some(n) if n >= 1 => n,
         _ => {
             return Err(Unreadable.Broken("a notification's number isn't one"));
         }
     };
     let kind = match text(x, "kind") {
-        Some("app") => Kind.App,
+        .Some("app") => Kind.App,
         _ => {
             return Err(Unreadable.Broken("a notification's kind isn't one this Rapidkoi knows"));
         }
@@ -145,20 +145,20 @@ fun item_of(x: Value): Result<Notification, Unreadable> {
         return Err(Unreadable.Broken("a notification's key is empty or too long"));
     }
     let sent = match x.get("sent").and_then(fun(n: Value) = n.as_i64()) {
-        Some(n) if n >= 0 && n <= LAST_SEEN => n,
+        .Some(n) if n >= 0 && n <= LAST_SEEN => n,
         _ => {
             return Err(Unreadable.Broken("a notification's time isn't one"));
         }
     };
     let read = match x.get("read") {
-        Some(Bool(b)) => b,
+        .Some(.Bool(b)) => b,
         _ => {
             return Err(Unreadable.Broken("a notification's read isn't true or false"));
         }
     };
     let origin = match blob(x, "origin") {
-        Some(o) if o.len == 32 => Some(o),
-        None => None,
+        .Some(o) if o.len == 32 => Some(o),
+        .None => None,
         _ => {
             return Err(Unreadable.Broken("a notification's app key isn't 32 bytes"));
         }

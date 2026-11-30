@@ -1,14 +1,14 @@
 /**
  * An app's blob files: each one named by the SHA-256 of its bytes, in the
  * app's own folder under `blobs/`, so nothing an app says becomes a path.
- * Places bytes safely, reads a piece, sweeps the files no key names, and
- * removes them all. Every function that touches the disk runs in a task,
+ * Every path is in the data folder's `Dir`. Places bytes safely, reads a
+ * piece, sweeps the files no key names, and removes them all. Every
+ * function that touches the disk runs in a task,
  * except when an app's data is cleared or forgotten, as for its database.
  *
  * Which key holds which file is `data.blobmap`; this module never opens a
  * database.
  */
-import std.fs;
 import std.crypto { sha256 };
 import trust.keys { hex };
 import data.store { OWNER_FILE };
@@ -33,61 +33,43 @@ enum BlobError {
     NotOurs,
     /** The disk refused: the system's message, never shown to the app. */
     Disk(string),
-}
+} with Eq
 
 /** Returns the sentence an app gets for a blob error. */
 fun blob_sentence(e: BlobError): string = match e {
-    TooBig => "This blob is over 16 MB",
-    Full => "This app's files are full (1 GB)",
-    TooMany => "This app has 10,000 blobs already",
-    NoSuchKey => "This app has no blob with that key",
-    Changed => "This blob changed while it was being read",
-    PastEnd => "This read starts past the blob's end",
-    BadOwner(why) => why,
-    NotOurs => "This app's database has a table Rapidkoi uses for its own",
+    .TooBig => "This blob is over 16 MB",
+    .Full => "This app's files are full (1 GB)",
+    .TooMany => "This app has 10,000 blobs already",
+    .NoSuchKey => "This app has no blob with that key",
+    .Changed => "This blob changed while it was being read",
+    .PastEnd => "This read starts past the blob's end",
+    .BadOwner(why) => why,
+    .NotOurs => "This app's database has a table Rapidkoi uses for its own",
     // The system's message can name paths and other things on this
     // computer, so the app never sees it.
-    Disk(_) => "This app's files couldn't be written",
+    .Disk(_) => "This app's files couldn't be written",
 };
 
 /**
- * Returns the folder an app's blobs live in, given its database's path:
- * `<data>/blobs/<name>` for `<data>/databases/<name>.db`, so the databases
- * folder holds nothing but databases.
+ * Returns the folder an app's blobs live in, in the data folder, given its
+ * database's name: `blobs/<name>` for `databases/<name>.db`, so the
+ * databases folder holds nothing but databases.
  */
-fun folder_for(db_path: string): string {
-    let (data, name) = split(db_path);
-    "{data}/blobs/{name}"
-}
+fun folder_for(name: string): string = "blobs/{name}";
 
 /**
  * Moves an app's blobs from where earlier versions of Rapidkoi kept them,
  * `databases/<name>.blobs`, to their own folder, when the old folder is
  * there and the new one isn't. A move that fails is tried again next time.
  */
-fun moved_in(db_path: string) {
-    let base = if db_path.ends_with(".db") { db_path.slice(0, db_path.len - 3) } else { db_path };
-    let old = "{base}.blobs";
-    let new = folder_for(db_path);
-    if fs.is_dir(old) && !fs.exists(new) {
-        let (data, _) = split(db_path);
-        if fs.make_dirs("{data}/blobs").is_ok() {
-            let _ = fs.rename(old, new);
+fun moved_in(data: Dir, name: string) {
+    let old = "databases/{name}.blobs";
+    let new = folder_for(name);
+    if data.is_dir(old) && !data.exists(new) {
+        if data.make_dirs("blobs").is_ok() {
+            let _ = data.rename(old, new);
         }
     }
-}
-
-/** The data folder and the database's name without `.db`, from `<data>/databases/<name>.db`. */
-fun split(db_path: string): (string, string) {
-    let parts = db_path.split("/");
-    let file = parts[parts.len - 1];
-    let name = if file.ends_with(".db") { file.slice(0, file.len - 3) } else { file };
-    // The data folder is two levels up: past the file and past `databases`.
-    let mut up: string[] = [];
-    for i in 0..parts.len - 2 {
-        up.push(parts[i]);
-    }
-    (up.join("/"), name)
 }
 
 /**
@@ -98,12 +80,12 @@ fun split(db_path: string): (string, string) {
  *
  * @returns the 32-byte hash; `Err(Disk)` when the disk refused
  */
-fun place(folder: string, bytes: u8[]): Result<u8[], BlobError> {
+fun place(data: Dir, folder: string, bytes: u8[]): Result<u8[], BlobError> {
     let hash = sha256(bytes);
     let name = hex(hash);
     let at = "{folder}/{name}";
-    fs.make_dirs(folder).map_err(BlobError.Disk)?;
-    if fs.is_file(at) {
+    data.make_dirs(folder).map_err(BlobError.Disk)?;
+    if data.is_file(at) {
         return Ok(hash);
     }
     // `data.queries` runs an app's writes one at a time, so one temporary
@@ -111,12 +93,12 @@ fun place(folder: string, bytes: u8[]): Result<u8[], BlobError> {
     let tmp = "{folder}/.tmp-{name}";
     // Owner-only before the bytes go in, as every file Rapidkoi keeps is:
     // an app's blobs are its data, for nobody else on this computer.
-    write_bytes(tmp, []).map_err(BlobError.Disk)?;
-    fs.set_mode(tmp, OWNER_FILE).map_err(BlobError.Disk)?;
-    write_bytes(tmp, bytes).map_err(BlobError.Disk)?;
-    fs.sync(tmp).map_err(BlobError.Disk)?;
-    fs.rename(tmp, at).map_err(BlobError.Disk)?;
-    fs.sync(folder).map_err(BlobError.Disk)?;
+    data.write_bytes(tmp, []).map_err(BlobError.Disk)?;
+    data.set_mode(tmp, OWNER_FILE).map_err(BlobError.Disk)?;
+    data.write_bytes(tmp, bytes).map_err(BlobError.Disk)?;
+    data.sync(tmp).map_err(BlobError.Disk)?;
+    data.rename(tmp, at).map_err(BlobError.Disk)?;
+    data.sync(folder).map_err(BlobError.Disk)?;
     Ok(hash)
 }
 
@@ -127,12 +109,12 @@ fun place(folder: string, bytes: u8[]): Result<u8[], BlobError> {
  * @returns the piece, shorter at the end of the file; `Err(Changed)` when
  *     the file can't be read, as when its key moved on and it was swept
  */
-fun piece(folder: string, hash: u8[], from: i64, len: i64): Result<u8[], BlobError> {
-    // lughac's `std.fs` has no seek yet, so the whole file is read.
+fun piece(data: Dir, folder: string, hash: u8[], from: i64, len: i64): Result<u8[], BlobError> {
+    // A `Dir` reads whole files only, so the whole file is read.
     // A blob is at most `MAX_BLOB`, so that's affordable.
-    let all = match read_bytes("{folder}/{hex(hash)}") {
-        Ok(b) => b,
-        Err(_) => {
+    let all = match data.read_bytes("{folder}/{hex(hash)}") {
+        .Ok(b) => b,
+        .Err(_) => {
             return Err(BlobError.Changed);
         }
     };
@@ -150,34 +132,34 @@ fun piece(folder: string, hash: u8[], from: i64, len: i64): Result<u8[], BlobErr
  * Call it only while none of this app's writes runs. A missing folder is
  * left alone, and a file that won't go is left for the next sweep.
  */
-fun sweep(folder: string, keep: Set<string>) {
-    let names = match fs.list_dir(folder) {
-        Ok(ns) => ns,
-        Err(_) => {
+fun sweep(data: Dir, folder: string, keep: Set<string>) {
+    let names = match data.list(folder) {
+        .Ok(ns) => ns,
+        .Err(_) => {
             return;
         }
     };
     for n of names {
         if !keep.has(n) {
-            let _ = fs.remove_file("{folder}/{n}");
+            let _ = data.remove_file("{folder}/{n}");
         }
     }
 }
 
 /**
  * Removes an app's blob folder and every file in it, one by one, since
- * `std.fs` deletes nothing recursively. A missing folder is fine.
+ * a `Dir` deletes nothing recursively. A missing folder is fine.
  *
  * @returns `Err` with the sentence the person sees
  */
-fun remove_all(folder: string): Result<(), string> {
-    if !fs.is_dir(folder) {
+fun remove_all(data: Dir, folder: string): Result<(), string> {
+    if !data.is_dir(folder) {
         return Ok(());
     }
     let failed = fun(e: string) = "Rapidkoi couldn't remove this app's files: {e}";
-    for n of fs.list_dir(folder).map_err(failed)? {
-        fs.remove_file("{folder}/{n}").map_err(failed)?;
+    for n of data.list(folder).map_err(failed)? {
+        data.remove_file("{folder}/{n}").map_err(failed)?;
     }
-    fs.remove_dir(folder).map_err(failed)?;
+    data.remove_dir(folder).map_err(failed)?;
     Ok(())
 }

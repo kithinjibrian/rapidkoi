@@ -12,13 +12,11 @@ import rapidkoi.guest.events { Happened, event_for };
 import rapidkoi.ui.render;
 import kivuli.testing { click, pick, texts, type_into };
 import wasmtime { Engine, Module };
-import support { t, echo, event_in };
+import support { t, echo, event_in, stand_in, store_of };
 import rapidkoi.trust.verify { Trust, Standing };
 import rapidkoi.data.restoring { restore };
-import rapidkoi.data.store { store_at };
 import rapidkoi.data.states { saved_state_in };
 import rapidkoi.data.remembered { Recalled };
-import std.fs;
 
 fun app(engine: Engine, name: string): AppPage = open_module(
     name,
@@ -35,7 +33,7 @@ fun step(m: Model, msg: Msg): Model {
 /** Notes (tab 0, current) and Mail (tab 1). */
 fun two(): Model {
     let engine = Engine.new();
-    with_pages(engine, [app(engine, "notes"), app(engine, "mail")])
+    with_pages(stand_in(), engine, [app(engine, "notes"), app(engine, "mail")])
 }
 
 fun names(m: Model): string[] = instances_of(m, m.current.unwrap()).map(
@@ -180,9 +178,8 @@ fun many(n: i64): string {
     s
 }
 
-/** Notes, signed by notes.acme.com, in a window saving to `dir`. */
-fun signed_window(dir: string): Model {
-    clean_dir(dir);
+/** Notes, signed by notes.acme.com, in a window saving to the test's folder. */
+fun signed_window(dir: Dir): Model {
     let engine = Engine.new();
     let p = AppPage {
         trust: Some(Trust {
@@ -196,33 +193,21 @@ fun signed_window(dir: string): Model {
         }),
         ..app(engine, "notes"),
     };
-    restore(with_pages(engine, [p]), store_at(dir))
+    restore(with_pages(stand_in(), engine, [p]), store_of(dir))
 }
 
-fun clean_dir(path: string) {
-    if fs.is_dir(path) {
-        for name of fs.list_dir(path).unwrap() {
-            clean_dir("{path}/{name}");
-        }
-        fs.remove_dir(path).unwrap();
-    } else if fs.exists(path) {
-        fs.remove_file(path).unwrap();
-    }
-}
-
-fun kept(dir: string, instance: string): bool = match saved_state_in(
-    store_at(dir),
+fun kept(dir: Dir, instance: string): bool = match saved_state_in(
+    store_of(dir),
     "notes.acme.com",
     [3; 32],
     instance,
 ) {
-    Read(_) => true,
+    .Read(_) => true,
     _ => false,
 };
 
 @test
-fun closing_a_window_ends_it_and_its_state() {
-    let dir = "test/tmp/instances-close";
+fun closing_a_window_ends_it_and_its_state(dir: Dir) {
     let two = step(step(signed_window(dir), add(0)), Msg.NewInstance);
     let second = two.current.unwrap();
     let echoed = step(two, add(second));
@@ -233,5 +218,4 @@ fun closing_a_window_ends_it_and_its_state() {
     assert_eq((one.tabs.len, kept(dir, ""), kept(dir, "2")), (1, false, true));
     let gone = step(one, Msg.CloseTab(second));
     assert_eq((gone.tabs.len, kept(dir, "2")), (0, false));
-    clean_dir(dir);
 }

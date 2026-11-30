@@ -20,9 +20,9 @@ fun an_update_result_gives_its_state() {
 @test
 fun bad_update_results_are_contract_errors() {
     let shown = fun(v: Value): string = match read_update(encode(v)) {
-        Err(Invalid(path, what)) => "{path}: {what}",
-        Err(e) => "{e}",
-        Ok(_) => "ok",
+        .Err(.Invalid(path, what)) => "{path}: {what}",
+        .Err(e) => "{e.debug()}",
+        .Ok(_) => "ok",
     };
     assert_eq(shown(kv([("effects", Value.Array([]))])), "update: \"state\" is missing");
     assert_eq(
@@ -55,9 +55,9 @@ fun ask(kind: string, extra: (string, Value)[]): Value {
 }
 
 fun v2_why(bytes: u8[]): string = match read_update(bytes) {
-    Err(Invalid(_, problem)) => problem,
-    Err(e) => "{e}",
-    Ok(_) => "ok",
+    .Err(.Invalid(_, problem)) => problem,
+    .Err(e) => "{e.debug()}",
+    .Ok(_) => "ok",
 };
 
 @test
@@ -129,7 +129,7 @@ fun a_fetch_effect_decodes() {
         ("body_blob", t("photo-1")),
     ]);
     match read_update(v2([upload])).unwrap().effects[0] {
-        Fetch(_, r, blob) => assert_eq((r.body, blob), ([], Some("photo-1"))),
+        .Fetch(_, r, blob) => assert_eq((r.body, blob), ([], Some("photo-1"))),
         _ => panic("expected a fetch"),
     }
     let both = ask("fetch", [
@@ -186,7 +186,7 @@ fun a_fetch_effects_shape_is_checked() {
 
 @test
 fun a_reply_is_a_response_or_an_error() {
-    let got = reply(Reply.Got(200, #{"content-type": "text/plain"}, [104, 105]));
+    let got = reply(Reply.Got(200, Map { "content-type": "text/plain" }, [104, 105]));
     assert_eq(
         encode(got),
         encode(
@@ -258,7 +258,7 @@ fun kinds_say_what_each_link_field_is() {
 @test
 fun bad_kinds_stop_the_app() {
     let why = fun(kinds: Value): string = match read_update(linked(Value.Array([]), kinds)) {
-        Err(Invalid(_, problem)) => problem,
+        .Err(.Invalid(_, problem)) => problem,
         _ => "ok",
     };
     assert_eq(why(t("note")), "\"kinds\" must be a map of field paths to kinds");

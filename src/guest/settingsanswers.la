@@ -37,7 +37,7 @@ const MAX_LISTED: i64 = 256;
  * @returns the window (with the secret read, or the name changed), and the answer for a read
  */
 fun answer_settings(m: Model, ask: Effect, grant: bool): (Model, Option<Value>) = match ask {
-    You(_) => {
+    .You(_) => {
         // A blocked app learns no name and no apps, and the secret isn't even read.
         if !grant {
             return (
@@ -55,8 +55,8 @@ fun answer_settings(m: Model, ask: Effect, grant: bool): (Model, Option<Value>) 
         let (held, mm) = secret(m);
         (held, Some(you_of(held, mm)))
     }
-    Publishers(_) => (m, Some(if grant { publishers_of(m) } else { listing("items", []) })),
-    SetName(_, first, last) => (if grant { named(m, first, last) } else { m }, None),
+    .Publishers(_) => (m, Some(if grant { publishers_of(m) } else { listing("items", []) })),
+    .SetName(_, first, last) => (if grant { named(m, first, last) } else { m }, None),
     _ => (m, None),
 };
 
@@ -128,10 +128,10 @@ fun publishers_of(m: Model): Value {
     while n >= 0 && items.len < MAX_LISTED {
         let i = latest[n];
         let signs = match app_for(m, i.host, i.origin) {
-            Some(a) => [Value.Text(a.face.name)],
-            None => match i.name {
-                Some(name) => [Value.Text(name)],
-                None => [],
+            .Some(a) => [Value.Text(a.face.name)],
+            .None => match i.name {
+                .Some(name) => [Value.Text(name)],
+                .None => [],
             },
         };
         items.push(
@@ -167,18 +167,18 @@ fun named(m: Model, first: string, last: string): Model {
  * data folder, so `update` may read it.
  */
 fun secret(m: Model): (Model, Option<Master>) {
-    if let Some(mm) = m.master {
+    if let .Some(mm) = m.master {
         return (m, Some(mm));
     }
     let s = match m.store {
-        Some(s) => s,
-        None => {
+        .Some(s) => s,
+        .None => {
             return (m, None);
         }
     };
-    match master(s) {
-        Ok(mm) => (Model { master: Some(mm), ..m }, Some(mm)),
-        Err(e) => (Model { notice: Some(identity_trouble(e)), ..m }, None),
+    match master(s, m.world.entropy) {
+        .Ok(mm) => (Model { master: Some(mm), ..m }, Some(mm)),
+        .Err(e) => (Model { notice: Some(identity_trouble(e)), ..m }, None),
     }
 }
 
@@ -191,10 +191,10 @@ fun app_for(m: Model, host: string, origin: u8[]): Option<App> = m.apps.items.it
 
 /** Your public key for an app as its fingerprint, as ⚙ shows it; empty when it can't be worked out. */
 fun key_shown(m: Model, mm: Option<Master>, x: Person): string = match mm {
-    Some(secret) => generation_for(m.people, secret, x.host, x.origin).and_then(
+    .Some(secret) => generation_for(m.people, secret, x.host, x.origin).and_then(
         fun(g: i64) = public_key(secret, x.host, x.origin, g),
     ).map(fingerprint).unwrap_or(""),
-    None => "",
+    .None => "",
 };
 
 fun listing(key: string, items: Value[]): Value = Value.Map([entry(key, Value.Array(items))]);

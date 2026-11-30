@@ -10,10 +10,9 @@
  * `verify.check_site_at`, which checks it exactly as it checks a site.
  * When to keep, open or evict a copy is `net.keeping`.
  */
-import std.fs;
 import std.crypto { sha256, equal };
 import cbor { Value, Entry, Limits, decode, encode };
-import data.store { Store, store_at, save, reason as store_reason };
+import data.store { Store, store_in, save, reason as store_reason };
 import trust.keys { hex };
 import trust.verify { SITE };
 import trust.index as key_files;
@@ -21,6 +20,8 @@ import guest.limits { MAX_BUNDLE };
 
 /** One app's kept copy: its folder. */
 struct Kept {
+    /** The data folder. */
+    s: Store,
     /** `kept/<sha256 of the host and first key>` in the data folder. */
     dir: string,
 }
@@ -37,13 +38,13 @@ struct Meta {
      * longer updates. `None` while the site is still this app's.
      */
     moved: Option<u8[]>,
-}
+} with Eq
 
 /** Why a kept copy couldn't be written or removed. */
 enum KeptError {
     /** A file system failure: the path, the system's message. */
     Io(string, string),
-}
+} with Eq
 
 /** The largest `meta` file read back, in bytes. */
 const MAX_META: i64 = 4096;
@@ -53,7 +54,8 @@ const MAX_META: i64 = 4096;
  * `localhost:8000`) and the first key trusted for it. Touches nothing.
  */
 fun kept_for(s: Store, host: string, origin: u8[]): Kept = Kept {
-    dir: "{s.dir}/kept/{hex(sha256("app\n{host}\n{hex(origin)}".to_bytes()))}",
+    s: s,
+    dir: "kept/{hex(sha256("app\n{host}\n{hex(origin)}".to_bytes()))}",
 };
 
 /**
@@ -61,7 +63,8 @@ fun kept_for(s: Store, host: string, origin: u8[]): Kept = Kept {
  * per app. Touches nothing.
  */
 fun old_for(s: Store, host: string): Kept = Kept {
-    dir: "{s.dir}/kept/{hex(sha256("host\n{host}".to_bytes()))}",
+    s: s,
+    dir: "kept/{hex(sha256("host\n{host}".to_bytes()))}",
 };
 
 /**
@@ -78,19 +81,22 @@ fun adopt(s: Store, host: string, origin: u8[], signers: u8[][]) {
     if !has(old) || has(now) {
         return;
     }
-    let signer = match read_bytes("{old.dir}/key") {
-        Ok(b) => key_files.read_key_file(b).map(fun(kf) = kf.key).ok(),
-        Err(_) => None,
+    let signer = match s.dir.read_bytes("{old.dir}/key") {
+        .Ok(b) => key_files.read_key_file(b).map(fun(kf) = kf.key).ok(),
+        .Err(_) => None,
     };
-    if let Some(key) = signer {
+    if let .Some(key) = signer {
         if signers.any(fun(k: u8[]) = equal(k, key)) {
-            fs.rename(old.dir, now.dir).unwrap_or(());
+            s.dir.rename(old.dir, now.dir).unwrap_or(());
         }
     }
 }
 
 /** Says whether there's a copy to check, which is when its index is there. */
-fun has(k: Kept): bool = fs.is_file("{k.dir}/index");
+fun has(k: Kept): bool = k.s.dir.is_file("{k.dir}/index");
+
+/** A file of a kept copy, for sentences. */
+fun shown(k: Kept, name: string): string = "{k.s.at}/{k.dir}/{name}";
 
 /**
  * Returns a `get` over the kept files, for `verify.check_site_at`: the key,
@@ -100,16 +106,16 @@ fun has(k: Kept): bool = fs.is_file("{k.dir}/index");
  */
 fun files(k: Kept): fun(string): Result<(i64, u8[]), string> = fun(path: string) {
     let name = match file_of(path) {
-        Some(n) => n,
-        None => {
+        .Some(n) => n,
+        .None => {
             return Ok((404, []));
         }
     };
     let file = "{k.dir}/{name}";
-    if !fs.is_file(file) {
+    if !k.s.dir.is_file(file) {
         return Ok((404, []));
     }
-    let bytes = read_bytes(file)?;
+    let bytes = k.s.dir.read_bytes(file)?;
     // A site's answer is bounded, so the copy of it is bounded the same way.
     if bytes.len > MAX_BUNDLE {
         return Err("the kept {name} is too large");
@@ -126,15 +132,16 @@ fun files(k: Kept): fun(string): Result<(i64, u8[]), string> = fun(path: string)
  *     and why
  */
 fun keep(k: Kept, key: u8[], index: u8[], build: u8[]): Result<(), KeptError> {
-    let at = store_at(k.dir);
+    let at = store_in(k.s, k.dir);
     let name = "{hex(sha256(build))}.rkb";
     for (file, bytes) of [(name, build), ("index", index), ("key", key)] {
-        save(at, file, bytes).map_err(fun(e) = KeptError.Io("{k.dir}/{file}", store_reason(e)))?;
+        save(at, file, bytes).map_err(fun(e) = KeptError.Io(shown(k, file), store_reason(e)))?;
     }
-    for other of fs.list_dir(k.dir).map_err(fun(e: string) = KeptError.Io(k.dir, e))? {
+    for other of k.s.dir.list(k.dir).map_err(fun(e: string) = KeptError.Io(shown(k, ""), e))? {
         if other.ends_with(".rkb") && other != name {
-            let old = "{k.dir}/{other}";
-            fs.remove_file(old).map_err(fun(e: string) = KeptError.Io(old, e))?;
+            k.s.dir.remove_file("{k.dir}/{other}").map_err(
+                fun(e: string) = KeptError.Io(shown(k, other), e),
+            )?;
         }
     }
     Ok(())
@@ -143,10 +150,10 @@ fun keep(k: Kept, key: u8[], index: u8[], build: u8[]): Result<(), KeptError> {
 /** Reads a kept copy's meta: `None` when there's none, or it can't be read. */
 fun read_meta(k: Kept): Option<Meta> {
     let file = "{k.dir}/meta";
-    if !fs.is_file(file) {
+    if !k.s.dir.is_file(file) {
         return None;
     }
-    let bytes = read_bytes(file).ok()?;
+    let bytes = k.s.dir.read_bytes(file).ok()?;
     let bounds = Limits { max_depth: 2, max_items: 16, max_bytes: MAX_META, max_string: MAX_META };
     let v = decode(bytes, bounds).ok()?;
     if v.get("kind").and_then(fun(x: Value) = x.as_text()) != Some("rapidkoi kept") {
@@ -155,7 +162,7 @@ fun read_meta(k: Kept): Option<Meta> {
     let number = fun(name: string) = v.get(name).and_then(fun(x: Value) = x.as_i64()).unwrap_or(0);
     // An older meta has no `moved`, which means the site is still the app's.
     let moved = match v.get("moved") {
-        Some(Bytes(b)) if b.len == 32 => Some(b),
+        .Some(.Bytes(b)) if b.len == 32 => Some(b),
         _ => None,
     };
     Some(Meta { checked: number("checked"), opened: number("opened"), moved: moved })
@@ -170,16 +177,16 @@ fun write_meta(k: Kept, m: Meta): Result<(), KeptError> {
         entry("opened", Value.int(m.opened)),
         entry("moved", m.moved.map(fun(k: u8[]) = Value.Bytes(k)).unwrap_or(Value.Null)),
     ];
-    save(store_at(k.dir), "meta", encode(Value.Map(entries))).map_err(
-        fun(e) = KeptError.Io("{k.dir}/meta", store_reason(e)),
+    save(store_in(k.s, k.dir), "meta", encode(Value.Map(entries))).map_err(
+        fun(e) = KeptError.Io(shown(k, "meta"), store_reason(e)),
     )
 }
 
 /** Returns how many bytes a kept copy takes, not counting its meta: 0 when there's none. */
 fun size_of(k: Kept): i64 {
-    let names = match fs.list_dir(k.dir) {
-        Ok(n) => n,
-        Err(_) => {
+    let names = match k.s.dir.list(k.dir) {
+        .Ok(n) => n,
+        .Err(_) => {
             return 0;
         }
     };
@@ -187,7 +194,7 @@ fun size_of(k: Kept): i64 {
     for name of names {
         // `meta` is Rapidkoi's own note about the copy, not part of the app.
         if name != "meta" {
-            total += read_bytes("{k.dir}/{name}").map(fun(b: u8[]) = b.len).unwrap_or(0);
+            total += k.s.dir.size("{k.dir}/{name}").unwrap_or(0);
         }
     }
     total
@@ -198,14 +205,15 @@ fun size_of(k: Kept): i64 {
  * to do. `Err(Io)` names the file or folder that couldn't be removed.
  */
 fun remove(k: Kept): Result<(), KeptError> {
-    if !fs.is_dir(k.dir) {
+    if !k.s.dir.is_dir(k.dir) {
         return Ok(());
     }
-    for name of fs.list_dir(k.dir).map_err(fun(e: string) = KeptError.Io(k.dir, e))? {
-        let file = "{k.dir}/{name}";
-        fs.remove_file(file).map_err(fun(e: string) = KeptError.Io(file, e))?;
+    for name of k.s.dir.list(k.dir).map_err(fun(e: string) = KeptError.Io(shown(k, ""), e))? {
+        k.s.dir.remove_file("{k.dir}/{name}").map_err(
+            fun(e: string) = KeptError.Io(shown(k, name), e),
+        )?;
     }
-    fs.remove_dir(k.dir).map_err(fun(e: string) = KeptError.Io(k.dir, e))?;
+    k.s.dir.remove_dir(k.dir).map_err(fun(e: string) = KeptError.Io(shown(k, ""), e))?;
     Ok(())
 }
 
@@ -218,15 +226,15 @@ fun remove(k: Kept): Result<(), KeptError> {
  * @returns how many were removed; `Err(Io)` for the first that couldn't be
  */
 fun evict(s: Store, held: Kept[], limit: i64): Result<i64, KeptError> {
-    let root = "{s.dir}/kept";
-    if !fs.is_dir(root) {
+    let root = "kept";
+    if !s.dir.is_dir(root) {
         return Ok(0);
     }
     let kept_dirs = held.map(fun(k: Kept) = k.dir);
     let mut all: (i64, Kept, i64)[] = [];
     let mut total = 0;
-    for name of fs.list_dir(root).map_err(fun(e: string) = KeptError.Io(root, e))? {
-        let k = Kept { dir: "{root}/{name}" };
+    for name of s.dir.list(root).map_err(fun(e: string) = KeptError.Io("{s.at}/{root}", e))? {
+        let k = Kept { s: s, dir: "{root}/{name}" };
         let size = size_of(k);
         total += size;
         if !kept_dirs.any(fun(d: string) = d == k.dir) {
@@ -247,7 +255,7 @@ fun evict(s: Store, held: Kept[], limit: i64): Result<i64, KeptError> {
 
 /** Returns a plain sentence for a kept-copy error. */
 fun reason(e: KeptError): string = match e {
-    Io(path, why) => "{path}: {why}",
+    .Io(path, why) => "{path}: {why}",
 };
 
 /** The kept file a site path names: `key`, `index`, or a build by its 64 lowercase hex digits. */

@@ -11,14 +11,14 @@ import rapidkoi.ui.content { app_view };
 import rapidkoi.window.actions { Msg };
 import rapidkoi.commands.pack { make };
 import kivuli.testing { click, texts };
-import support { write_counting, png };
-import std.fs;
+import rapidkoi.window.world { World };
+import rapidkoi.commands.desk { Desk };
+import support { write_counting, png, world_in, TestFs };
 
-/** The fixture written to its own file for test `name`, and opened. */
-fun started(name: string): Model {
-    let path = "test/tmp/counting-{name}.wasm";
-    write_counting(path);
-    let (m, _) = start(["./main", path], None);
+/** The fixture written to the test's folder, and opened in a window that reaches only that folder. */
+fun started(dir: Dir, w: World): Model {
+    write_counting(dir, "counting.wasm");
+    let (m, _) = start(["./main", "counting.wasm"], w, None);
     m
 }
 
@@ -31,22 +31,27 @@ fun add(m: Model): Model = step(m, click(view(m), "Add").unwrap());
 
 /** The app's texts: its page alone, not the frame. */
 fun shown(m: Model): string[] = match page_of(m) {
-    App(a) => texts(app_view(m.current.unwrap_or(-1), a, m)),
-    Home => [],
+    .App(a) => texts(app_view(m.current.unwrap_or(-1), a, m)),
+    .Home => [],
 };
 
 fun has(m: Model, s: string): bool = shown(m).any(fun(x: string) = x == s);
 
 @test
-fun it_opens_at_zero_and_add_counts() {
-    let m = started("opens");
+fun it_opens_at_zero_and_add_counts(dir: Dir, net: Net, clock: Clock, entropy: Entropy) {
+    let m = started(dir, world_in(dir, net, clock, entropy));
     assert(has(m, "Count: 0"));
     assert(has(add(add(m)), "Count: 2"));
 }
 
 @test
-fun home_keeps_the_count_and_a_closed_app_opens_fresh() {
-    let mut m = add(add(started("home")));
+fun home_keeps_the_count_and_a_closed_app_opens_fresh(
+    dir: Dir,
+    net: Net,
+    clock: Clock,
+    entropy: Entropy,
+) {
+    let mut m = add(add(started(dir, world_in(dir, net, clock, entropy))));
     m = step(m, Msg.Home);
     m = step(m, Msg.Select(0));
     assert(has(m, "Count: 2"));
@@ -57,21 +62,22 @@ fun home_keeps_the_count_and_a_closed_app_opens_fresh() {
 }
 
 @test
-fun a_pinned_app_opens_from_home() {
-    let mut m = step(started("pinned"), Msg.TogglePin);
+fun a_pinned_app_opens_from_home(dir: Dir, net: Net, clock: Clock, entropy: Entropy) {
+    let mut m = step(started(dir, world_in(dir, net, clock, entropy)), Msg.TogglePin);
     m = step(m, Msg.NewTab);
     m = step(m, Msg.OpenPinned(m.pinned[0].path, None));
     assert(has(m, "Count: 0"));
 }
 
 @test
-fun packed_as_a_bundle_it_runs_the_same() {
-    let module = "test/tmp/counting-packed.wasm";
-    let icon = "test/tmp/counting-icon.png";
-    let out = "test/tmp/counting.rkb";
-    write_counting(module);
-    write_bytes(icon, png(128, 128)).unwrap();
-    let packed = make([
+fun packed_as_a_bundle_it_runs_the_same(dir: Dir, net: Net, clock: Clock, entropy: Entropy) {
+    let module = "counting-packed.wasm";
+    let icon = "counting-icon.png";
+    let out = "counting.rkb";
+    write_counting(dir, module);
+    dir.write_bytes(icon, png(128, 128)).unwrap();
+    let d = Desk { fs: TestFs { root: dir }, entropy: entropy, home: None };
+    let packed = make(d, [
         module,
         "--name",
         "Counting",
@@ -86,7 +92,7 @@ fun packed_as_a_bundle_it_runs_the_same() {
         "--force",
     ]);
     assert(packed.is_ok());
-    let (opened, _) = start(["./main", out], None);
+    let (opened, _) = start(["./main", out], world_in(dir, net, clock, entropy), None);
     // The bundle's icon and manifest came with it.
     let page = opened.tabs[0].page;
     assert(page.icon.is_some());
@@ -99,7 +105,4 @@ fun packed_as_a_bundle_it_runs_the_same() {
     // Reloading keeps the count.
     m = step(m, Msg.Reload);
     assert(has(m, "Count: 1"));
-    for f of [module, icon, out] {
-        fs.remove_file(f).unwrap();
-    }
 }

@@ -91,8 +91,8 @@ fun colour_of(c: Colour, t: Theme): Paint = Paint.Color(rgba(c, t));
 
 /** Resolves a gap or padding to pixels, from a spacing token or as given. */
 fun space_of(m: Measure): i64 = match m {
-    Px(n) => n,
-    Named(name) => match name {
+    .Px(n) => n,
+    .Named(name) => match name {
         "xs" => SPACE_XS,
         "sm" => SPACE_SM,
         "md" => SPACE_MD,
@@ -103,8 +103,8 @@ fun space_of(m: Measure): i64 = match m {
 
 /** Resolves a corner's radius to pixels, from a radius token or as given. */
 fun corner_of(m: Measure): i64 = match m {
-    Px(n) => n,
-    Named(name) => match name {
+    .Px(n) => n,
+    .Named(name) => match name {
         "small" => CORNER_SMALL,
         "medium" => BUTTON_RADIUS,
         "large" => PAGE_RADIUS,
@@ -114,10 +114,10 @@ fun corner_of(m: Measure): i64 = match m {
 
 /** Where a node sits in its parent, as kivuli says it. */
 fun align_of(p: Place): Align = match p {
-    Start => Align.Start,
-    Center => Align.Center,
-    End => Align.End,
-    Stretch => Align.Fill,
+    .Start => Align.Start,
+    .Center => Align.Center,
+    .End => Align.End,
+    .Stretch => Align.Fill,
 };
 
 /** The person's switches for one app: force their own colours, their text size, or both. */
@@ -147,7 +147,7 @@ fun resolve_for(l: Look, t: Theme, own: Own, pressable: bool): Drawn {
     let paint = fun(c: Colour) = colour_of(c, t);
     // The app's own colour, or Rapidkoi's `name` in its place when forced.
     let forced = fun(c: Colour, name: string): Option<Paint> = match c {
-        Named(_) => Some(paint(c)),
+        .Named(_) => Some(paint(c)),
         _ => if own.colours {
             if name == "" { None } else { Some(paint(Colour.Named(name))) }
         } else {
@@ -155,13 +155,13 @@ fun resolve_for(l: Look, t: Theme, own: Own, pressable: bool): Drawn {
         },
     };
     let scaled = fun(n: i64, rapidkoi_s: bool): i64 = if rapidkoi_s || own.text_size {
-        (n as f64 * t.scale + 0.5) as i64
+        (n.round<f64>() * t.scale + 0.5).saturate<i64>()
     } else {
         n
     };
     let space = fun(m: Measure): i64 = match m {
-        Named(_) => scaled(space_of(m), true),
-        Px(n) => scaled(n, false),
+        .Named(_) => scaled(space_of(m), true),
+        .Px(n) => scaled(n, false),
     };
     let mut states: (State, Drawn)[] = [];
     for (name, inner) of l.states {
@@ -172,7 +172,7 @@ fun resolve_for(l: Look, t: Theme, own: Own, pressable: bool): Drawn {
             "disabled" => Some(State.Disabled),
             _ => None,
         };
-        if let Some(s) = state {
+        if let .Some(s) = state {
             states.push((s, resolve_for(inner, t, own, pressable)));
         }
     }
@@ -199,10 +199,10 @@ fun resolve_for(l: Look, t: Theme, own: Own, pressable: bool): Drawn {
         shadow: if own.colours { l.shadow.map(fun(_: string) = "none") } else { l.shadow },
         opacity: l.opacity,
         size: l.size.map(fun(s: TextSize) = match s {
-            Pt(n) => Size.Pt(scaled(n, false)),
+            .Pt(n) => Size.Pt(scaled(n, false)),
             // Relative to the body size, so body text and rem follow it.
-            Rem(x) => Size.Scale(x),
-            Named(n) => match n {
+            .Rem(x) => Size.Scale(x),
+            .Named(n) => match n {
                 "title" => Size.Pt(scaled(TEXT_TITLE, true)),
                 "heading" => Size.Pt(scaled(TEXT_HEADING, true)),
                 "small" => Size.Scale(0.875),
@@ -231,38 +231,38 @@ fun resolve_for(l: Look, t: Theme, own: Own, pressable: bool): Drawn {
  */
 fun styles_of(d: Drawn): Styling[] {
     let mut out: Styling[] = [];
-    if let Some(p) = d.background {
+    if let .Some(p) = d.background {
         out.push(Background { color: p, ..Background.theme() });
     }
-    if let Some(g) = d.gradient {
+    if let .Some(g) = d.gradient {
         // Pushed as its own value: kivuli merges it with the colour into one
         // background.
         out.push(Background { gradient: g, ..Background.theme() });
     }
-    if let Some(p) = d.color {
+    if let .Some(p) = d.color {
         out.push(Text { color: p, ..Text.theme() });
     }
-    if let Some((w, p)) = d.border {
+    if let .Some((w, p)) = d.border {
         out.push(Border {
             all: Side { width: Width.Px(w), color: p, style: Line.Solid },
             ..Border.theme(),
         });
     }
-    if let Some(r) = d.corner {
+    if let .Some(r) = d.corner {
         out.push(Border { radius: Radius.All(r), ..Border.theme() });
     }
-    if let Some((w, p)) = d.outline {
+    if let .Some((w, p)) = d.outline {
         out.push(Outline { width: Width.Px(w), color: p, style: Line.Solid, ..Outline.theme() });
     }
-    if let Some(g) = d.gap {
+    if let .Some(g) = d.gap {
         out.push(gap(g));
     }
-    if let Some((v, h)) = d.padding {
+    if let .Some((v, h)) = d.padding {
         out.push(padding_xy(h, v));
     }
     let px = fun(o: Option<i64>): Width = match o {
-        Some(n) => Width.Px(n),
-        None => Width.Theme,
+        .Some(n) => Width.Px(n),
+        .None => Width.Theme,
     };
     if d.width.is_some() || d.height.is_some() || d.min_width.is_some() || d.max_width.is_some() || d.min_height.is_some() || d.max_height.is_some() {
         out.push(Sizing {
@@ -275,7 +275,7 @@ fun styles_of(d: Drawn): Styling[] {
             ..Sizing.theme(),
         });
     }
-    if let Some(s) = d.shadow {
+    if let .Some(s) = d.shadow {
         out.push(match s {
             "sm" => Shadow.sm(),
             "md" => Shadow.md(),
@@ -283,16 +283,16 @@ fun styles_of(d: Drawn): Styling[] {
             _ => Shadow.off(),
         });
     }
-    if let Some(o) = d.opacity {
+    if let .Some(o) = d.opacity {
         out.push(Effects.opacity(o));
     }
-    if let Some(s) = d.size {
+    if let .Some(s) = d.size {
         out.push(Font { size: s, ..Font.theme() });
     }
-    if let Some(w) = d.weight {
+    if let .Some(w) = d.weight {
         out.push(Font { weight: w, ..Font.theme() });
     }
-    if let Some(f) = d.family {
+    if let .Some(f) = d.family {
         out.push(Font { family: f, ..Font.theme() });
     }
     if d.italic {
@@ -311,11 +311,11 @@ fun styles_of(d: Drawn): Styling[] {
  */
 fun gradient_of(g: Blend, t: Theme, own: Own): Option<Gradient> {
     let stops = match g {
-        Linear(_, ss) => ss,
-        Ellipse(_, _, _, _, ss) => ss,
+        .Linear(_, ss) => ss,
+        .Ellipse(_, _, _, _, ss) => ss,
     };
     let named = fun(s: ColourStop): bool = match s.colour {
-        Named(_) => true,
+        .Named(_) => true,
         _ => false,
     };
     if own.colours && !stops.all(named) {
@@ -323,10 +323,15 @@ fun gradient_of(g: Blend, t: Theme, own: Own): Option<Gradient> {
     }
     let drawn = stops.map(fun(s: ColourStop) = Stop { color: colour_of(s.colour, t), at: s.at });
     Some(match g {
-        Linear(deg, _) => Gradient.Linear(deg, drawn),
+        .Linear(deg, _) => Gradient.Linear(deg, drawn),
         // kivuli keeps an ellipse in f32s, which is precise enough for a shape.
-        Ellipse(x, y, a, d, _) => Gradient.Ellipse(
-            Ellipse { x: x as f32, y: y as f32, across: a as f32, down: d as f32 },
+        .Ellipse(x, y, a, d, _) => Gradient.Ellipse(
+            Ellipse {
+                x: x.saturate<f32>(),
+                y: y.saturate<f32>(),
+                across: a.saturate<f32>(),
+                down: d.saturate<f32>(),
+            },
             drawn,
         ),
     })
@@ -334,12 +339,15 @@ fun gradient_of(g: Blend, t: Theme, own: Own): Option<Gradient> {
 
 /** A colour's channels: a name's from the theme, a mix computed between its two colours. */
 fun rgba(c: Colour, t: Theme): Color = match c {
-    Raw(r, g, b, a) => Color { red: r, green: g, blue: b, alpha: a },
-    Named(name) => hex(theme_hex(name, t)),
-    Mix(a, b, x) => {
+    .Raw(r, g, b, a) => Color { red: r, green: g, blue: b, alpha: a },
+    .Named(name) => hex(theme_hex(name, t)),
+    .Mix(a, b, x) => {
         let from = rgba(a, t);
         let to = rgba(b, t);
-        let step = fun(p: i64, q: i64): i64 = (p as f64 + (q - p) as f64 * x + 0.5) as i64;
+        let step = fun(
+            p: i64,
+            q: i64,
+        ): i64 = (p.round<f64>() + (q - p).round<f64>() * x + 0.5).saturate<i64>();
         Color {
             red: step(from.red, to.red),
             green: step(from.green, to.green),

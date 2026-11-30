@@ -5,8 +5,7 @@
  * (`ui.layout`). The state and what changes it live in `window.window` and
  * the other `window` modules. `view` never calls a guest.
  */
-import kivuli { View, Cmd, Sub, FileFilter };
-import std.time;
+import kivuli { View, Cmd, Subscription, FileFilter };
 import window.actions { Msg, PanelPage, ShieldPage, Confirm, TabAction, PinAction };
 import window.tabs { AppPage, Tab, Pin, handle, is_loading };
 import net.loads;
@@ -39,6 +38,7 @@ import boot.settle { settled, both };
 import boot.boot as stages;
 import data.sessions { restored };
 import data.store { Store };
+import window.world { World };
 import ui.render;
 import ui.layout;
 import ui.frame { address_of };
@@ -50,17 +50,24 @@ import net.address { is_address };
  * window shows a notice saying so.
  *
  * @param argv the program's arguments, `argv[0]` its path
+ * @param w what the window may touch outside itself
+ * @param env where the data folder is (`$XDG_DATA_HOME`, `$HOME`)
  */
-fun boot(argv: string[]): (Model, Cmd<Msg>) = match session_store() {
-    Ok(s) => start(argv, Some(s)),
-    Err(e) => {
-        let (m, cmd) = start(argv, None);
+fun boot(argv: string[], w: World, env: Env): (Model, Cmd<Msg>) = match session_store(w.fs, env) {
+    .Ok(s) => start(argv, w, Some(s)),
+    .Err(e) => {
+        let (m, cmd) = start(argv, w, None);
         (for_rapidkoi(m, nothing_saved(store.reason(e))), cmd)
     }
 };
 
 /** Builds the first window with the new tab built into ./main (`start_with`). */
-fun start(argv: string[], s: Option<Store>): (Model, Cmd<Msg>) = start_with(argv, s, newtab.BUNDLE);
+fun start(argv: string[], w: World, s: Option<Store>): (Model, Cmd<Msg>) = start_with(
+    argv,
+    w,
+    s,
+    newtab.BUNDLE,
+);
 
 /**
  * Builds the first window on a data folder (or none, saving nothing), the
@@ -69,9 +76,10 @@ fun start(argv: string[], s: Option<Store>): (Model, Cmd<Msg>) = start_with(argv
  */
 fun start_with(
     argv: string[],
+    w: World,
     s: Option<Store>,
     bundle: u8[],
-): (Model, Cmd<Msg>) = stages.start_with(argv, s, bundle);
+): (Model, Cmd<Msg>) = stages.start_with(argv, w, s, bundle);
 
 /** A minute, in milliseconds: how often times on screen are brought up to date. */
 const MINUTE_MS: i64 = 60_000;
@@ -83,27 +91,27 @@ const MINUTE_MS: i64 = 60_000;
  * against its site every `CHECK_EVERY_MS` and when the window comes back to
  * the front.
  */
-fun subscriptions(m: Model): Sub<Msg> {
-    let mut subs: Sub<Msg>[] = [];
+fun subscriptions(m: Model): Subscription<Msg> {
+    let mut subs: Subscription<Msg>[] = [];
     if m.tabs.any(fun(t: Tab) = is_loading(t.page)) {
-        subs.push(Sub.every(120, Msg.Tick));
+        subs.push(Subscription.every(120, Msg.Tick));
     }
     let in_front = match window.page_of(m) {
-        App(p) => p.cached.is_some(),
-        Home => false,
+        .App(p) => p.cached.is_some(),
+        .Home => false,
     };
     // A time on screen such as "5 minutes ago" has to move on as minutes pass.
     if zones.shows_time(m) {
-        subs.push(Sub.every(MINUTE_MS, Msg.Tick));
+        subs.push(Subscription.every(MINUTE_MS, Msg.Tick));
     }
     if in_front {
-        subs.push(Sub.every(CHECK_EVERY_MS, Msg.CheckForUpdates));
-        subs.push(Sub.window_active(fun(on: bool) = Msg.WindowActive(on)));
+        subs.push(Subscription.every(CHECK_EVERY_MS, Msg.CheckForUpdates));
+        subs.push(Subscription.window_active(fun(on: bool) = Msg.WindowActive(on)));
     }
     match subs.len {
-        0 => Sub.none(),
+        0 => Subscription.none(),
         1 => subs[0],
-        _ => Sub.batch(subs),
+        _ => Subscription.batch(subs),
     }
 }
 
@@ -136,7 +144,7 @@ fun update(m: Model, msg: Msg): (Model, Cmd<Msg>) {
 
 /** The page the window shows: its tab and its app's path; `None` on home. */
 fun shown(m: Model): Option<(i64, string)> = match (m.current, window.page_of(m)) {
-    (Some(id), App(a)) => Some((id, a.path)),
+    (.Some(id), .App(a)) => Some((id, a.path)),
     _ => None,
 };
 
@@ -145,62 +153,62 @@ fun shared(p: AppPage): string = if is_address(p.path) { address_of(p) } else { 
 
 /** Handles one message from the window, before the window is settled. */
 fun handle_msg(m: Model, msg: Msg): (Model, Cmd<Msg>) = match msg {
-    Tab(id, inner) => (window.with_tab(m, id, fun(a: AppPage) = handle(a, inner)), Cmd.none()),
+    .Tab(id, inner) => (window.with_tab(m, id, fun(a: AppPage) = handle(a, inner)), Cmd.none()),
     // A tab can be chosen from the address box's suggestions, and clearing
     // the draft closes them.
-    Select(id) => (window.show_tab(Model { draft: "", ..m }, id), Cmd.none()),
-    NewTab => (window.new_blank(m), Cmd.focus("address")),
-    Home => (window.go_home(m), Cmd.focus("address")),
-    CloseTab(id) => (close_instance(m, id), Cmd.none()),
-    CloseApp(id) => (close_app(m, id), Cmd.none()),
+    .Select(id) => (window.show_tab(Model { draft: "", ..m }, id), Cmd.none()),
+    .NewTab => (window.new_blank(m), Cmd.focus("address")),
+    .Home => (window.go_home(m), Cmd.focus("address")),
+    .CloseTab(id) => (close_instance(m, id), Cmd.none()),
+    .CloseApp(id) => (close_app(m, id), Cmd.none()),
     // The widgets on the new tab are Rapidkoi's, not the new tab app's, so
     // their clicks are handled here and never reach the app.
-    FromNewTab(OpenWidget(i)) => widgetchoices.opened(m, i),
-    FromNewTab(OpenWidgetPlace(i, k)) => widgetchoices.opened_at(m, i, k),
-    FromNewTab(RemoveWidget(i)) => (widgetchoices.removed(m, i), Cmd.none()),
+    .FromNewTab(.OpenWidget(i)) => widgetchoices.opened(m, i),
+    .FromNewTab(.OpenWidgetPlace(i, k)) => widgetchoices.opened_at(m, i, k),
+    .FromNewTab(.RemoveWidget(i)) => (widgetchoices.removed(m, i), Cmd.none()),
     // Everything else goes to the new tab's app, and what it asks is
     // answered by Settle, as for any app.
-    FromNewTab(inner) => (
+    .FromNewTab(inner) => (
         Model { newtab: m.newtab.map(fun(p: AppPage) = handle(p, inner)), ..m },
         Cmd.none(),
     ),
     // Restore adds the last session's windows to what's open, and the
     // current windows win where the two overlap. The restored session then
     // becomes part of the current one, so it can't be restored twice.
-    RestoreSession => match m.previous {
-        Some(o) => navigate.reopen_all(restored(Model { previous: None, ..m }), o),
-        None => (m, Cmd.none()),
+    .RestoreSession => match m.previous {
+        .Some(o) => navigate.reopen_all(restored(Model { previous: None, ..m }), o),
+        .None => (m, Cmd.none()),
     },
-    NewInstance => navigate.new_instance(m),
-    RenameInstance(id) => (start_rename(m, id), Cmd.none()),
-    InstanceName(typed) => (
+    .NewInstance => navigate.new_instance(m),
+    .RenameInstance(id) => (start_rename(m, id), Cmd.none()),
+    .InstanceName(typed) => (
         Model { renaming: m.renaming.map(fun(r: (i64, string)) = (r.0, typed)), ..m },
         Cmd.none(),
     ),
-    ConfirmRename => (confirm_rename(m), Cmd.none()),
+    .ConfirmRename => (confirm_rename(m), Cmd.none()),
     // Typing in the box starts editing: on an app, what's typed replaces its
     // address in the box until Enter or Dismiss.
-    Draft(text) => (Model { draft: text, editing: true, ..m }, Cmd.none()),
-    Go => navigate.go(m),
-    Dismiss => (Model { draft: "", editing: false, ..m }, Cmd.none()),
+    .Draft(text) => (Model { draft: text, editing: true, ..m }, Cmd.none()),
+    .Go => navigate.go(m),
+    .Dismiss => (Model { draft: "", editing: false, ..m }, Cmd.none()),
     // One card at a time: opening the shield's closes site settings.
-    Shield(page) => (
+    .Shield(page) => (
         Model { shield: page, panel: if page.is_some() { None } else { m.panel }, ..m },
         Cmd.none(),
     ),
-    EditAddress => match window.page_of(m) {
-        App(a) => (Model { editing: true, draft: a.path, ..m }, Cmd.focus("address")),
-        Home => (m, Cmd.focus("address")),
+    .EditAddress => match window.page_of(m) {
+        .App(a) => (Model { editing: true, draft: a.path, ..m }, Cmd.focus("address")),
+        .Home => (m, Cmd.focus("address")),
     },
-    OpenPinned(path, origin) => navigate.open_pin(m, path, origin),
-    OpenPlace(to, origin) => navigate.open_place(m, to, origin),
-    WidgetSwitch(name, on) => (widgetchoices.switched(m, name, on), Cmd.none()),
-    PickReplace(i) => (widgetchoices.picked(m, i), Cmd.none()),
-    Replace => (widgetchoices.replaced(m), Cmd.none()),
-    CancelReplace => (widgetchoices.cancelled(m), Cmd.none()),
-    Approve(a) => approve(m, a),
-    SetPermission(name, s) => (set_permission(m, name, s), Cmd.none()),
-    TogglePanel => (
+    .OpenPinned(path, origin) => navigate.open_pin(m, path, origin),
+    .OpenPlace(to, origin) => navigate.open_place(m, to, origin),
+    .WidgetSwitch(name, on) => (widgetchoices.switched(m, name, on), Cmd.none()),
+    .PickReplace(i) => (widgetchoices.picked(m, i), Cmd.none()),
+    .Replace => (widgetchoices.replaced(m), Cmd.none()),
+    .CancelReplace => (widgetchoices.cancelled(m), Cmd.none()),
+    .Approve(a) => approve(m, a),
+    .SetPermission(name, s) => (set_permission(m, name, s), Cmd.none()),
+    .TogglePanel => (
         Model {
             panel: if m.panel.is_some() { None } else { Some(PanelPage.Main) },
             // One card at a time: site settings close the shield's. A
@@ -215,15 +223,15 @@ fun handle_msg(m: Model, msg: Msg): (Model, Cmd<Msg>) = match msg {
     ),
     // This only ever closes, never toggles: a popover may report closing
     // more than once, and a toggle would reopen it over everything.
-    ClosePanel => (Model { panel: None, ..m }, Cmd.none()),
-    TogglePin => (pins.toggle_pin(m), Cmd.none()),
-    Menu(open) => (Model { menu: open, ..m }, Cmd.none()),
-    Bell(action) => navigate.on_bell(m, action),
-    OpenSettings => (ownapps.open_settings(Model { menu: false, ..m }), Cmd.none()),
-    BackUp => (backup.back_up(m), Cmd.none()),
-    OpenAllApps => (ownapps.open_all_apps(m), Cmd.none()),
+    .ClosePanel => (Model { panel: None, ..m }, Cmd.none()),
+    .TogglePin => (pins.toggle_pin(m), Cmd.none()),
+    .Menu(open) => (Model { menu: open, ..m }, Cmd.none()),
+    .Bell(action) => navigate.on_bell(m, action),
+    .OpenSettings => (ownapps.open_settings(Model { menu: false, ..m }), Cmd.none()),
+    .BackUp => (backup.back_up(m), Cmd.none()),
+    .OpenAllApps => (ownapps.open_all_apps(m), Cmd.none()),
     // The chosen file opens as a typed path does.
-    OpenApp => (
+    .OpenApp => (
         Model { menu: false, ..m },
         Cmd.open_file(
             "Open an app",
@@ -231,34 +239,34 @@ fun handle_msg(m: Model, msg: Msg): (Model, Cmd<Msg>) = match msg {
             fun(c: Option<string>) = Msg.AppChosen(c),
         ),
     ),
-    AppChosen(Some(path)) => navigate.open_file(m, path),
-    AppChosen(None) => (m, Cmd.none()),
-    About(open) => (Model { about: open, menu: false, ..m }, Cmd.none()),
-    Quit => (m, Cmd.quit()),
-    OwnLooks(key, c, t) => (Model { people: with_looks(m.people, key, c, t), ..m }, Cmd.none()),
-    ShowInRecent(key, on) => (pins.shown_in_recent(m, key, on), Cmd.none()),
-    AppInfo(path, origin) => appinfo.open_info(m, path, origin),
-    InfoRead(path, origin, f) => (appinfo.arrived(m, path, origin, f), Cmd.none()),
-    ForgetFromInfo(path, origin) => {
+    .AppChosen(.Some(path)) => navigate.open_file(m, path),
+    .AppChosen(.None) => (m, Cmd.none()),
+    .About(open) => (Model { about: open, menu: false, ..m }, Cmd.none()),
+    .Quit => (m, Cmd.quit()),
+    .OwnLooks(key, c, t) => (Model { people: with_looks(m.people, key, c, t), ..m }, Cmd.none()),
+    .ShowInRecent(key, on) => (pins.shown_in_recent(m, key, on), Cmd.none()),
+    .AppInfo(path, origin) => appinfo.open_info(m, path, origin),
+    .InfoRead(path, origin, f) => (appinfo.arrived(m, path, origin, f), Cmd.none()),
+    .ForgetFromInfo(path, origin) => {
         let (shown, cmd) = appinfo.open_info(m, path, origin);
         let asked = if shown.info.is_some() { Some(Confirm.ForgetInfo) } else { shown.confirm };
         (Model { confirm: asked, ..shown }, cmd)
     }
-    CloseInfo => (appinfo.close_info(m), Cmd.none()),
-    InfoPin(on) => (appinfo.pinned(m, on), Cmd.none()),
-    InfoGo(page) => (appinfo.went(m, page), Cmd.none()),
-    PanelGo(page) => (Model { panel: Some(page), ..m }, Cmd.none()),
-    PanelBack => (Model { panel: Some(PanelPage.Main), ..m }, Cmd.none()),
-    Ask(c) => (Model { confirm: Some(c), ..m }, Cmd.none()),
-    Cancel => (Model { confirm: None, renaming: None, ..m }, Cmd.none()),
+    .CloseInfo => (appinfo.close_info(m), Cmd.none()),
+    .InfoPin(on) => (appinfo.pinned(m, on), Cmd.none()),
+    .InfoGo(page) => (appinfo.went(m, page), Cmd.none()),
+    .PanelGo(page) => (Model { panel: Some(page), ..m }, Cmd.none()),
+    .PanelBack => (Model { panel: Some(PanelPage.Main), ..m }, Cmd.none()),
+    .Ask(c) => (Model { confirm: Some(c), ..m }, Cmd.none()),
+    .Cancel => (Model { confirm: None, renaming: None, ..m }, Cmd.none()),
     // Forget asked from App info acts on that app, which may not be open.
-    Forget if m.confirm == Some(Confirm.ForgetInfo) => (appinfo.forget_info(m), Cmd.none()),
-    Forget => {
+    .Forget if m.confirm == Some(Confirm.ForgetInfo) => (appinfo.forget_info(m), Cmd.none()),
+    .Forget => {
         // Forget acts on the app the question asked about, which may no longer
         // be the tab in front. If that tab has closed, nothing is forgotten.
         let m = match m.confirm {
-            Some(Forget(tab)) if m.tabs.any(fun(t: Tab) = t.id == tab) => window.show_tab(m, tab),
-            Some(Forget(_)) => {
+            .Some(.Forget(tab)) if m.tabs.any(fun(t: Tab) = t.id == tab) => window.show_tab(m, tab),
+            .Some(.Forget(_)) => {
                 return (Model { confirm: None, ..m }, Cmd.none());
             }
             _ => m,
@@ -267,7 +275,7 @@ fun handle_msg(m: Model, msg: Msg): (Model, Cmd<Msg>) = match msg {
         // either becomes the notice. `forget_account` moves its next key past
         // the one it had whether or not these succeed.
         let said = match (m.current, window.page_of(m)) {
-            (Some(id), App(a)) => {
+            (.Some(id), .App(a)) => {
                 let copy = copy_removed(m, id);
                 let db = data_cleared(m, id);
                 (if db.is_some() { db } else { copy }).map(
@@ -280,44 +288,44 @@ fun handle_msg(m: Model, msg: Msg): (Model, Cmd<Msg>) = match msg {
         // Its tab is gone, so the failure is Rapidkoi's notice, not the tab's.
         (Model { notice: with_more(gone.notice, said), ..gone }, Cmd.none())
     }
-    Reload => navigate.reload(m),
-    KeepMine => (navigate.keep_mine(m), Cmd.none()),
-    SeparateApp => (choosing.start_naming(m), Cmd.none()),
-    SeparateMoved => choosing.separate_moved(m),
-    NameSeparate(typed) => (choosing.name_typed(m, typed), Cmd.none()),
-    ConfirmSeparate => choosing.confirm_naming(m),
-    CancelSeparate => (choosing.cancel_naming(m), Cmd.none()),
-    Choose(origin) => choosing.choose(m, origin),
-    Chip(open) => (Model { chip: open, ..m }, Cmd.none()),
+    .Reload => navigate.reload(m),
+    .KeepMine => (navigate.keep_mine(m), Cmd.none()),
+    .SeparateApp => (choosing.start_naming(m), Cmd.none()),
+    .SeparateMoved => choosing.separate_moved(m),
+    .NameSeparate(typed) => (choosing.name_typed(m, typed), Cmd.none()),
+    .ConfirmSeparate => choosing.confirm_naming(m),
+    .CancelSeparate => (choosing.cancel_naming(m), Cmd.none()),
+    .Choose(origin) => choosing.choose(m, origin),
+    .Chip(open) => (Model { chip: open, ..m }, Cmd.none()),
     // Closing the backup reminder is remembered, so it never comes back.
-    DismissNotice => (dismiss(backup.reminder_closed(m)), Cmd.none()),
-    Backup(s) => (backup.step(m, s), Cmd.none()),
-    SetDefault(origin, on) => (choosing.set_default_here(m, origin, on), Cmd.none()),
-    Rename(origin) => (choosing.start_rename(m, origin), Cmd.none()),
-    Fetched(id, number, f) => loads.arrive(m, id, number, f),
-    Refreshed(id, build, r) => (checks.refreshed(m, id, build, r), Cmd.none()),
-    CheckForUpdates(_) => (m, checks.check_current(m)),
-    Launched(items) => navigate.open_launched(m, items),
-    Share => (m, match window.page_of(m) {
-        App(p) => Cmd.copy_text(shared(p)),
-        Home => Cmd.none(),
+    .DismissNotice => (dismiss(backup.reminder_closed(m)), Cmd.none()),
+    .Backup(s) => (backup.step(m, s), Cmd.none()),
+    .SetDefault(origin, on) => (choosing.set_default_here(m, origin, on), Cmd.none()),
+    .Rename(origin) => (choosing.start_rename(m, origin), Cmd.none()),
+    .Fetched(id, number, f) => loads.arrive(m, id, number, f),
+    .Refreshed(id, build, r) => (checks.refreshed(m, id, build, r), Cmd.none()),
+    .CheckForUpdates(_) => (m, checks.check_current(m)),
+    .Launched(items) => navigate.open_launched(m, items),
+    .Share => (m, match window.page_of(m) {
+        .App(p) => Cmd.copy_text(shared(p)),
+        .Home => Cmd.none(),
     }),
-    WindowActive(on) => (m, if on { checks.check_current(m) } else { Cmd.none() }),
-    Responded(id, load, msg, got) => (requests.arrive(m, id, load, msg, got), Cmd.none()),
-    Pictured(id, load, source, got) => (downloads.arrive(m, id, load, source, got), Cmd.none()),
-    Overflowed(id, across, down) => (Model { overflow: (id, across, down), ..m }, Cmd.none()),
-    Queried(id, load, msg, got) => (queries.arrive(m, id, load, msg, got), Cmd.none()),
-    Wrote(path, id, load, msg, got) => queries.wrote(m, path, id, load, msg, got),
-    FileChosen(c) => storing.chosen(m, c),
-    FileDone(id, load, msg, got) => (storing.done(m, id, load, msg, got), Cmd.none()),
-    DataSized(id, n) => (
+    .WindowActive(on) => (m, if on { checks.check_current(m) } else { Cmd.none() }),
+    .Responded(id, load, msg, got) => (requests.arrive(m, id, load, msg, got), Cmd.none()),
+    .Pictured(id, load, source, got) => (downloads.arrive(m, id, load, source, got), Cmd.none()),
+    .Overflowed(id, across, down) => (Model { overflow: (id, across, down), ..m }, Cmd.none()),
+    .Queried(id, load, msg, got) => (queries.arrive(m, id, load, msg, got), Cmd.none()),
+    .Wrote(path, id, load, msg, got) => queries.wrote(m, path, id, load, msg, got),
+    .FileChosen(c) => storing.chosen(m, c),
+    .FileDone(id, load, msg, got) => (storing.done(m, id, load, msg, got), Cmd.none()),
+    .DataSized(id, n) => (
         window.with_tab(m, id, fun(a: AppPage) = AppPage { data_size: Some(n), ..a }),
         Cmd.none(),
     ),
-    ToggleServer(server) => (on_access(m, server), Cmd.none()),
+    .ToggleServer(server) => (on_access(m, server), Cmd.none()),
     // Time zone offsets are looked up again only when a new minute starts,
     // not on every loading tick. No app is called.
-    Tick(now) => (
+    .Tick(now) => (
         if now / MINUTE_MS != m.now / MINUTE_MS {
             zones.refresh(m, now)
         } else {
@@ -325,9 +333,9 @@ fun handle_msg(m: Model, msg: Msg): (Model, Cmd<Msg>) = match msg {
         },
         Cmd.none(),
     ),
-    OnTab(id, action) => on_tab(m, id, action),
-    OnPin(path, origin, action) => navigate.on_pin(m, path, origin, action),
-    SetName(_, _, _) | SetSignIn(_) => (on_account(m, msg), Cmd.none()),
+    .OnTab(id, action) => on_tab(m, id, action),
+    .OnPin(path, origin, action) => navigate.on_pin(m, path, origin, action),
+    .SetName(_, _, _) | .SetSignIn(_) => (on_account(m, msg), Cmd.none()),
 };
 
 /**
@@ -340,12 +348,12 @@ fun on_tab(m: Model, id: i64, action: TabAction): (Model, Cmd<Msg>) {
     }
     let at = window.show_tab(m, id);
     match action {
-        Reload => navigate.reload(at),
-        TogglePin => (pins.toggle_pin(at), Cmd.none()),
+        .Reload => navigate.reload(at),
+        .TogglePin => (pins.toggle_pin(at), Cmd.none()),
         // About this app is in the shield's card.
-        About => (Model { shield: Some(ShieldPage.Main), panel: None, ..at }, Cmd.none()),
-        Close => (window.close(at, id), Cmd.none()),
-        Forget => (
+        .About => (Model { shield: Some(ShieldPage.Main), panel: None, ..at }, Cmd.none()),
+        .Close => (window.close(at, id), Cmd.none()),
+        .Forget => (
             Model { panel: Some(PanelPage.Main), confirm: Some(Confirm.Forget(id)), ..at },
             Cmd.none(),
         ),
@@ -364,9 +372,9 @@ fun copy_removed(m: Model, id: i64): Option<string> = match (
     m.store,
     m.tabs.iter().find(fun(t: Tab) = t.id == id).and_then(fun(t: Tab) = t.page.trust),
 ) {
-    (Some(s), Some(tr)) => match kept.remove(kept.kept_for(s, tr.host, tr.origin)) {
-        Ok(()) => None,
-        Err(e) => Some(kept.reason(e)),
+    (.Some(s), .Some(tr)) => match kept.remove(kept.kept_for(s, tr.host, tr.origin)) {
+        .Ok(()) => None,
+        .Err(e) => Some(kept.reason(e)),
     },
     _ => None,
 };
@@ -379,26 +387,29 @@ fun data_cleared(m: Model, id: i64): Option<string> = match (
     m.store,
     m.tabs.iter().find(fun(t: Tab) = t.id == id),
 ) {
-    (Some(s), Some(t)) => match databases.path_for(s, t.page) {
-        Some(path) => match databases.clear(path) {
-            Ok(()) => None,
-            Err(why) => Some(why),
+    (.Some(s), .Some(t)) => match databases.name_for(t.page) {
+        .Some(name) => match databases.clear(s, name) {
+            .Ok(()) => None,
+            .Err(why) => Some(why),
         },
-        None => None,
+        .None => None,
     },
     _ => None,
 };
 
 /** A task reading the current app's database's size for its ⚙ card; nothing when it keeps none. */
 fun sizing(m: Model): Cmd<Msg> = match (m.store, m.current) {
-    (Some(s), Some(id)) => match m.tabs.iter().find(fun(t: Tab) = t.id == id).and_then(
-        fun(t: Tab) = databases.path_for(s, t.page),
+    (.Some(s), .Some(id)) => match m.tabs.iter().find(fun(t: Tab) = t.id == id).and_then(
+        fun(t: Tab) = databases.name_for(t.page),
     ) {
-        Some(path) => Cmd.task(
-            fun(): i64 = databases.size_of(path),
-            fun(n: i64) = Msg.DataSized(id, n),
-        ),
-        None => Cmd.none(),
+        .Some(name) => {
+            let fs = m.world.fs;
+            Cmd.task<i64>(
+                fun(): i64 = databases.size_of(fs, s, name),
+                fun(n: i64) = Msg.DataSized(id, n),
+            )
+        }
+        .None => Cmd.none(),
     },
     _ => Cmd.none(),
 };

@@ -48,7 +48,7 @@ struct Face {
     icon: Option<u8[]>,
     /** Its primary colour, `#rrggbb`, when it names one. */
     colour: Option<string>,
-}
+} with Eq
 
 /** Why a file's bytes can't be used. */
 enum Unreadable {
@@ -56,7 +56,7 @@ enum Unreadable {
     Broken(string),
     /** Written by a newer Rapidkoi: its format number. */
     Newer(i64),
-}
+} with Eq
 
 /** What reading one remembered file came to. */
 enum Recalled<T> {
@@ -85,21 +85,21 @@ fun recall<T>(
     read: fun(u8[]): Result<T, Unreadable>,
 ): Recalled<T> {
     let bytes = match load(s, name, max) {
-        Ok(None) => {
+        .Ok(.None) => {
             return Recalled.Fresh;
         }
-        Ok(Some(b)) => b,
-        Err(TooLarge(n, size)) => {
+        .Ok(.Some(b)) => b,
+        .Err(.TooLarge(n, size)) => {
             return aside(s, name, store_reason(StoreError.TooLarge(n, size)));
         }
-        Err(e) => {
+        .Err(e) => {
             return Recalled.Failed(store_reason(e));
         }
     };
     match read(bytes) {
-        Ok(v) => Recalled.Read(v),
-        Err(Newer(n)) => Recalled.Newer(n),
-        Err(Broken(why)) => aside(s, name, why),
+        .Ok(v) => Recalled.Read(v),
+        .Err(.Newer(n)) => Recalled.Newer(n),
+        .Err(.Broken(why)) => aside(s, name, why),
     }
 }
 
@@ -159,7 +159,7 @@ fun read_trust(bytes: u8[]): Result<Identity[], Unreadable> {
             return Err(Unreadable.Broken("an entry's sequence isn't a whole number"));
         }
         let separate = match v.get("separate") {
-            Some(Bool(b)) => b,
+            .Some(.Bool(b)) => b,
             _ => {
                 return Err(Unreadable.Broken("an entry's separate isn't true or false"));
             }
@@ -172,8 +172,8 @@ fun read_trust(bytes: u8[]): Result<Identity[], Unreadable> {
         // Formats 1 and 2 didn't record it. No key had been rotated then,
         // so the key is the origin.
         let origin = match v.get("origin") {
-            Some(Bytes(b)) if b.len == 32 => b,
-            None => key,
+            .Some(.Bytes(b)) if b.len == 32 => b,
+            .None => key,
             _ => {
                 return Err(Unreadable.Broken("an entry's origin key isn't 32 bytes"));
             }
@@ -181,16 +181,16 @@ fun read_trust(bytes: u8[]): Result<Identity[], Unreadable> {
         // Formats 1 to 3 didn't record it, so the app goes by its
         // manifest's name.
         let name = match v.get("name") {
-            Some(Text(n)) if n != "" && n.char_count() <= MAX_NAME => Some(n),
-            None | Some(Null) => None,
+            .Some(.Text(n)) if n != "" && n.char_count() <= MAX_NAME => Some(n),
+            .None | .Some(.Null) => None,
             _ => {
                 return Err(Unreadable.Broken("an entry's name is empty or too long"));
             }
         };
         // Formats 1 to 4 didn't record it, so no app is the default.
         let default = match v.get("default") {
-            Some(Bool(b)) => b,
-            None => false,
+            .Some(.Bool(b)) => b,
+            .None => false,
             _ => {
                 return Err(Unreadable.Broken("an entry's default isn't true or false"));
             }
@@ -211,8 +211,8 @@ fun read_trust(bytes: u8[]): Result<Identity[], Unreadable> {
 
 /** A broken file set aside: Broken with where it went, or Failed when it couldn't be moved. */
 fun aside<T>(s: Store, name: string, why: string): Recalled<T> = match set_aside(s, name) {
-    Ok(path) => Recalled.Broken(path, why),
-    Err(e) => Recalled.Failed(store_reason(e)),
+    .Ok(path) => Recalled.Broken(path, why),
+    .Err(e) => Recalled.Failed(store_reason(e)),
 };
 
 /** A file's map: `{format, kind: "rapidkoi KIND", FIELD: value}`. */
@@ -230,7 +230,7 @@ fun newest(kind: string): i64 = if kind == "trust" { TRUST_FORMAT } else { FORMA
 /** The decoded map, after its format and kind are checked. */
 fun root(bytes: u8[], kind: string, depth: i64, items: i64, size: i64): Result<Value, Unreadable> {
     let bounds = Limits { max_depth: depth, max_items: items, max_bytes: size, max_string: size };
-    let v = decode(bytes, bounds).map_err(fun(e) = Unreadable.Broken("not CBOR ({e})"))?;
+    let v = decode(bytes, bounds).map_err(fun(e) = Unreadable.Broken("not CBOR ({e.debug()})"))?;
     if v.as_map().is_none() {
         return Err(Unreadable.Broken("not CBOR (not a map)"));
     }
@@ -255,14 +255,14 @@ fun list(
     size: i64,
 ): Result<Value[], Unreadable> {
     match root(bytes, kind, depth, items, size)?.get(field) {
-        Some(Array(xs)) => Ok(xs),
+        .Some(.Array(xs)) => Ok(xs),
         _ => Err(Unreadable.Broken("its {field} isn't a list")),
     }
 }
 
 /** An icon that passes the bundle's icon rules, or none. */
 fun icon(bytes: Option<u8[]>): Option<u8[]> = match bytes {
-    Some(b) if check_asset("icon.png", b).is_ok() && check_role(
+    .Some(b) if check_asset("icon.png", b).is_ok() && check_role(
         "icon",
         b,
         MAX_ICON_PX,
@@ -274,12 +274,12 @@ fun icon(bytes: Option<u8[]>): Option<u8[]> = match bytes {
 fun entry(key: string, v: Value): Entry = Entry { key: Value.Text(key), value: v };
 
 fun text(v: Value, field: string): Option<string> = match v.get(field) {
-    Some(Text(s)) => Some(s),
+    .Some(.Text(s)) => Some(s),
     _ => None,
 };
 
 fun blob(v: Value, field: string): Option<u8[]> = match v.get(field) {
-    Some(Bytes(b)) => Some(b),
+    .Some(.Bytes(b)) => Some(b),
     _ => None,
 };
 
@@ -289,10 +289,10 @@ fun blob(v: Value, field: string): Option<u8[]> = match v.get(field) {
  */
 fun face_value(a: Face): Value {
     let mut fields = [entry("path", Value.Text(a.path)), entry("name", Value.Text(a.name))];
-    if let Some(i) = a.icon {
+    if let .Some(i) = a.icon {
         fields.push(entry("icon", Value.Bytes(i)));
     }
-    if let Some(c) = a.colour {
+    if let .Some(c) = a.colour {
         fields.push(entry("colour", Value.Text(c)));
     }
     Value.Map(fields)
@@ -300,6 +300,6 @@ fun face_value(a: Face): Value {
 
 /** An app's primary colour as kept: `#rrggbb`, or none when it's missing or isn't one. */
 fun colour_in(x: Value): Option<string> = match text(x, "colour") {
-    Some(c) if check_colour("primary", c).is_ok() => Some(c),
+    .Some(c) if check_colour("primary", c).is_ok() => Some(c),
     _ => None,
 };

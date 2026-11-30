@@ -28,7 +28,8 @@ import guest.nodes { Picture };
 import guest.effectkinds { BlobRead };
 import guest.pictures { pictures_in, asset_of, blob_of, icon_of };
 import bundles.permissions { holds_built_in };
-import data.databases { Call, path_for, call };
+import data.databases { Call, db_in, call };
+import data.store { Store };
 import cbor { Value };
 import guest.limits {
     MAX_DOWNLOADS,
@@ -61,7 +62,7 @@ fun fetch_all(m: Model): (Model, Cmd<Msg>) {
 fun fetch_page(m: Model, t: Tab): (AppPage, Cmd<Msg>[]) {
     let p = t.page;
     let shown = match p.screen {
-        Running(_, _, d) => pictures_in(d.root),
+        .Running(_, _, d) => pictures_in(d.root),
         _ => {
             return (p, []);
         }
@@ -74,8 +75,8 @@ fun fetch_page(m: Model, t: Tab): (AppPage, Cmd<Msg>[]) {
         return (stopped(p, "Only Rapidkoi's own apps can show other apps' icons"), []);
     }
     for pic of shown {
-        if let Some(name) = asset_of(pic.source) {
-            if let Err(why) = check_asset(assets, name, pic) {
+        if let .Some(name) = asset_of(pic.source) {
+            if let .Err(why) = check_asset(assets, name, pic) {
                 return (stopped(p, why), []);
             }
         }
@@ -90,9 +91,9 @@ fun fetch_page(m: Model, t: Tab): (AppPage, Cmd<Msg>[]) {
     let mut kept: (string, Kept)[] = [];
     for (source, k) of p.pictures {
         match k {
-            Here(b, d, _) if on(source) => kept.push((source, Kept.Here(b, d, now))),
+            .Here(b, d, _) if on(source) => kept.push((source, Kept.Here(b, d, now))),
             // A failed picture is tried again when the screen names it again.
-            Gone if !on(source) => {}
+            .Gone if !on(source) => {}
             _ => kept.push((source, k)),
         }
     }
@@ -105,14 +106,14 @@ fun fetch_page(m: Model, t: Tab): (AppPage, Cmd<Msg>[]) {
             continue;
         }
         // A blob the app stored is read from its own folder: no server is involved.
-        if let Some(key) = blob_of(source) {
-            match m.store.and_then(fun(s) = path_for(s, p)) {
-                Some(path) => {
+        if let .Some(key) = blob_of(source) {
+            match db_in(m.store, p) {
+                .Some((s, db)) => {
                     kept.push((source, Kept.Coming));
                     coming += 1;
-                    sends.push(from_blob(t.id, p.load, source, path, key));
+                    sends.push(from_blob(t.id, p.load, source, m.world.fs, s, db, key));
                 }
-                None => {
+                .None => {
                     kept.push((source, Kept.Gone));
                     refused.push((source, "This app keeps no files here"));
                 }
@@ -121,17 +122,17 @@ fun fetch_page(m: Model, t: Tab): (AppPage, Cmd<Msg>[]) {
         }
         let get = Request { method: "GET", url: source, headers: [], body: [] };
         match check_request(get, rules) {
-            Ok(checked) => {
+            .Ok(checked) => {
                 kept.push((source, Kept.Coming));
                 coming += 1;
                 sends.push(download(t.id, p.load, source, checked, m));
             }
             // Switched off by the person: the picture fails, the app runs on.
-            Err(Off(host)) => {
+            .Err(.Off(host)) => {
                 kept.push((source, Kept.Gone));
                 refused.push((source, reason(NetworkError.Off(host), p.name)));
             }
-            Err(e) => {
+            .Err(e) => {
                 return (stopped(p, reason(e, p.name)), []);
             }
         }
@@ -169,7 +170,7 @@ fun stopped(p: AppPage, why: string): AppPage {
 /** One download, in a task: the page's tab and load come back with it. */
 fun download(id: i64, load: i64, source: string, checked: Request, m: Model): Cmd<Msg> {
     let net = m.network;
-    Cmd.task(
+    Cmd.task<Reply>(
         fun(): Reply = send(checked, net, PICTURE_TIMEOUT_MS, MAX_PICTURE),
         fun(got: Reply) = Msg.Pictured(id, load, source, got),
     )
@@ -179,8 +180,16 @@ fun download(id: i64, load: i64, source: string, checked: Request, m: Model): Cm
  * Reads a stored blob for a picture, in a task: answered as a download is,
  * so every picture rule after it applies unchanged.
  */
-fun from_blob(id: i64, load: i64, source: string, path: string, key: string): Cmd<Msg> = Cmd.task(
-    fun(): Reply = blob_reply(path, key),
+fun from_blob(
+    id: i64,
+    load: i64,
+    source: string,
+    fs: Fs,
+    s: Store,
+    db: string,
+    key: string,
+): Cmd<Msg> = Cmd.task<Reply>(
+    fun(): Reply = blob_reply(fs, s, db, key),
     fun(got: Reply) = Msg.Pictured(id, load, source, got),
 );
 
@@ -189,18 +198,21 @@ fun from_blob(id: i64, load: i64, source: string, path: string, key: string): Cm
  * `MAX_PICTURE` bytes, or the sentence why not. Touches the disk: run it
  * in a task.
  */
-fun blob_reply(path: string, key: string): Reply {
+fun blob_reply(fs: Fs, s: Store, db: string, key: string): Reply {
     let read = BlobRead { key: key, from: 0, len: MAX_PICTURE + 1, hash: None };
-    let no_headers: Map<string, string> = #{};
-    match call(path, Call.BlobGet(read)) {
-        Answer(v, _) => match (v.get("bytes"), v.get("size").and_then(fun(n: Value) = n.as_i64())) {
-            (Some(Bytes(b)), Some(size)) if size <= MAX_PICTURE => Reply.Got(200, no_headers, b),
-            (Some(_), Some(_)) => Reply.Failed(
+    let no_headers: Map<string, string> = Map {};
+    match call(fs, s, db, Call.BlobGet(read)) {
+        .Answer(v, _) => match (
+            v.get("bytes"),
+            v.get("size").and_then(fun(n: Value) = n.as_i64()),
+        ) {
+            (.Some(.Bytes(b)), .Some(size)) if size <= MAX_PICTURE => Reply.Got(200, no_headers, b),
+            (.Some(_), .Some(_)) => Reply.Failed(
                 "This picture is larger than {MAX_PICTURE / (1024 * 1024)} MB",
             ),
             _ => Reply.Failed("This app's files couldn't be read"),
         },
-        Failed(why) => Reply.Failed(why),
+        .Failed(why) => Reply.Failed(why),
     }
 }
 
@@ -211,7 +223,7 @@ fun evicted(kept: (string, Kept)[], on: fun(string): bool): (string, Kept)[] {
         let mut oldest = -1;
         let mut at = -1;
         for i in 0..out.len {
-            if let Here(_, _, seen) = out[i].1 {
+            if let .Here(_, _, seen) = out[i].1 {
                 if !on(out[i].0) && (at < 0 || seen < oldest) {
                     oldest = seen;
                     at = i;
@@ -238,7 +250,7 @@ fun evicted(kept: (string, Kept)[], on: fun(string): bool): (string, Kept)[] {
 fun decoded(kept: (string, Kept)[]): i64 {
     let mut total = 0;
     for (_, k) of kept {
-        if let Here(_, d, _) = k {
+        if let .Here(_, d, _) = k {
             total += d;
         }
     }
@@ -249,7 +261,7 @@ fun decoded(kept: (string, Kept)[]): i64 {
 fun stamp(p: AppPage): i64 {
     let mut most = 0;
     for (_, k) of p.pictures {
-        if let Here(_, _, s) = k {
+        if let .Here(_, _, s) = k {
             if s > most {
                 most = s;
             }
@@ -274,19 +286,19 @@ fun kept_in(p: AppPage, source: string): Option<Kept> {
  * and the app told.
  */
 fun arrive(m: Model, id: i64, load: i64, source: string, got: Reply): Model = match app(m, id) {
-    Some(p) if p.load == load && kept_in(p, source) == Some(Kept.Coming) => with_tab(m, id, fun(
+    .Some(p) if p.load == load && kept_in(p, source) == Some(Kept.Coming) => with_tab(m, id, fun(
         page: AppPage,
     ) {
         let rest = page.pictures.filter(fun(e: (string, Kept)) = e.0 != source);
         let named = match page.screen {
-            Running(_, _, d) => pictures_in(d.root).any(fun(q: Picture) = q.source == source),
+            .Running(_, _, d) => pictures_in(d.root).any(fun(q: Picture) = q.source == source),
             _ => false,
         };
         if !named {
             return AppPage { pictures: rest, ..page };
         }
         match checked(got, decoded(rest)) {
-            Ok((bytes, size)) => told(
+            .Ok((bytes, size)) => told(
                 AppPage {
                     pictures: rest + [(source, Kept.Here(bytes, size, stamp(page) + 1))],
                     ..page,
@@ -294,7 +306,7 @@ fun arrive(m: Model, id: i64, load: i64, source: string, got: Reply): Model = ma
                 source,
                 Ok(()),
             ),
-            Err(why) => told(
+            .Err(why) => told(
                 AppPage { pictures: rest + [(source, Kept.Gone)], ..page },
                 source,
                 Err(why),
@@ -307,14 +319,14 @@ fun arrive(m: Model, id: i64, load: i64, source: string, got: Reply): Model = ma
 /** A result checked: its bytes and decoded size in bytes, or the sentence the app gets. */
 fun checked(got: Reply, held: i64): Result<(u8[], i64), string> {
     let body = match got {
-        Got(200, _, body) => body,
-        Got(status, _, _) => {
+        .Got(200, _, body) => body,
+        .Got(status, _, _) => {
             return Err("The server answered {status} for this picture");
         }
         // `send` words a body that was too large by the general cap on
         // responses, but a picture's cap is `MAX_PICTURE`, so the sentence is
         // rewritten to name it.
-        Failed(why) => {
+        .Failed(why) => {
             return Err(
                 if why.contains("was larger than") {
                     "This picture is larger than {MAX_PICTURE / (1024 * 1024)} MB"
@@ -325,8 +337,8 @@ fun checked(got: Reply, held: i64): Result<(u8[], i64), string> {
         }
     };
     let s = match size_of(body) {
-        Ok(s) => s,
-        Err(_) => {
+        .Ok(s) => s,
+        .Err(_) => {
             return Err("This picture isn't a PNG or JPEG");
         }
     };
@@ -351,17 +363,17 @@ fun checked(got: Reply, held: i64): Result<(u8[], i64), string> {
 /** Tells the app a picture came (its `on_load`) or why not (its `on_fail`, with the sentence as the value), as any event is told. */
 fun told(page: AppPage, source: string, outcome: Result<(), string>): AppPage {
     let pic = match page.screen {
-        Running(_, _, d) => pictures_in(d.root).filter(fun(q: Picture) = q.source == source),
+        .Running(_, _, d) => pictures_in(d.root).filter(fun(q: Picture) = q.source == source),
         _ => [],
     };
     if pic.len == 0 {
         return page;
     }
     match (outcome, pic[0].on_load, pic[0].on_fail) {
-        (Ok(_), Some(msg), _) => handle(page, render.Msg.Event(msg, None)),
+        (.Ok(_), .Some(msg), _) => handle(page, render.Msg.Event(msg, None)),
         // The message goes in as a press's does, so a typed message arrives
         // whole, with the sentence as its value.
-        (Err(why), _, Some(msg)) => handle(page, render.Msg.Event(msg, Some(why))),
+        (.Err(why), _, .Some(msg)) => handle(page, render.Msg.Event(msg, Some(why))),
         _ => page,
     }
 }

@@ -430,9 +430,6 @@ Its first use is sync: what earlier entries call "the relay" (DECISION-068 to 07
 
 ## OPEN — Requires human input before implementation
 
-
-
-
 ### DECISION-081 — Who Rapidkoi is for first, among developers
 
 **Status:** open
@@ -456,6 +453,18 @@ Its first use is sync: what earlier entries call "the relay" (DECISION-068 to 07
 ---
 
 ## DEFERRED — Acknowledged, not yet needed
+
+### DECISION-109 — `lughac build -O 2` is terminated on lughac 0.18 (lughac)
+
+**Status:** deferred (parked by the owner, 2026-11-30: "will check what is wrong later")
+**Raised:** 2026-11-30, after the port to Lugha v18: `lughac build -O 2 src/main.la -o main` ends with "Terminated" (SIGTERM, exit 143), whether run by the owner or in the background; the same build without `-O 2` finishes. One `-O 2` build finished earlier the same day (11:29), before the last `src/` changes and the lughac liveness fix.
+**Revisit when:** the owner looks into it.
+
+**Question:** Why is the optimised build terminated, and by what? Not yet looked into: the build's time, its memory, or something ending long commands.
+
+**Meanwhile:** `./main` is built without `-O 2`. DECISION-059 builds with `-O 2` for smaller stack frames, so a deeply nested app's screen may overflow the stack in this build; a crash on a deep screen is this decision, not a new bug. Not worked around.
+
+---
 
 ### DECISION-103 — keygen can't put its key in place only if none is there (lughac)
 
@@ -639,7 +648,7 @@ Its first use is sync: what earlier entries call "the relay" (DECISION-068 to 07
 
 ### DECISION-007 — Platforms beyond GTK desktop
 
-**Status:** deferred
+**Status:** resolved by DECISION-105 (2026-11-30)
 **Raised:** 2026-10-17 — Session 2
 **Revisit when:** Work on Android, macOS or Windows starts.
 
@@ -771,6 +780,77 @@ Its first use is sync: what earlier entries call "the relay" (DECISION-068 to 07
 ---
 
 ## RESOLVED
+
+### DECISION-108 — A use of freed memory in `account.generation_for` (lughac)
+
+**Status:** resolved: fixed in lughac (`568b95a` on lugha's main, pushed and installed 2026-11-30)
+**Raised:** 2026-11-30, the first run of the ported suite on lughac 0.18.25: `test/people.la`'s `forgetting_an_app_keeps_its_next_generation` panics every time with "use of freed memory (reference counting)"
+**Revisit when:** lughac fixes it; then that test passes unchanged.
+
+**Question:** `generation_for(p, m, host, origin)` is `key_generation(p.forgotten, m, host, origin, person(p, host, origin).generation)`, and `person` returns its `for x of p.apps` loop variable. Called with a `People` holding the person, it panics. Each part alone passes, and the same expression written inline in a test passes too, so it fails only when `p` arrives as `generation_for`'s parameter: likely lughac's ownership of kept parameters (the `$own` instances). Pure code: no capabilities, tasks or C. A standalone program of the same shape didn't reproduce it in a few tries, so the reproduction is the test: `lughac test test/people.la --filter forgetting_an_app_keeps`.
+
+**Cause, found in lugha:** `generation_for` passes `origin` to `key_generation` (which keeps it, through `tag_of`'s CBOR value) and, in a later argument, to `person` (which keeps it too). lughac took the later `origin` as its last use and handed it to `person`, which let go of it before `key_generation`, holding the earlier one, ran. The fix: a local an earlier argument or operand holds is never handed over by a later one (`tests/programs/runtime/handing_over/held_by_an_earlier_argument.la`).
+
+**Outcome:** the owner's run of `lughac test --integration test/` passes in full.
+
+### DECISION-107 — Tests can't run a `Cmd.task` in place (kivuli)
+
+**Status:** resolved: kivuli 0.69.1 (its PRP-075, tagged and pushed 2026-11-30, the owner's go-ahead) adds `kivuli.testing.run_tasks`
+**Raised:** 2026-11-30, porting the tests to kivuli 0.69
+
+**Question:** `test/support.la`'s `settle` ran a command's tasks in place and sent each result through `update`, as kivuli would in the background, by matching `Cmd`'s `Task` variant and calling its job. In kivuli 0.69 a `Task` holds `fun(): (Job, fun(): Option<Msg>)`, and running the `Job` needs a `Waker`. Neither `Job` nor `Waker` is exported from kivuli's entry or `kivuli.testing`, so Rapidkoi can't run one without importing kivuli's internals, which CLAUDE.md rules out.
+
+**Decision:** a helper in `kivuli.testing`, `run_tasks<Msg>(cmd: Cmd<Msg>): Msg[]`: runs every task in a command in place, in order, and returns their messages, dropping every other command. `settle` then becomes a loop over it, and no test needs kivuli's internals.
+
+**Outcome:** `support.settle` is a loop over `run_tasks`; Rapidkoi depends on kivuli 0.69.1.
+
+### DECISION-106 — Where Rapidkoi's capabilities live (Lugha v18)
+
+**Status:** resolved (the owner, 2026-11-30: "yes" to the recommendation); building in the port
+**Raised:** 2026-11-30, porting: `std.fs`, `std.env`, `std.net`, `args()` and `time.now_ms` are gone. The world comes only through values `main` is given (`Fs`, `Net`, `Clock`, `Env`, `Entropy`, `string[]`), and kivuli 0.69's `application(app, args, fs, net)` takes `main`'s `fs` and `net`. 14 of Rapidkoi's files import `std.fs`, `std.env` or `std.net`, and 12 call `time.now_ms`.
+
+**Question:** `update` is called by kivuli, not by `main`, so whatever it needs must reach it through the Model. How are the capabilities carried, and what do modules take?
+
+**Decision:**
+- `main` takes `args`, `fs`, `net`, `clock`, `env` and `entropy`, and gives each command only what it uses (`pack`: `fs`; `keygen` and `publish`: `fs`, `env`, `entropy`; `serve`: `fs`, `net`).
+- Boot opens the data folder once as a `Dir` (from `env`'s `XDG_DATA_HOME` or `HOME`), and the Model holds one `World { data: Dir, fs: Fs, net: Net, clock: Clock, entropy: Entropy }`. All of these are `Sendable`, so tasks capture them as they capture values today.
+- Every module takes the narrowest one as an argument: `saving`, `states`, `store`, `blobs`, `kept` take `data: Dir` with paths relative to it, so the kernel keeps Rapidkoi's own files inside its data folder whatever a path is built from. Only opening a file the person chose (and the file asks) takes `fs`. `net` replaces `std.net`, and `clock` replaces `time.now_ms` and `time.local_offset`.
+- Tests take the stand-ins Lugha gives them (a fresh `Dir`, a `Clock` stopped at 2000-01-01), replacing `test/tmp/…` folders; a test needing a moving clock passes its own `Clock`.
+
+**Other options:** separate Model fields instead of one `World` (the same thing, spread out); or keeping path strings and passing `fs` everywhere (smaller diff, but loses the data folder's confinement).
+
+### DECISION-104 — A library depending on a C package can't be both tested and used (lughac)
+
+**Status:** resolved: fixed in lughac (lugha's PRP-311, milestone 295, merged and pushed 2026-11-30) and installed by the owner's go-ahead
+**Raised:** 2026-11-30, porting to lughac 0.18.25: `lughac check src/main.la` with kivuli 0.69
+
+**Question:** kivuli 0.69.0's `lugha.toml` grants its dependency `gtk = { …, allow = ["ffi"] }`. When kivuli is the program (its own tests), that grant is required: without it, E0333. When kivuli is a dependency, lughac refuses the same line with E0321 ("only the program's lugha.toml grants permissions", `src/modules/packages.rs`), so no program can use kivuli 0.69. Checked in a scratch copy: kivuli without the line fails its own tests with E0333. Any library over a C package is caught the same way, so the fix is in lughac, not kivuli.
+
+**Recommended (Claude):** lughac ignores a dependency's `allow` instead of refusing it. Only the program's manifest grants, as now, so nothing becomes trusted that the program didn't grant; kivuli 0.69.0 then works unchanged, and Rapidkoi grants `ffi` on its `kivuli` entry (covering `gtk`), `wasmtime` and `sqlite`.
+
+**Fix (the owner approved, 2026-11-30):** lugha's PRP-311, as recommended. Checked with that branch's lughac: Rapidkoi, granting `kivuli`, `wasmtime` and `sqlite`, gets no E0321 or E0333.
+
+**Outcome:** with the installed lughac, Rapidkoi checks with no E0321 or E0333; the port goes on.
+
+### DECISION-105 — Android: a Lugha core under a native UI, in one repo of packages
+
+**Status:** resolved (the owner, 2026-11-30: "lugha core", "you don't have to make the core a different repo. you can have two packages", then yes to `packages/` and `platforms/`); not built. Resolves DECISION-007.
+**Raised:** 2026-11-30, the owner: porting to Lugha v18 and structuring the repo for an Android app
+
+**Question:** How does Rapidkoi reach Android while kivuli draws only with GTK, and how is the repo laid out for it?
+
+**Decision:**
+- **A Lugha core under a native UI on each platform.** Android's screens are Kotlin, over the core built with `lughac build --shared --jni` (`aarch64-linux-android`). Desktop keeps the kivuli shell. Once kivuli draws with Vulkan (the owner's plan, much later), Android runs the same shell and its Kotlin screens go.
+- **One repo of packages, depending on each other by path:**
+  - `packages/core/`: guests, the contract, bundles, trust, net, data, people. No kivuli, no GTK; it takes `Dir`, `Clock` and `Net` as arguments.
+  - `packages/shell/`: the kivuli app.
+  - `packages/tools/`: pack, publish, serve, keygen, without GTK.
+  - `platforms/android/`: the Gradle app and a small Lugha bridge over core.
+  - `apps/`: the built-in Rust apps and their `.rkb`.
+- **A new package:** generic ones get their own repo (core decision 9); Rapidkoi's own go in `packages/`, depending downward only (core ← tools, shell, bridge). Hosts and build glue go in `platforms/`.
+- **Order:** the port to Lugha v18 first, in today's layout; then the split (a PRP); then Android (a PRP).
+
+**Still to check, before the split's PRP:** whether `include_str` reaches files outside its package (`apps/`), and how lughac finds the right `lugha.toml` among several. **Before Android's:** byte arrays across `--jni` (trees and blobs are bytes; today only numbers, strings and handles cross), and wasmtime's C API on `aarch64-linux-android` (WAMR is the fallback, DECISION-003).
 
 ### DECISION-102 — A signed app's settings are kept by its host and first key
 

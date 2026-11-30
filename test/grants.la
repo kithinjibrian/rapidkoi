@@ -15,7 +15,7 @@ import rapidkoi.people.people { nobody, with_setting };
 import kivuli { View };
 import kivuli.testing { click, choose, texts };
 import wasmtime { Engine, Module };
-import support { echo };
+import support { echo, stand_in };
 
 const ALL: string[] = ["read_pins", "read_left_off", "open_apps"];
 
@@ -52,7 +52,7 @@ fun shows(v: View<Msg>, s: string): bool = texts(v).any(fun(x: string) = x == s)
 
 @test
 fun permissions_sit_under_app_settings_with_a_summary() {
-    let m = with_pages(Engine.new(), [declaring(None)]);
+    let m = with_pages(stand_in(), Engine.new(), [declaring(None)]);
     let v = front(m);
     assert(shows(v, "App settings"));
     assert(shows(v, "3 allowed"));
@@ -71,7 +71,7 @@ fun permissions_sit_under_app_settings_with_a_summary() {
 
 @test
 fun each_permission_has_a_setting_to_choose() {
-    let m = with_pages(Engine.new(), [declaring(None)]);
+    let m = with_pages(stand_in(), Engine.new(), [declaring(None)]);
     let v = settings.card(m, m.tabs[0].page, PanelPage.Permissions);
     assert(shows(v, "Reading your pins"));
     assert_eq(
@@ -87,7 +87,7 @@ fun each_permission_has_a_setting_to_choose() {
 @test
 fun an_app_declaring_nothing_has_no_permissions_row() {
     let engine = Engine.new();
-    let m = with_pages(engine, [
+    let m = with_pages(stand_in(), engine, [
         open_module("Notes", "notes.wasm", engine, Module.from_text(engine, echo()).unwrap()),
     ]);
     assert(click(front(m), "Permissions").is_err());
@@ -99,7 +99,7 @@ fun controls_choose_a_built_in_apps_rows() {
         address: ["settings", "share"],
         settings: ["app_settings.permissions"],
     });
-    let v = front(with_pages(Engine.new(), [declaring(only)]));
+    let v = front(with_pages(stand_in(), Engine.new(), [declaring(only)]));
     assert(click(v, "Permissions").is_ok());
     assert(click(v, "Servers").is_err());
     assert(click(v, "Data").is_err());
@@ -114,7 +114,10 @@ fun the_new_tab_shows_its_gear_as_its_controls_say() {
         settings: ["app_settings.permissions"],
     });
     let home = fun(n: Option<AppPage>): Model {
-        let (m, _) = update(Model { newtab: n, ..with_pages(Engine.new(), []) }, Msg.NewTab);
+        let (m, _) = update(
+            Model { newtab: n, ..with_pages(stand_in(), Engine.new(), []) },
+            Msg.NewTab,
+        );
         m
     };
     assert_eq(
@@ -130,7 +133,7 @@ fun the_new_tab_shows_its_gear_as_its_controls_say() {
 fun the_approval_dialog_asks_with_three_answers() {
     let waiting = Model {
         approval: Some(Approval { tab: None, permission: Permission.ReadPins, app: "New tab" }),
-        ..with_pages(Engine.new(), []),
+        ..with_pages(stand_in(), Engine.new(), []),
     };
     // The question sits over the new tab's area, not in the window's dialog.
     assert(settings.dialog(waiting).is_none());

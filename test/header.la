@@ -12,7 +12,7 @@ import rapidkoi.trust.verify { Trust, Standing };
 import kivuli.testing { click, is_disabled, type_into, texts };
 import rapidkoi.ui.settings;
 import wasmtime { Engine, Module };
-import support { echo };
+import support { echo, stand_in };
 import rapidkoi.ui.frame { address_of };
 
 /** The window's first app page. */
@@ -43,12 +43,16 @@ fun signed(standing: Standing): AppPage = AppPage {
     ..plain(),
 };
 
-fun window(p: AppPage): Model = with_pages(Engine.new(), [p]);
+fun window(p: AppPage): Model = with_pages(stand_in(), Engine.new(), [p]);
 
 @test
 fun no_back_home_or_forward_on_any_tab() {
     // Moving around inside an app is the app's own job.
-    for m of [window(plain()), step(window(plain()), Msg.NewTab), with_pages(Engine.new(), [])] {
+    for m of [
+        window(plain()),
+        step(window(plain()), Msg.NewTab),
+        with_pages(stand_in(), Engine.new(), []),
+    ] {
         let v = layout.view(m);
         for gone of [
             "Back (comes with links)",
@@ -99,7 +103,7 @@ fun quit_quits_and_about_shows_the_version() {
     let (_, c) = update(window(plain()), Msg.Quit);
     assert_eq(
         match c {
-            Quit => true,
+            .Quit => true,
             _ => false,
         },
         true,
@@ -160,7 +164,7 @@ fun share_copies_an_app_s_link_and_pin_is_for_apps() {
     assert_eq(click(addressbox.field(app_page), "Share"), Ok(Msg.Share));
     assert_eq(is_disabled(addressbox.field(empty), "Share"), Ok(true));
     match update(app_page, Msg.Share).1 {
-        Copy(text) => assert_eq(text, address_of(page(app_page))),
+        .Copy(text) => assert_eq(text, address_of(page(app_page))),
         _ => panic("share should copy the link"),
     }
     assert_eq(click(addressbox.field(app_page), "Pin"), Ok(Msg.TogglePin));

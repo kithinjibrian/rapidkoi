@@ -1,9 +1,8 @@
 // The person's files through the window: an app's ask opens Rapidkoi's
 // dialog, titled with its name, and the person's answer is played with
 // kivuli.testing. The file lands in a blob, a handle saves it back, a change
-// made elsewhere is refused, and save as gives a new handle. Files and
-// databases go under /tmp rather than test/tmp, because every write syncs to
-// disk and /tmp is usually memory, where a sync costs nothing.
+// made elsewhere is refused, and save as gives a new handle. The person's
+// files and the app's database are in each test's own folder.
 import rapidkoi.shell { update };
 import rapidkoi.window.window { Model, with_pages, with_tab };
 import rapidkoi.guest.effects { answer_all };
@@ -12,14 +11,13 @@ import rapidkoi.guest.effectkinds { Effect, FileOpen, FileSaveAs, BatchStep, Blo
 import rapidkoi.window.tabs { AppPage, open_module, state_of, handle };
 import rapidkoi.window.actions { Msg };
 import rapidkoi.ui.render;
-import rapidkoi.data.store { store_at };
-import rapidkoi.data.databases { Call, path_for, call, clear };
+import rapidkoi.window.world { World };
+import rapidkoi.data.databases { Call, Queried, name_for, call };
 import kivuli { Cmd, Choosing };
 import kivuli.testing { chooser, answer_chooser };
 import cbor { Value, Limits, encode, decode };
 import wasmtime { Engine, Module };
-import support { t, kv, echo_init, settle, event_in };
-import std.fs;
+import support { t, kv, echo_init, settle, event_in, stand_in, store_of, TestFs };
 
 /** An init result asking for `wanted`. */
 fun asking(wanted: Value[]): u8[] = encode(
@@ -33,15 +31,25 @@ fun app(engine: Engine, init: u8[]): AppPage = open_module(
     Module.from_text(engine, echo_init(init)).unwrap(),
 );
 
-/** A window of `pages`, its data folder under /tmp, and a folder for the person's files. */
-fun windowed(name: string, pages: AppPage[]): (Model, string) {
-    let base = "/tmp/rapidkoi-test-storing-{name}";
-    let m = Model { store: Some(store_at(base)), ..with_pages(Engine.new(), pages) };
-    let _ = clear(path_for(store_at(base), m.tabs[0].page).unwrap());
-    let folder = "{base}-files";
-    fs.make_dirs(folder).unwrap();
-    (m, folder)
+/**
+ * A window of `pages`, its data folder the test's own folder, and the
+ * person's folder (`mine` in it) by its absolute path. Its files reach only
+ * the test's folder; saving names temporary files with `entropy`.
+ */
+fun windowed(dir: Dir, entropy: Entropy, pages: AppPage[]): (Model, string) {
+    let w = World { fs: TestFs { root: dir }, entropy: entropy, ..stand_in() };
+    let m = Model { store: Some(store_of(dir)), ..with_pages(w, Engine.new(), pages) };
+    dir.make_dirs("mine").unwrap();
+    (m, "{dir.path().unwrap()}/mine")
 }
+
+/** A call to the app's database in tab 0, through the window's data folder. */
+fun called(m: Model, c: Call): Queried = call(
+    m.world.fs,
+    m.store.unwrap(),
+    name_for(m.tabs[0].page).unwrap(),
+    c,
+);
 
 fun file_open(fields: (string, Value)[]): Value = kv(
     [("kind", t("file_open")), ("msg", t("opened")), ("key", t("doc"))] + fields,
@@ -54,7 +62,7 @@ fun answer(m: Model): Value {
 }
 
 fun error(m: Model): string = match answer(m).get("error") {
-    Some(Text(s)) => s,
+    .Some(.Text(s)) => s,
     _ => "no error",
 };
 
@@ -62,7 +70,7 @@ fun error(m: Model): string = match answer(m).get("error") {
 fun asked(m: Model, e: Effect): (Model, Cmd<Msg>) {
     let (held, now, cmd) = ask(m, Some(m.tabs[0].id), e);
     match now {
-        Some(v) => (
+        .Some(v) => (
             with_tab(
                 held,
                 m.tabs[0].id,
@@ -70,35 +78,35 @@ fun asked(m: Model, e: Effect): (Model, Cmd<Msg>) {
             ),
             Cmd.none(),
         ),
-        None => (held, cmd),
+        .None => (held, cmd),
     }
 }
 
-/** Opens `/tmp/…-files/a.txt` ("hello") to modify, answering the dialog; the model and the handle. */
-fun opened(name: string): (Model, string, string) {
+/** Opens `mine/a.txt` ("hello") to modify, answering the dialog; the model, its path and the handle. */
+fun opened(dir: Dir, entropy: Entropy): (Model, string, string) {
     let engine = Engine.new();
-    let (m, folder) = windowed(name, [
+    let (m, folder) = windowed(dir, entropy, [
         app(
             engine,
             asking([file_open([("edit", Value.Bool(true)), ("accept", Value.Array([t("txt")]))])]),
         ),
     ]);
     let path = "{folder}/a.txt";
-    write_bytes(path, "hello".to_bytes()).unwrap();
+    dir.write_bytes("mine/a.txt", "hello".to_bytes()).unwrap();
     let (waiting, cmd) = answer_all(m);
     let (picked, task) = update(waiting, answer_chooser(cmd, Some(path)).unwrap());
     let done = settle(picked, task, update);
     let handle = match answer(done).get("handle") {
-        Some(Text(h)) => h,
-        _ => panic("no handle: {answer(done)}"),
+        .Some(.Text(h)) => h,
+        _ => panic("no handle: {answer(done).debug()}"),
     };
     (done, path, handle)
 }
 
 @test
-fun a_file_open_asks_in_rapidkoi_s_dialog_with_the_app_s_name() {
+fun a_file_open_asks_in_rapidkoi_s_dialog_with_the_app_s_name(dir: Dir, entropy: Entropy) {
     let engine = Engine.new();
-    let (m, _) = windowed("title", [
+    let (m, _) = windowed(dir, entropy, [
         app(
             engine,
             asking([
@@ -115,36 +123,35 @@ fun a_file_open_asks_in_rapidkoi_s_dialog_with_the_app_s_name() {
     assert_eq(c.title, "Open a file for notes to modify");
     assert_eq(c.filters.len, 1);
     assert_eq(c.filters[0].patterns, ["*.txt", "*.md"]);
-    let (n, _) = windowed("plain", [app(engine, asking([file_open([])]))]);
+    let (n, _) = windowed(dir, entropy, [app(engine, asking([file_open([])]))]);
     let (_, plain) = answer_all(n);
     assert_eq(chooser(plain).unwrap().title, "Open a file for notes");
     assert_eq(chooser(plain).unwrap().filters.len, 0);
 }
 
 @test
-fun a_chosen_file_lands_in_a_blob_with_its_name_size_and_handle() {
-    let (m, _, handle) = opened("open");
+fun a_chosen_file_lands_in_a_blob_with_its_name_size_and_handle(dir: Dir, entropy: Entropy) {
+    let (m, _, handle) = opened(dir, entropy);
     let v = answer(m);
     assert_eq(v.get("key") == Some(t("doc")), true);
     assert_eq(v.get("name") == Some(t("a.txt")), true);
     assert_eq(v.get("size") == Some(Value.int(5)), true);
     assert_eq(handle, "h1");
     // The blob holds the bytes, and the app never sees the path.
-    let db = path_for(m.store.unwrap(), m.tabs[0].page).unwrap();
-    match call(db, Call.BlobGet(BlobRead { key: "doc", from: 0, len: 100, hash: None })) {
-        Answer(got, _) => assert_eq(
+    match called(m, Call.BlobGet(BlobRead { key: "doc", from: 0, len: 100, hash: None })) {
+        .Answer(got, _) => assert_eq(
             got.get("bytes") == Some(Value.Bytes("hello".to_bytes())),
             true,
         ),
-        Failed(why) => panic(why),
+        .Failed(why) => panic(why),
     }
     assert_eq(v.get("path").is_none(), true);
 }
 
 @test
-fun cancelling_answers_null() {
+fun cancelling_answers_null(dir: Dir, entropy: Entropy) {
     let engine = Engine.new();
-    let (m, _) = windowed("cancel", [app(engine, asking([file_open([])]))]);
+    let (m, _) = windowed(dir, entropy, [app(engine, asking([file_open([])]))]);
     let (waiting, cmd) = answer_all(m);
     let (done, _) = update(waiting, answer_chooser(cmd, None).unwrap());
     assert_eq(answer(done) == Value.Null, true);
@@ -152,9 +159,9 @@ fun cancelling_answers_null() {
 }
 
 @test
-fun one_dialog_at_a_time() {
+fun one_dialog_at_a_time(dir: Dir, entropy: Entropy) {
     let engine = Engine.new();
-    let (m, _) = windowed("twice", [app(engine, asking([file_open([])]))]);
+    let (m, _) = windowed(dir, entropy, [app(engine, asking([file_open([])]))]);
     let (waiting, _) = answer_all(m);
     let again = Effect.FileOpen(t("again"), FileOpen { key: "x", accept: [], edit: false });
     let (refused, _) = asked(waiting, again);
@@ -162,27 +169,26 @@ fun one_dialog_at_a_time() {
 }
 
 @test
-fun a_handle_saves_back_and_never_over_another_s_change() {
-    let (m, path, handle) = opened("save");
-    let db = path_for(m.store.unwrap(), m.tabs[0].page).unwrap();
-    call(db, Call.Write([BatchStep.BlobSet("doc", "hello, world".to_bytes(), None)]));
+fun a_handle_saves_back_and_never_over_another_s_change(dir: Dir, entropy: Entropy) {
+    let (m, path, handle) = opened(dir, entropy);
+    called(m, Call.Write([BatchStep.BlobSet("doc", "hello, world".to_bytes(), None)]));
     let (saving, task) = asked(m, Effect.FileSave(t("saved"), handle, "doc"));
     let saved = settle(saving, task, update);
     assert_eq(answer(saved).get("size") == Some(Value.int(12)), true);
-    assert_eq(read_bytes(path).unwrap(), "hello, world".to_bytes());
+    assert_eq(dir.read_bytes("mine/a.txt").unwrap(), "hello, world".to_bytes());
     // No temporary file is left beside it.
-    assert_eq(fs.list_dir("/tmp/rapidkoi-test-storing-save-files").unwrap(), ["a.txt"]);
+    assert_eq(dir.list("mine").unwrap(), ["a.txt"]);
     // A file changed elsewhere since it was opened is never overwritten.
-    write_bytes(path, "theirs".to_bytes()).unwrap();
+    dir.write_bytes("mine/a.txt", "theirs".to_bytes()).unwrap();
     let (again, more) = asked(saved, Effect.FileSave(t("saved"), handle, "doc"));
     let refused = settle(again, more, update);
     assert_eq(error(refused), "This file changed since it was opened");
-    assert_eq(read_bytes(path).unwrap(), "theirs".to_bytes());
+    assert_eq(dir.read_bytes("mine/a.txt").unwrap(), "theirs".to_bytes());
 }
 
 @test
-fun a_handle_from_another_load_is_no_longer_open() {
-    let (m, _, handle) = opened("stale");
+fun a_handle_from_another_load_is_no_longer_open(dir: Dir, entropy: Entropy) {
+    let (m, _, handle) = opened(dir, entropy);
     let reloaded = with_tab(m, m.tabs[0].id, fun(p: AppPage) = AppPage { load: p.load + 1, ..p });
     let (refused, _) = asked(reloaded, Effect.FileSave(t("saved"), handle, "doc"));
     assert_eq(error(refused), "This file is no longer open here");
@@ -191,8 +197,8 @@ fun a_handle_from_another_load_is_no_longer_open() {
 }
 
 @test
-fun save_as_writes_a_new_file_and_gives_a_handle() {
-    let (m, path, _) = opened("as");
+fun save_as_writes_a_new_file_and_gives_a_handle(dir: Dir, entropy: Entropy) {
+    let (m, path, _) = opened(dir, entropy);
     let wanted = Effect.FileSaveAs(t("exported"), FileSaveAs {
         key: "doc",
         name: "copy.txt",
@@ -207,7 +213,7 @@ fun save_as_writes_a_new_file_and_gives_a_handle() {
     let target = path + ".copy";
     let (picked, task) = update(waiting, answer_chooser(cmd, Some(target)).unwrap());
     let done = settle(picked, task, update);
-    assert_eq(read_bytes(target).unwrap(), "hello".to_bytes());
+    assert_eq(dir.read_bytes("mine/a.txt.copy").unwrap(), "hello".to_bytes());
     let v = answer(done);
     assert_eq(
         (v.get("name") == Some(t("a.txt.copy")), v.get("handle") == Some(t("h2"))),
@@ -216,9 +222,9 @@ fun save_as_writes_a_new_file_and_gives_a_handle() {
 }
 
 @test
-fun the_new_tab_keeps_no_files() {
+fun the_new_tab_keeps_no_files(dir: Dir, entropy: Entropy) {
     let engine = Engine.new();
-    let (m, _) = windowed("newtab", [app(engine, asking([]))]);
+    let (m, _) = windowed(dir, entropy, [app(engine, asking([]))]);
     let (held, now, _) = ask(
         m,
         None,

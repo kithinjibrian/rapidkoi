@@ -56,10 +56,10 @@ fun recent_file(r: Recent): u8[] = file("recent", "recent", Value.Map([
             entry("name", Value.Text(p.name)),
             entry("seen", Value.int(p.seen)),
         ];
-        if let Some(o) = p.origin {
+        if let .Some(o) = p.origin {
             fields.push(entry("origin", Value.Bytes(o)));
         }
-        if let Some(t) = p.title {
+        if let .Some(t) = p.title {
             fields.push(entry("title", Value.Text(t)));
         }
         Value.Map(fields)
@@ -86,7 +86,7 @@ fun read_recent(bytes: u8[]): Result<Recent, Unreadable> {
         MAX_RECENT_FILE,
     )?.get("recent").ok_or(Unreadable.Broken("there are no places"))?;
     let items = match v.get("places") {
-        Some(Array(xs)) => xs,
+        .Some(.Array(xs)) => xs,
         _ => {
             return Err(Unreadable.Broken("its places aren't a list"));
         }
@@ -107,14 +107,14 @@ fun read_recent(bytes: u8[]): Result<Recent, Unreadable> {
             return Err(Unreadable.Broken("a place's title is too long"));
         }
         let seen = match x.get("seen").and_then(fun(n: Value) = n.as_i64()) {
-            Some(n) if n >= 0 && n <= LAST_SEEN => n,
+            .Some(n) if n >= 0 && n <= LAST_SEEN => n,
             _ => {
                 return Err(Unreadable.Broken("a place's time isn't one"));
             }
         };
         let origin = match blob(x, "origin") {
-            Some(o) if o.len == 32 => Some(o),
-            None => None,
+            .Some(o) if o.len == 32 => Some(o),
+            .None => None,
             _ => {
                 return Err(Unreadable.Broken("a place's app key isn't 32 bytes"));
             }
@@ -133,7 +133,7 @@ fun read_recent(bytes: u8[]): Result<Recent, Unreadable> {
     }
     let mut apps: Face[] = [];
     match v.get("apps") {
-        Some(Array(xs)) => {
+        .Some(.Array(xs)) => {
             for x of xs {
                 let path = text(x, "path").unwrap_or("");
                 if path == "" || path.len > MAX_ADDRESS || apps.any(fun(a: Face) = a.path == path) {
@@ -147,7 +147,7 @@ fun read_recent(bytes: u8[]): Result<Recent, Unreadable> {
                 });
             }
         }
-        None => {}
+        .None => {}
         _ => {
             return Err(Unreadable.Broken("its apps aren't a list"));
         }
@@ -169,7 +169,7 @@ fun left_place(bytes: u8[]): Option<(Place, Face)> {
         return None;
     }
     let origin = match text(v, "host") {
-        Some(host) if check_host(host).is_ok() => blob(v, "key").and_then(
+        .Some(host) if check_host(host).is_ok() => blob(v, "key").and_then(
             fun(k: u8[]) = if k.len == 32 { Some(k) } else { None },
         ),
         _ => None,
@@ -187,7 +187,7 @@ fun left_place(bytes: u8[]): Option<(Place, Face)> {
 
 /** A name of 1–64 characters. */
 fun named(v: Value): Result<string, Unreadable> = match text(v, "name") {
-    Some(n) if n != "" && n.char_count() <= 64 => Ok(n),
+    .Some(n) if n != "" && n.char_count() <= 64 => Ok(n),
     _ => Err(Unreadable.Broken("a name is empty or too long")),
 };
 
@@ -199,12 +199,12 @@ fun named(v: Value): Result<string, Unreadable> = match text(v, "name") {
  * that can't be loaded, changes nothing.
  */
 fun with_left_off(s: Store, r: Recent): Recent = match load(s, LEFT_OFF, MAX_LEFT_FILE) {
-    Ok(Some(bytes)) => {
+    .Ok(.Some(bytes)) => {
         let _ = remove(s, LEFT_OFF);
         match left_place(bytes) {
             // It's the oldest place, so it goes at the end, not the front.
             // Only the apps are taken from `record`, which puts it first.
-            Some((p, f)) if r.places.len < MAX_PLACES_KEPT && !r.places.any(
+            .Some((p, f)) if r.places.len < MAX_PLACES_KEPT && !r.places.any(
                 fun(q) = q.address == p.address && q.origin == p.origin,
             ) => {
                 let added = record(r, p, f);

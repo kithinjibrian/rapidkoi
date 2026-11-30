@@ -38,20 +38,20 @@ fun start(p: Program, saved: Option<u8[]>, link: (string, string)[]): Ran = matc
     p.engine,
     p.module,
 ) {
-    Err(e) => stopped(reason(e)),
-    Ok(g) => {
+    .Err(e) => stopped(reason(e)),
+    .Ok(g) => {
         let (state, first, named) = match saved {
-            Some(state) => (state, [], LinkChange.Keep),
-            None => match settle(g, [], event_for(Happened.Init), "init") {
-                Ok(u) => (with_link(u.state, link, u.kinds), u.effects, u.link),
-                Err(why) => {
+            .Some(state) => (state, [], LinkChange.Keep),
+            .None => match settle(g, [], event_for(Happened.Init), "init") {
+                .Ok(u) => (with_link(u.state, link, u.kinds), u.effects, u.link),
+                .Err(why) => {
                     return stopped(why);
                 }
             },
         };
         match settle(g, state, event_for(Happened.Open), "opened") {
-            Err(why) => stopped(why),
-            Ok(u) => {
+            .Err(why) => stopped(why),
+            .Ok(u) => {
                 let mut asks = first;
                 for e of u.effects {
                     asks.push(e);
@@ -82,8 +82,8 @@ fun happen(g: Guest, state: u8[], h: Happened): Ran = match settle(
     event_for(h),
     "update",
 ) {
-    Err(why) => stopped(why),
-    Ok(u) => shown(g, u.state, u.effects, u.link),
+    .Err(why) => stopped(why),
+    .Ok(u) => shown(g, u.state, u.effects, u.link),
 };
 
 /**
@@ -92,15 +92,15 @@ fun happen(g: Guest, state: u8[], h: Happened): Ran = match settle(
  */
 fun settle(g: Guest, state: u8[], event: u8[], what: string): Result<Update, string> {
     let bytes = match g.handle(state, event) {
-        Ok(b) => b,
-        Err(e) => {
+        .Ok(b) => b,
+        .Err(e) => {
             g.close();
             return Err(reason(e));
         }
     };
     match read_update(bytes) {
-        Ok(u) => Ok(u),
-        Err(e) => {
+        .Ok(u) => Ok(u),
+        .Err(e) => {
             g.close();
             Err(broken("{what} result", e))
         }
@@ -111,17 +111,17 @@ fun settle(g: Guest, state: u8[], event: u8[], what: string): Result<Update, str
 fun shown(g: Guest, state: u8[], asks: Effect[], link: LinkChange): Ran {
     let screen = show(g, state);
     match screen {
-        Running(_, _, _) => Ran { screen: screen, asks: asks, link: link },
+        .Running(_, _, _) => Ran { screen: screen, asks: asks, link: link },
         _ => Ran { screen: screen, asks: [], link: link },
     }
 }
 
 /** Calls `view(state)` and decodes the screen. */
 fun show(g: Guest, state: u8[]): Screen = match g.view(state) {
-    Err(e) => halt(g, reason(e)),
-    Ok(bytes) => match read_tree(bytes) {
-        Err(e) => halt(g, broken("screen description", e)),
-        Ok(d) => Screen.Running(g, state, d),
+    .Err(e) => halt(g, reason(e)),
+    .Ok(bytes) => match read_tree(bytes) {
+        .Err(e) => halt(g, broken("screen description", e)),
+        .Ok(d) => Screen.Running(g, state, d),
     },
 };
 
@@ -132,7 +132,7 @@ fun halt(g: Guest, why: string): Screen {
 }
 
 fun broken(what: string, e: ContractError): string = match e {
-    Invalid(path, problem) => "This app's {what} is broken ({path}: {problem})",
-    TooLong(_, n) => "This app's {what} is too large ({n} bytes)",
-    Decode(d) => "This app's {what} is broken (bad CBOR: {d})",
+    .Invalid(path, problem) => "This app's {what} is broken ({path}: {problem})",
+    .TooLong(_, n) => "This app's {what} is too large ({n} bytes)",
+    .Decode(d) => "This app's {what} is broken (bad CBOR: {d.debug()})",
 };

@@ -1,34 +1,22 @@
 // An app's calls to its database, end to end through the window: asked,
 // run as a task, answered, and the app's other windows told. The stand-in
 // app keeps the last event it got as its state. Real SQLite files under
-// test/tmp/.
+// each test's own folder.
 import rapidkoi.shell { update };
 import rapidkoi.window.window as windows { Model, with_pages };
 import rapidkoi.guest.effects { answer_all };
 import rapidkoi.window.tabs { AppPage, open_module, state_of };
 import rapidkoi.window.actions { Msg };
-import rapidkoi.data.store { store_at };
+import rapidkoi.window.world { World };
 import rapidkoi.data.queries { arrive };
 import rapidkoi.data.databases { Queried };
 import rapidkoi.window.downloaded { Kept };
 import kivuli { Cmd };
 import cbor { Value, Limits, encode, decode };
 import wasmtime { Engine, Module };
-import support { t, kv, echo_init };
-import std.fs;
+import support { t, kv, echo_init, stand_in, store_of, TestFs };
+import kivuli.testing { run_tasks };
 
-fun clean(path: string) {
-    if fs.is_dir(path) {
-        for name of fs.list_dir(path).unwrap() {
-            clean("{path}/{name}");
-        }
-        fs.remove_dir(path).unwrap();
-    } else if fs.exists(path) {
-        fs.remove_file(path).unwrap();
-    }
-}
-
-/** An init result asking for `effects`. */
 fun asking(wanted: Value[]): u8[] = encode(
     kv([("state", kv([])), ("effects", Value.Array(wanted))]),
 );
@@ -56,27 +44,14 @@ fun app(engine: Engine, init: u8[]): AppPage = open_module(
     Module.from_text(engine, echo_init(init)).unwrap(),
 );
 
-/** A window of `pages`, its data folder at test/tmp/queries-`name`. */
-fun window(name: string, pages: AppPage[]): Model {
-    let dir = "test/tmp/queries-{name}";
-    clean(dir);
-    Model { store: Some(store_at(dir)), ..with_pages(Engine.new(), pages) }
-}
+/** A window of `pages`, its data folder the test's own folder. */
+fun window(dir: Dir, pages: AppPage[]): Model = Model {
+    store: Some(store_of(dir)),
+    ..with_pages(World { fs: TestFs { root: dir }, ..stand_in() }, Engine.new(), pages),
+};
 
 /** Runs every task a command holds (the calls), returning the messages they send. */
-fun run(c: Cmd<Msg>): Msg[] = match c {
-    Task(job) => [job()],
-    Batch(cs) => {
-        let mut all: Msg[] = [];
-        for inner of cs {
-            for msg of run(inner) {
-                all.push(msg);
-            }
-        }
-        all
-    }
-    _ => [],
-};
+fun run(c: Cmd<Msg>): Msg[] = run_tasks(c);
 
 /** Answers the asks, runs their calls, and hands the results back. */
 fun settle(m: Model): Model {
@@ -103,25 +78,22 @@ fun last_event(m: Model, i: i64): Value {
 }
 
 @test
-fun a_query_is_answered_with_its_rows() {
+fun a_query_is_answered_with_its_rows(dir: Dir) {
     let engine = Engine.new();
     let m = settle(
-        window("rows", [app(engine, asking([sql("one", "SELECT 1 AS one, 'two' AS two")]))]),
+        window(dir, [app(engine, asking([sql("one", "SELECT 1 AS one, 'two' AS two")]))]),
     );
     let e = last_event(m, 0);
     assert_eq(e.get("event") == Some(t("on_answer")), true);
     let v = e.get("value").unwrap();
     assert_eq(v.get("columns") == Some(Value.Array([t("one"), t("two")])), true);
     assert_eq(v.get("rows") == Some(Value.Array([Value.Array([Value.int(1), t("two")])])), true);
-    clean("test/tmp/queries-rows");
 }
 
 @test
-fun a_refused_query_is_an_on_fail_and_the_app_runs_on() {
+fun a_refused_query_is_an_on_fail_and_the_app_runs_on(dir: Dir) {
     let engine = Engine.new();
-    let m = settle(
-        window("fail", [app(engine, asking([sql("x", "ATTACH DATABASE 'x.db' AS x")]))]),
-    );
+    let m = settle(window(dir, [app(engine, asking([sql("x", "ATTACH DATABASE 'x.db' AS x")]))]));
     let e = last_event(m, 0);
     assert_eq(e.get("event") == Some(t("on_fail")), true);
     assert_eq(
@@ -130,30 +102,28 @@ fun a_refused_query_is_an_on_fail_and_the_app_runs_on() {
         ),
         true,
     );
-    clean("test/tmp/queries-fail");
 }
 
 @test
-fun a_write_tells_the_app_s_other_windows_which_tables_changed() {
+fun a_write_tells_the_app_s_other_windows_which_tables_changed(dir: Dir) {
     let engine = Engine.new();
     let writer = app(
         engine,
         asking([batch("saved", ["CREATE TABLE notes (x)", "INSERT INTO notes VALUES (1)"])]),
     );
     let other = app(engine, asking([]));
-    let m = settle(window("change", [writer, other]));
+    let m = settle(window(dir, [writer, other]));
     assert_eq(last_event(m, 0).get("event") == Some(t("on_answer")), true);
     let heard = last_event(m, 1);
     assert_eq(heard.get("event") == Some(t("on_change")), true);
     assert_eq(heard.get("tables") == Some(Value.Array([t("notes")])), true);
-    clean("test/tmp/queries-change");
 }
 
 @test
-fun data_outlives_the_window() {
+fun data_outlives_the_window(dir: Dir) {
     let engine = Engine.new();
     settle(
-        window("kept", [
+        window(dir, [
             app(
                 engine,
                 asking([
@@ -163,47 +133,41 @@ fun data_outlives_the_window() {
         ]),
     );
     // A fresh window on the same folder stands in for Rapidkoi's next run.
-    let dir = "test/tmp/queries-kept";
-    let again = Model {
-        store: Some(store_at(dir)),
-        ..with_pages(Engine.new(), [app(engine, asking([sql("n", "SELECT x FROM notes")]))]),
-    };
+    let again = window(dir, [app(engine, asking([sql("n", "SELECT x FROM notes")]))]);
     let e = last_event(settle(again), 0);
     assert_eq(
         e.get("value").unwrap().get("rows") == Some(Value.Array([Value.Array([Value.int(7)])])),
         true,
     );
-    clean(dir);
 }
 
 @test
-fun a_result_for_a_closed_tab_is_dropped() {
+fun a_result_for_a_closed_tab_is_dropped(dir: Dir) {
     let engine = Engine.new();
-    let m = window("stale", [app(engine, asking([sql("one", "SELECT 1")]))]);
+    let m = window(dir, [app(engine, asking([sql("one", "SELECT 1")]))]);
     let (asked, c) = answer_all(m);
     let (closed, _) = update(asked, Msg.CloseTab(asked.tabs[0].id));
     for msg of run(c) {
         let (next, _) = update(closed, msg);
         assert_eq(next.tabs.len, 0);
     }
-    clean("test/tmp/queries-stale");
 }
 
 /** How many of a command's tasks there are, without running them. */
 fun tasks(c: Cmd<Msg>): i64 = match c {
-    Task(_) => 1,
-    Batch(cs) => cs.iter().map(tasks).sum(),
+    .Task(_) => 1,
+    .Batch(cs) => cs.iter().map(tasks).sum(),
     _ => 0,
 };
 
 @test
-fun an_app_s_writes_run_one_at_a_time_and_reads_beside_them() {
+fun an_app_s_writes_run_one_at_a_time_and_reads_beside_them(dir: Dir) {
     // Two windows of one app share its database, so the second write waits its turn.
     let engine = Engine.new();
     let first = app(engine, asking([batch("one", ["CREATE TABLE a (x)"])]));
     let second = app(engine, asking([batch("two", ["CREATE TABLE b (x)"])]));
     let reader = app(engine, asking([sql("r", "SELECT 1")]));
-    let m = window("lane", [first, second, reader]);
+    let m = window(dir, [first, second, reader]);
     let (asked, c) = answer_all(m);
     // Only the first write and the read run at first.
     assert_eq(tasks(c), 2);
@@ -226,25 +190,21 @@ fun an_app_s_writes_run_one_at_a_time_and_reads_beside_them() {
     // Both writes landed, one after the other, and no write is left running.
     assert_eq(at.writing.len, 0);
     assert_eq(at.tabs.iter().all(fun(tab) = tab.page.in_flight == 0), true);
-    let check = Model {
-        store: Some(store_at("test/tmp/queries-lane")),
-        ..with_pages(Engine.new(), [
-            app(
-                engine,
-                asking([sql("n", "SELECT count(*) FROM sqlite_schema WHERE name IN ('a', 'b')")]),
-            ),
-        ]),
-    };
+    let check = window(dir, [
+        app(
+            engine,
+            asking([sql("n", "SELECT count(*) FROM sqlite_schema WHERE name IN ('a', 'b')")]),
+        ),
+    ]);
     let e = last_event(settle(check), 0);
     assert_eq(
         e.get("value").unwrap().get("rows") == Some(Value.Array([Value.Array([Value.int(2)])])),
         true,
     );
-    clean("test/tmp/queries-lane");
 }
 
 @test
-fun a_stored_blob_is_read_back_through_the_window() {
+fun a_stored_blob_is_read_back_through_the_window(dir: Dir) {
     // A blob kept by one window's batch is read back by another window's `blob_get`.
     let engine = Engine.new();
     let writer = app(
@@ -260,21 +220,17 @@ fun a_stored_blob_is_read_back_through_the_window() {
             ]),
         ]),
     );
-    settle(window("blob", [writer]));
-    let reader = Model {
-        store: Some(store_at("test/tmp/queries-blob")),
-        ..with_pages(engine, [
-            app(engine, asking([kv([("kind", t("blob_get")), ("msg", t("b")), ("key", t("k"))])])),
-        ]),
-    };
+    settle(window(dir, [writer]));
+    let reader = window(dir, [
+        app(engine, asking([kv([("kind", t("blob_get")), ("msg", t("b")), ("key", t("k"))])])),
+    ]);
     let e = last_event(settle(reader), 0);
     assert_eq(e.get("event") == Some(t("on_answer")), true);
     assert_eq(e.get("value").unwrap().get("bytes") == Some(Value.Bytes([4, 2])), true);
-    clean("test/tmp/queries-blob");
 }
 
 @test
-fun a_write_that_changes_blobs_refreshes_every_window_s_blob_pictures() {
+fun a_write_that_changes_blobs_refreshes_every_window_s_blob_pictures(dir: Dir) {
     // Two windows of one app each hold a `blob:` picture and a server's picture.
     let engine = Engine.new();
     let keeping = fun(page: AppPage) = AppPage {
@@ -284,7 +240,7 @@ fun a_write_that_changes_blobs_refreshes_every_window_s_blob_pictures() {
         ],
         ..page,
     };
-    let m = window("fresh", [keeping(app(engine, asking([]))), keeping(app(engine, asking([])))]);
+    let m = window(dir, [keeping(app(engine, asking([]))), keeping(app(engine, asking([])))]);
     let id = m.tabs[0].id;
     let load = m.tabs[0].page.load;
     let answered = kv([("changes", Value.int(0)), ("last_rowid", Value.int(0))]);
@@ -308,5 +264,4 @@ fun a_write_that_changes_blobs_refreshes_every_window_s_blob_pictures() {
     // The other window is told of the app's own table only: Rapidkoi's blob table stays hidden.
     let heard = last_event(changed, 1);
     assert_eq(heard.get("tables") == Some(Value.Array([t("notes")])), true);
-    clean("test/tmp/queries-fresh");
 }

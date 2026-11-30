@@ -1,7 +1,6 @@
 // Rapidkoi's start: each stage on its own, then the whole start on a fresh
 // folder. No display.
 import rapidkoi.boot.boot { start_with, setup, builtins, first_window };
-import rapidkoi.data.store { store_at };
 import rapidkoi.guest.modules { holds };
 import rapidkoi.window.window { Model, is_blank };
 import rapidkoi.window.tabs { Pin };
@@ -11,28 +10,17 @@ import kivuli { Cmd };
 import rapidkoi.window.actions { Msg };
 import rapidkoi.data.openfile { Open };
 import rapidkoi.ui.schemes { Prefs };
-import std.fs;
-
-fun clean(path: string) {
-    if fs.is_dir(path) {
-        for name of fs.list_dir(path).unwrap() {
-            clean("{path}/{name}");
-        }
-        fs.remove_dir(path).unwrap();
-    } else if fs.exists(path) {
-        fs.remove_file(path).unwrap();
-    }
-}
+import support { store_of, stand_in, Y2K_MS };
 
 fun is_focus(c: Cmd<Msg>): bool = match c {
-    Focus(name) => name == "address",
+    .Focus(name) => name == "address",
     _ => false,
 };
 
 fun restores(c: Cmd<Msg>): bool = match c {
-    Batch(all) => all.any(restores),
-    After(_, msg) => match msg {
-        RestoreSession => true,
+    .Batch(all) => all.any(restores),
+    .After(_, msg) => match msg {
+        .RestoreSession => true,
         _ => false,
     },
     _ => false,
@@ -40,7 +28,7 @@ fun restores(c: Cmd<Msg>): bool = match c {
 
 /** A window whose last session had something in it, opening with `restore`. */
 fun ended(restore: bool): Model {
-    let m = setup();
+    let m = setup(stand_in());
     Model {
         prefs: Prefs { restore: restore, ..m.prefs },
         previous: Some(Open { apps: [], tabs: [], current: None }),
@@ -52,12 +40,12 @@ fun ended(restore: bool): Model {
 fun setup_reads_the_clock() {
     // The clock is read at the start, so nothing recorded before the first
     // tick is dated 1970.
-    assert(setup().now > 0);
+    assert_eq(setup(stand_in()).now, Y2K_MS);
 }
 
 @test
 fun builtins_start_the_new_tab_and_keep_its_module() {
-    let m = builtins(setup(), BUNDLE);
+    let m = builtins(setup(stand_in()), BUNDLE);
     assert(m.newtab.is_some());
     assert(holds(m.modules, read(BUNDLE).unwrap().module));
 }
@@ -65,13 +53,13 @@ fun builtins_start_the_new_tab_and_keep_its_module() {
 @test
 fun a_new_tab_that_won_t_start_leaves_the_tab_empty() {
     // Not a bundle: the new tab can't start, and the rest starts anyway.
-    let m = builtins(setup(), [1, 2, 3]);
+    let m = builtins(setup(stand_in()), [1, 2, 3]);
     assert(m.newtab.is_none());
 }
 
 @test
 fun with_nothing_named_the_window_is_the_blank_tab_and_the_address_box() {
-    let (before, after, cmd) = first_window(setup(), ["./main"]);
+    let (before, after, cmd) = first_window(setup(stand_in()), ["./main"]);
     assert(after.current.map(fun(id: i64) = is_blank(after, id)).unwrap_or(false));
     assert_eq(before.current, after.current);
     assert(is_focus(cmd));
@@ -94,7 +82,7 @@ fun opening_with_a_new_tab_never_restores() {
 
 @test
 fun nothing_to_restore_opens_the_new_tab() {
-    let m = setup();
+    let m = setup(stand_in());
     let (_, _, cmd) = first_window(Model { prefs: Prefs { restore: true, ..m.prefs }, ..m }, [
         "./main",
     ]);
@@ -102,10 +90,8 @@ fun nothing_to_restore_opens_the_new_tab() {
 }
 
 @test
-fun the_whole_start_on_a_fresh_folder() {
-    let dir = "test/tmp/boot-fresh";
-    clean(dir);
-    let (m, cmd) = start_with(["./main"], Some(store_at(dir)), BUNDLE);
+fun the_whole_start_on_a_fresh_folder(dir: Dir) {
+    let (m, cmd) = start_with(["./main"], stand_in(), Some(store_of(dir)), BUNDLE);
     // A first run starts with Settings pinned.
     assert_eq(m.pinned.map(fun(p: Pin) = p.path), ["builtin:settings"]);
     // The new tab started, and every ask it made on opening was answered.
@@ -113,12 +99,11 @@ fun the_whole_start_on_a_fresh_folder() {
     // The blank tab is in front, with the focus in the address box.
     assert(m.current.map(fun(id: i64) = is_blank(m, id)).unwrap_or(false));
     assert(is_focus(cmd));
-    clean(dir);
 }
 
 @test
 fun with_no_folder_nothing_is_saved() {
-    let (m, _) = start_with(["./main"], None, BUNDLE);
+    let (m, _) = start_with(["./main"], stand_in(), None, BUNDLE);
     assert(m.store.is_none());
     assert(m.newtab.is_some());
 }

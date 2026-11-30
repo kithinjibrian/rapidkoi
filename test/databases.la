@@ -1,27 +1,37 @@
 /**
- * Each app's database: where it lives, one call run as a task, its size, and
- * Clear. The tests use real SQLite files under test/tmp/.
+ * Each app's database: what it's named, one call run as a task, its size,
+ * and Clear. The tests use real SQLite files in each test's own folder,
+ * which stands in for the data folder.
  */
-import rapidkoi.data.databases { Call, Queried, path_for, call, size_of, clear };
-import rapidkoi.data.store { store_at };
+import rapidkoi.data.databases {
+    Call,
+    Queried,
+    name_for,
+    file_of,
+    call as db_call,
+    size_of as db_size,
+    clear as db_clear,
+};
+import rapidkoi.data.store { Store };
 import rapidkoi.guest.effectkinds { Query, BatchStep };
 import rapidkoi.guest.limits { MAX_ROWS };
 import rapidkoi.window.tabs { AppPage, failed_page };
 import rapidkoi.trust.verify { Trust, Standing };
 import cbor { Value };
-import support { t, kv };
-import std.fs;
+import support { t, kv, store_of, TestFs };
 
-fun clean(path: string) {
-    if fs.is_dir(path) {
-        for name of fs.list_dir(path).unwrap() {
-            clean("{path}/{name}");
-        }
-        fs.remove_dir(path).unwrap();
-    } else if fs.exists(path) {
-        fs.remove_file(path).unwrap();
-    }
+/** An app's database in the test's folder: what each call goes through. */
+struct Db {
+    fs: Fs,
+    s: Store,
+    name: string,
 }
+
+fun call(d: Db, c: Call): Queried = db_call(d.fs, d.s, d.name, c);
+
+fun clear(d: Db): Result<(), string> = db_clear(d.s, d.name);
+
+fun size_of(d: Db): i64 = db_size(d.fs, d.s, d.name);
 
 fun q(sql: string, params: Value[]): Query = Query { sql: sql, params: params, max_rows: MAX_ROWS };
 
@@ -41,22 +51,22 @@ fun signed(host: string): AppPage = AppPage {
     ..failed_page("rapidkoi://{host}", ""),
 };
 
-fun db(name: string): string {
-    let dir = "test/tmp/databases-{name}";
-    clean(dir);
-    path_for(store_at(dir), failed_page("rapidkoi://localhost:8000", "")).unwrap()
-}
+/** The database of an app at `rapidkoi://localhost:8000`, in the test's folder. */
+fun db(dir: Dir, name: string): Db = Db {
+    fs: TestFs { root: dir },
+    s: store_of(dir),
+    name: name_for(failed_page("rapidkoi://localhost:8000", "")).unwrap(),
+};
 
 @test
 fun a_database_is_named_by_a_hash_never_the_address() {
-    let s = store_at("test/tmp/databases-paths");
-    let a = path_for(s, signed("tasks.example.com")).unwrap();
-    assert_eq(a.starts_with("test/tmp/databases-paths/databases/") && a.ends_with(".db"), true);
+    let a = name_for(signed("tasks.example.com")).unwrap();
+    assert_eq((a.len, file_of(a)), (64, "databases/{a}.db"));
     assert_eq(a.contains("tasks.example.com"), false);
     // Another app, another file; the same app, the same file.
-    assert_eq(a != path_for(s, signed("notes.example.com")).unwrap(), true);
-    assert_eq(a == path_for(s, signed("tasks.example.com")).unwrap(), true);
-    let local = path_for(s, failed_page("rapidkoi://localhost:8000", "")).unwrap();
+    assert_eq(a != name_for(signed("notes.example.com")).unwrap(), true);
+    assert_eq(a == name_for(signed("tasks.example.com")).unwrap(), true);
+    let local = name_for(failed_page("rapidkoi://localhost:8000", "")).unwrap();
     assert_eq(local.contains("localhost"), false);
     // A local server is one app however its address is written: by host and port.
     for same of [
@@ -64,22 +74,22 @@ fun a_database_is_named_by_a_hash_never_the_address() {
         "rapidkoi://localhost:8000/",
         "http://localhost:8000/app.rkb",
     ] {
-        assert_eq(path_for(s, failed_page(same, "")).unwrap() == local, true);
+        assert_eq(name_for(failed_page(same, "")).unwrap() == local, true);
     }
-    assert_eq(path_for(s, failed_page("rapidkoi://localhost:8001", "")).unwrap() != local, true);
+    assert_eq(name_for(failed_page("rapidkoi://localhost:8001", "")).unwrap() != local, true);
     // A file is its full path, never mistaken for an address.
-    let file = path_for(s, failed_page("/home/a/tasks.rkb", "")).unwrap();
+    let file = name_for(failed_page("/home/a/tasks.rkb", "")).unwrap();
     assert_eq(
-        file != local && file == path_for(s, failed_page("/home/a/tasks.rkb", "")).unwrap(),
+        file != local && file == name_for(failed_page("/home/a/tasks.rkb", "")).unwrap(),
         true,
     );
     // Rapidkoi's own apps keep nothing.
-    assert_eq(path_for(s, failed_page("builtin:newtab", "")).is_none(), true);
+    assert_eq(name_for(failed_page("builtin:newtab", "")).is_none(), true);
 }
 
 @test
-fun one_call_writes_and_reads_every_value_type() {
-    let path = db("values");
+fun one_call_writes_and_reads_every_value_type(dir: Dir) {
+    let path = db(dir, "values");
     let made = call(
         path,
         write([
@@ -95,14 +105,14 @@ fun one_call_writes_and_reads_every_value_type() {
         ]),
     );
     match made {
-        Answer(v, tables) => {
+        .Answer(v, tables) => {
             assert_eq(v.get("changes") == Some(Value.int(1)), true);
             assert_eq(tables, ["t"]);
         }
-        Failed(why) => panic(why),
+        .Failed(why) => panic(why),
     }
     match call(path, Call.Read(q("SELECT i, r, s, b, n, f FROM t", []))) {
-        Answer(v, tables) => {
+        .Answer(v, tables) => {
             assert_eq(
                 v.get("columns") == Some(
                     Value.Array([t("i"), t("r"), t("s"), t("b"), t("n"), t("f")]),
@@ -120,20 +130,20 @@ fun one_call_writes_and_reads_every_value_type() {
             assert_eq(v.get("rows") == Some(Value.Array([row])), true);
             assert_eq((v.get("cut") == Some(Value.Bool(false)), tables.len), (true, 0));
         }
-        Failed(why) => panic(why),
+        .Failed(why) => panic(why),
     }
     assert_eq(size_of(path) > 0, true);
     clear(path).unwrap();
-    assert_eq((fs.exists(path), size_of(path)), (false, 0));
+    assert_eq((dir.exists(file_of(path.name)), size_of(path)), (false, 0));
 }
 
 @test
-fun failures_come_back_as_sentences() {
-    let path = db("failures");
+fun failures_come_back_as_sentences(dir: Dir) {
+    let path = db(dir, "failures");
     let refused = call(path, Call.Read(q("ATTACH DATABASE 'x.db' AS x", [])));
     assert_eq(
         match refused {
-            Failed(why) => why == "This app's SQL asked for something apps can't do",
+            .Failed(why) => why == "This app's SQL asked for something apps can't do",
             _ => false,
         },
         true,
@@ -149,7 +159,7 @@ fun failures_come_back_as_sentences() {
     );
     assert_eq(
         match slow {
-            Failed(why) => why == "This app's query took longer than a second",
+            .Failed(why) => why == "This app's query took longer than a second",
             _ => false,
         },
         true,
@@ -157,7 +167,7 @@ fun failures_come_back_as_sentences() {
     // The app's own SQL error is SQLite's words about its own SQL.
     assert_eq(
         match call(path, Call.Read(q("SELEC 1", []))) {
-            Failed(why) => why.contains("syntax error"),
+            .Failed(why) => why.contains("syntax error"),
             _ => false,
         },
         true,
@@ -166,8 +176,8 @@ fun failures_come_back_as_sentences() {
 }
 
 @test
-fun a_batch_is_all_or_nothing() {
-    let path = db("batch");
+fun a_batch_is_all_or_nothing(dir: Dir) {
+    let path = db(dir, "batch");
     call(path, write([q("CREATE TABLE t (x UNIQUE)", [])]));
     let failed = call(
         path,
@@ -175,17 +185,17 @@ fun a_batch_is_all_or_nothing() {
     );
     assert_eq(
         match failed {
-            Failed(_) => true,
+            .Failed(_) => true,
             _ => false,
         },
         true,
     );
     match call(path, Call.Read(q("SELECT count(*) FROM t", []))) {
-        Answer(v, _) => assert_eq(
+        .Answer(v, _) => assert_eq(
             v.get("rows") == Some(Value.Array([Value.Array([Value.int(0)])])),
             true,
         ),
-        Failed(why) => panic(why),
+        .Failed(why) => panic(why),
     }
     clear(path).unwrap();
 }

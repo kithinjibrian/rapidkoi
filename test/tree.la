@@ -21,9 +21,9 @@ import support { t, kv, leaf, parent };
 fun read(v: Value): Result<Node, ContractError> = read_tree(encode(v)).map(fun(d) = d.root);
 
 fun why(v: Value): string = match read_tree(encode(v)) {
-    Err(Invalid(path, problem)) => "{path}: {problem}",
-    Err(_) => "another error",
-    Ok(_) => "ok",
+    .Err(.Invalid(path, problem)) => "{path}: {problem}",
+    .Err(_) => "another error",
+    .Ok(_) => "ok",
 };
 
 @test
@@ -44,14 +44,14 @@ fun a_counter_reads() {
     let d = read_tree(encode(root)).unwrap();
     assert_eq(d.title, Some("Counter"));
     match d.root {
-        Boxed(_, _, None, _, kids) => {
+        .Boxed(_, _, .None, _, kids) => {
             assert_eq(kids.len, 2);
             match kids[0] {
-                Words(s, _, f) => assert_eq((s, f.role == Some(Role.Heading)), ("Count: 3", true)),
+                .Words(s, _, f) => assert_eq((s, f.role == Some(Role.Heading)), ("Count: 3", true)),
                 _ => panic("expected a text"),
             }
             match kids[1] {
-                Boxed(l, f, Some(msg), _, inner) => {
+                .Boxed(l, f, .Some(msg), _, inner) => {
                     assert_eq(
                         (msg == t("add"), f.role == Some(Role.Button), inner.len),
                         (true, true, 1),
@@ -76,7 +76,7 @@ fun typing_boxes_read() {
         ]),
     ).unwrap();
     match one {
-        Field(f, _) => {
+        .Field(f, _) => {
             assert_eq((f.value, f.placeholder, f.lines), ("Buy", "What needs doing?", 1));
             assert_eq(
                 (f.on_change == Some(t("draft")), f.on_submit == Some(t("add"))),
@@ -86,7 +86,7 @@ fun typing_boxes_read() {
         _ => panic("expected a field"),
     }
     match read(leaf("input", [("value", t("")), ("lines", Value.int(5))])).unwrap() {
-        Field(f, _) => assert_eq((f.lines, f.on_change.is_none()), (5, true)),
+        .Field(f, _) => assert_eq((f.lines, f.on_change.is_none()), (5, true)),
         _ => panic("expected a field"),
     }
     assert_eq(
@@ -99,7 +99,7 @@ fun typing_boxes_read() {
 fun other_kinds_are_placeholders_and_their_children_still_count() {
     // Only box, text and input are read; anything else, such as an old app's `button`, is shown as unsupported.
     match read(leaf("button", [("label", t("Old"))])).unwrap() {
-        Unsupported(kind) => assert_eq(kind, "button"),
+        .Unsupported(kind) => assert_eq(kind, "button"),
         _ => panic("expected a placeholder"),
     }
     let mut kids: Value[] = [];
@@ -112,11 +112,11 @@ fun other_kinds_are_placeholders_and_their_children_still_count() {
 @test
 fun a_typing_box_may_have_a_label() {
     match read(leaf("input", [("value", t("")), ("label", t("Search notes"))])).unwrap() {
-        Field(f, _) => assert_eq(f.label, Some("Search notes")),
+        .Field(f, _) => assert_eq(f.label, Some("Search notes")),
         _ => panic("expected a field"),
     }
     match read(leaf("input", [("value", t(""))])).unwrap() {
-        Field(f, _) => assert_eq(f.label, None),
+        .Field(f, _) => assert_eq(f.label, None),
         _ => panic("expected a field"),
     }
     assert_eq(
@@ -153,11 +153,11 @@ fun string_and_size_limits() {
     assert_eq(long.is_err(), true);
     let big: u8[] = [0; 4 * 1024 * 1024 + 1];
     match read_tree(big) {
-        Err(TooLong(what, n)) => assert_eq((what, n), ("the screen description", 4194305)),
+        .Err(.TooLong(what, n)) => assert_eq((what, n), ("the screen description", 4194305)),
         _ => panic("expected too long"),
     }
     match read_tree([0xa1]) {
-        Err(Decode(_)) => {}
+        .Err(.Decode(_)) => {}
         _ => panic("expected bad CBOR"),
     }
 }
@@ -233,7 +233,7 @@ fun a_text_may_be_made_of_parts() {
         moment(1730374320000, "relative"),
     ]);
     match read(v) {
-        Ok(Parts(ps, _, _)) => assert_eq(ps, [
+        .Ok(.Parts(ps, _, _)) => assert_eq(ps, [
             Part.Plain("Hello, "),
             Part.Name(Which.First),
             Part.Plain(", "),
@@ -284,14 +284,14 @@ fun a_box_s_right_click_message_is_read() {
         leaf("text", [("text", t("Notes"))]),
     ]);
     match read(tile) {
-        Ok(Boxed(_, _, Some(press), Some(Message(context)), _)) => assert_eq(
+        .Ok(.Boxed(_, _, .Some(press), .Some(.Message(context)), _)) => assert_eq(
             (press == t("open"), context == t("details")),
             (true, true),
         ),
         _ => panic("expected a box answering a press and a right-click"),
     }
     match read(parent("box", [], [])) {
-        Ok(Boxed(_, _, None, None, _)) => {}
+        .Ok(.Boxed(_, _, .None, .None, _)) => {}
         _ => panic("expected a plain box"),
     }
 }
@@ -314,7 +314,7 @@ fun a_box_s_menu_is_read() {
     ]);
     let entries = Value.Array([choice("Open", "open"), kv([("separator", Value.Bool(true))]), off]);
     match read(with_menu(entries)) {
-        Ok(Boxed(_, _, Some(_), Some(Menu(cs)), _)) => assert_eq(
+        .Ok(.Boxed(_, _, .Some(_), .Some(.Menu(cs)), _)) => assert_eq(
             cs == [
                 Choice.Item("Open", t("open"), false),
                 Choice.Separator,

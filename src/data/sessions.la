@@ -39,8 +39,8 @@ fun begin_session(m: Model, s: Store): Model {
     let (read, ended) = restore_open(m, s);
     let mut notes: Notice[] = [];
     let older = match recall(s, PREVIOUS, MAX_OPEN_FILE, read_open) {
-        Read(o) => Some(o),
-        Broken(aside, _) => {
+        .Read(o) => Some(o),
+        .Broken(aside, _) => {
             notes.push(
                 set_aside(
                     "your last session",
@@ -54,13 +54,13 @@ fun begin_session(m: Model, s: Store): Model {
     let previous = match ended {
         // Only the session that just ended is offered, so an older one that
         // was never restored is thrown away, with its extra windows' state.
-        Some(o) if o.tabs.len > 0 => {
-            if let Some(old) = older {
+        .Some(o) if o.tabs.len > 0 => {
+            if let .Some(old) = older {
                 for why of discard(s, old, o) {
                     notes.push(why);
                 }
             }
-            if let Err(e) = save(s, PREVIOUS, open_file(o)) {
+            if let .Err(e) = save(s, PREVIOUS, open_file(o)) {
                 notes.push(couldnt_save("your last session", store_reason(e)));
             }
             Some(o)
@@ -78,11 +78,11 @@ fun begin_session(m: Model, s: Store): Model {
  * current one now, which becomes the next previous one in its turn.
  */
 fun restored(m: Model): Model = match m.store {
-    Some(s) => match remove(s, PREVIOUS) {
-        Ok(()) => m,
-        Err(e) => Model { notice: Some(session_not_cleared(store_reason(e))), ..m },
+    .Some(s) => match remove(s, PREVIOUS) {
+        .Ok(()) => m,
+        .Err(e) => Model { notice: Some(session_not_cleared(store_reason(e))), ..m },
     },
-    None => m,
+    .None => m,
 };
 
 /**
@@ -96,8 +96,8 @@ fun discard(s: Store, old: Open, kept: Open): Notice[] {
     for t of old.tabs {
         let still = kept.tabs.any(fun(k: OpenTab) = k.path == t.path && k.instance == t.instance);
         if t.instance != "" && !still {
-            if let Ok(a) = parse(t.path) {
-                if let Err(e) = drop_host_instance(s, shown(a), t.instance) {
+            if let .Ok(a) = parse(t.path) {
+                if let .Err(e) = drop_host_instance(s, shown(a), t.instance) {
                     failed.push(
                         session_not_cleared_full(
                             "Rapidkoi couldn't remove an old window's state: {store_reason(e)}",

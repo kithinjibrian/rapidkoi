@@ -4,12 +4,15 @@
  * which runs a command's background tasks in place. Holds no tests itself.
  */
 import cbor { Value, Entry, Limits, encode, decode };
-import std.fs;
 import kivuli { Cmd };
+import kivuli.testing { run_tasks };
 import wasmtime { wat_to_wasm };
 import rapidkoi.window.window { Model, Notice };
 import rapidkoi.bundles.bundle { Bundle, Manifest, write };
 import rapidkoi.window.notices { shown };
+import rapidkoi.window.world { World };
+import rapidkoi.data.store { Store, store_at };
+import rapidkoi.net.dialing { Network, reaching };
 
 /**
  * Runs a command's tasks now, in order, sending each result through
@@ -17,20 +20,14 @@ import rapidkoi.window.notices { shown };
  * background. Every other command, such as a delay, a focus or a file
  * chooser, is dropped.
  */
-fun settle<M, Msg>(m: M, c: Cmd<Msg>, update: fun(M, Msg): (M, Cmd<Msg>)): M = match c {
-    Task(job) => {
-        let (next, more) = update(m, job());
-        settle(next, more, update)
+fun settle<M, Msg>(m: M, c: Cmd<Msg>, update: fun(M, Msg): (M, Cmd<Msg>)): M {
+    let mut at = m;
+    for msg of run_tasks(c) {
+        let (next, more) = update(at, msg);
+        at = settle(next, more, update);
     }
-    Batch(cmds) => {
-        let mut at = m;
-        for one of cmds {
-            at = settle(at, one, update);
-        }
-        at
-    }
-    _ => m,
-};
+    at
+}
 
 /** A text value. */
 fun t(s: string): Value = Value.Text(s);
@@ -105,12 +102,12 @@ fun guest_of(init: u8[], opened: Option<u8[]>, other: Option<u8[]>, tree: u8[]):
         panic("a test guest's results and tree fit below {SCRATCH}");
     }
     let on_open = match opened {
-        Some(_) => "(return (i64.const {pack(o_at, o.len)}))",
-        None => "(return (call $keep (local.get $sp) (local.get $sl)))",
+        .Some(_) => "(return (i64.const {pack(o_at, o.len)}))",
+        .None => "(return (call $keep (local.get $sp) (local.get $sl)))",
     };
     let on_other = match other {
-        Some(_) => "(i64.const {pack(x_at, x.len)})",
-        None => "(call $echo (local.get $ep) (local.get $el))",
+        .Some(_) => "(i64.const {pack(x_at, x.len)})",
+        .None => "(call $echo (local.get $ep) (local.get $el))",
     };
     [
         "(module (memory (export \"memory\") 4)",
@@ -236,11 +233,11 @@ fun event_in(state: u8[]): u8[] = match decode(state, Limits {
     max_bytes: 1024 * 1024,
     max_string: 1024 * 1024,
 }) {
-    Ok(v) => match v.get("event") {
-        Some(Bytes(b)) => b,
+    .Ok(v) => match v.get("event") {
+        .Some(.Bytes(b)) => b,
         _ => [],
     },
-    Err(_) => [],
+    .Err(_) => [],
 };
 
 /**
@@ -298,14 +295,14 @@ fun linking(init: u8[], result: u8[]): string = guest_of(
 fun png(w: i64, h: i64): u8[] {
     let mut b: u8[] = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 73, 72, 68, 82];
     for v of [w, h] {
-        b.push((v >> 24 & 255) as u8);
-        b.push((v >> 16 & 255) as u8);
-        b.push((v >> 8 & 255) as u8);
-        b.push((v & 255) as u8);
+        b.push((v >> 24 & 255).truncate<u8>());
+        b.push((v >> 16 & 255).truncate<u8>());
+        b.push((v >> 8 & 255).truncate<u8>());
+        b.push((v & 255).truncate<u8>());
     }
     // Bit depth 8, colour type 6 (RGBA), compression, filter, interlace.
     for x of [8, 6, 0, 0, 0] {
-        b.push(x as u8);
+        b.push(x.truncate<u8>());
     }
     b
 }
@@ -356,8 +353,8 @@ fun counting(): string {
 }
 
 /** Writes `counting()` to `path` as WebAssembly bytes, for what reads a module from disk. */
-fun write_counting(path: string) {
-    write_bytes(
+fun write_counting(dir: Dir, path: string) {
+    dir.write_bytes(
         path,
         wat_to_wasm(counting()).expect("the counting fixture is valid text"),
     ).unwrap();
@@ -434,8 +431,146 @@ fun holds(hay: u8[], needle: u8[]): bool {
     false
 }
 
-/** Writes a square 128-pixel PNG header at `{dir}/icon.png`, since every app must have an icon. */
-fun write_icon(dir: string) {
-    fs.make_dirs(dir).unwrap();
-    write_bytes("{dir}/icon.png", png(128, 128)).unwrap();
+/** Writes a square 128-pixel PNG header at `{folder}/icon.png` in `dir`, since every app must have an icon. */
+fun write_icon(dir: Dir, folder: string) {
+    dir.make_dirs(folder).unwrap();
+    dir.write_bytes("{folder}/icon.png", png(128, 128)).unwrap();
+}
+
+/**
+ * Files for a test: its own folder only. A path inside it, relative or
+ * absolute, reaches it; anything else is refused, so no test touches the
+ * computer's files.
+ */
+struct TestFs {
+    root: Dir,
+}
+
+impl Fs for TestFs {
+    fun cwd(self): Dir = self.root;
+
+    fun dir(self, path: string): Result<Dir, string> {
+        let at = self.root.path()?;
+        if path == at || path == "." {
+            return Ok(self.root);
+        }
+        if path.starts_with(at + "/") {
+            return self.root.dir(path.slice(at.len + 1, path.len));
+        }
+        if path.starts_with("/") {
+            return Err("{path} is outside the test's folder");
+        }
+        self.root.dir(path)
+    }
+}
+
+/** Files for a test that has none: every folder is refused. */
+struct NoFs {}
+
+impl Fs for NoFs {
+    fun cwd(self): Dir = panic("this test has no folder: take `dir: Dir` and use `world_in`");
+
+    fun dir(self, path: string): Result<Dir, string> = Err("this test has no folder");
+}
+
+/** The network for a test that has none: every call is refused. */
+struct NoNet {}
+
+impl Net for NoNet {
+    fun connect_timeout(self, addr: string, ms: i64): Result<Conn, string> = Err(
+        "this test has no network",
+    );
+    fun listen(self, addr: string): Result<Listener, string> = Err("this test has no network");
+    fun resolve(self, name: string): Result<string[], string> = Err("this test has no network");
+    fun udp_bind(self, addr: string): Result<Udp, string> = Err("this test has no network");
+    fun udp_bind_shared(self, addr: string): Result<Udp, string> = Err("this test has no network");
+    fun interfaces(self): Result<NetInterface[], string> = Err("this test has no network");
+}
+
+/** 2000-01-01T00:00Z, in milliseconds: where Lugha's own test clock stands. */
+const Y2K_MS: i64 = 946_684_800_000;
+
+/** A clock that never moves, in UTC. */
+struct StillClock {
+    ms: i64,
+}
+
+impl Clock for StillClock {
+    fun now_ms(self): i64 = self.ms;
+    fun monotonic_ms(self): i64 = self.ms;
+    fun local_offset(self, ms: i64): Result<i64, string> = Ok(0);
+}
+
+/** Randomness for a test that has none: asking for any is a test's mistake. */
+struct NoEntropy {}
+
+impl Entropy for NoEntropy {
+    fun bytes(self, n: i64): u8[] = panic(
+        "this test has no randomness: take `entropy: Entropy` and use `world_of`",
+    );
+    fun next_u64(self): u64 = panic(
+        "this test has no randomness: take `entropy: Entropy` and use `world_of`",
+    );
+}
+
+/**
+ * What the window may touch, for a test of the window alone: no files, no
+ * network, no randomness, and a clock stopped at 2000-01-01.
+ */
+fun stand_in(): World = World {
+    fs: NoFs {},
+    net: NoNet {},
+    clock: StillClock { ms: Y2K_MS },
+    entropy: NoEntropy {},
+};
+
+/** What the window may touch, for a test with a folder of its own: the test's stand-ins. */
+fun world_in(dir: Dir, net: Net, clock: Clock, entropy: Entropy): World = World {
+    fs: TestFs { root: dir },
+    net: net,
+    clock: clock,
+    entropy: entropy,
+};
+
+/** What the window may touch, for a test with no folder: the test's stand-ins, and no files. */
+fun world_of(net: Net, clock: Clock, entropy: Entropy): World = World {
+    fs: NoFs {},
+    net: net,
+    clock: clock,
+    entropy: entropy,
+};
+
+/** A data folder in the test's own folder: the folder itself, by its real path. */
+fun store_of(dir: Dir): Store = store_at(dir, dir.path().unwrap());
+
+/** The test CA's certificate, PEM: what `test/fixtures/tls` signs with. */
+const CA_PEM: string = include_str("fixtures/tls/ca.pem");
+
+/** A certificate for `localhost` and `127.0.0.1`, and its key, signed by the test CA. */
+const LOCALHOST_PEM: string = include_str("fixtures/tls/localhost.pem");
+const LOCALHOST_KEY: string = include_str("fixtures/tls/localhost.key");
+
+/** A certificate past its dates, and its key. */
+const EXPIRED_PEM: string = include_str("fixtures/tls/expired.pem");
+const EXPIRED_KEY: string = include_str("fixtures/tls/expired.key");
+
+/** A certificate for another name, and its key. */
+const WRONG_HOST_PEM: string = include_str("fixtures/tls/wrong-host.pem");
+const WRONG_HOST_KEY: string = include_str("fixtures/tls/wrong-host.key");
+
+/** The network as Rapidkoi reaches it, through a test's own `Net` and `Clock`. */
+fun reached(net: Net, clock: Clock): Network = reaching(net, clock);
+
+/** The network, trusting the test CA too, as only tests may. */
+fun trusting(net: Net, clock: Clock): Network = Network {
+    ca_pem: Some(CA_PEM),
+    ..reaching(net, clock),
+};
+
+/** The window alone, as `stand_in`, but with files: those in the test's own folder. */
+fun files_in(dir: Dir): World = World { fs: TestFs { root: dir }, ..stand_in() };
+
+/** Writes `lugha.toml` in the test's folder: a file there that isn't an app. */
+fun not_an_app(dir: Dir) {
+    dir.write_file("lugha.toml", "[package]\nname = \"not-an-app\"\n").unwrap();
 }

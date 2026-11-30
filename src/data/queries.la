@@ -14,7 +14,8 @@ import cbor { Value };
 import guest.effectkinds { BatchStep };
 import guest.pictures { blob_of };
 import window.downloaded { Kept };
-import data.databases { Call, Queried, path_for, call };
+import data.store { Store };
+import data.databases { Call, Queried, name_in, db_in, call };
 import window.window { Model, app, with_tab };
 import window.tabs { AppPage, Tab, handle, data_changed };
 import window.actions { Msg };
@@ -35,8 +36,8 @@ fun ask_in(
     msg: Value,
     c: Call,
 ): (Model, Option<Value>, Cmd<Msg>) = match tab {
-    Some(id) => ask(m, id, msg, c),
-    None => (m, Some(reply(Reply.Failed("The new tab keeps no data"))), Cmd.none()),
+    .Some(id) => ask(m, id, msg, c),
+    .None => (m, Some(reply(Reply.Failed("The new tab keeps no data"))), Cmd.none()),
 };
 
 /**
@@ -49,19 +50,20 @@ fun ask_in(
  */
 fun ask(m: Model, id: i64, msg: Value, c: Call): (Model, Option<Value>, Cmd<Msg>) {
     let p = match app(m, id) {
-        Some(p) => p,
-        None => {
+        .Some(p) => p,
+        .None => {
             return (m, None, Cmd.none());
         }
     };
     let nothing: Cmd<Msg> = Cmd.none();
     let refuse = fun(why: string) = (m, Some(reply(Reply.Failed(why))), nothing);
-    let path = match m.store.and_then(fun(s) = path_for(s, p)) {
-        Some(at) => at,
-        None => {
+    let (s, path) = match db_in(m.store, p) {
+        .Some(found) => found,
+        .None => {
             return refuse("This app can't keep data here");
         }
     };
+    let fs = m.world.fs;
     if p.in_flight >= MAX_IN_FLIGHT {
         return refuse("This app asked for too much at once");
     }
@@ -72,24 +74,28 @@ fun ask(m: Model, id: i64, msg: Value, c: Call): (Model, Option<Value>, Cmd<Msg>
         fun(page: AppPage) = AppPage { in_flight: page.in_flight + 1, ..page },
     );
     match c {
-        Write(steps) => {
+        .Write(steps) => {
             let mut writing = counted.writing;
-            if let Some(queue) = writing.get(path) {
+            if let .Some(queue) = writing.get(path) {
                 let mut longer = queue;
                 longer.push((id, load, msg, steps));
                 writing[path] = longer;
                 return (Model { writing: writing, ..counted }, None, Cmd.none());
             }
             writing[path] = [];
-            (Model { writing: writing, ..counted }, None, writing_task(path, id, load, msg, steps))
+            (
+                Model { writing: writing, ..counted },
+                None,
+                writing_task(fs, s, path, id, load, msg, steps),
+            )
         }
-        // The task captures only plain data, the file and the call, never
-        // the model.
+        // The task captures only plain data, the folder, the database's
+        // name and the call, never the model.
         _ => (
             counted,
             None,
-            Cmd.task(
-                fun(): Queried = call(path, c),
+            Cmd.task<Queried>(
+                fun(): Queried = call(fs, s, path, c),
                 fun(got: Queried) = Msg.Queried(id, load, msg, got),
             ),
         ),
@@ -100,7 +106,7 @@ fun ask(m: Model, id: i64, msg: Value, c: Call): (Model, Option<Value>, Cmd<Msg>
 fun refreshed(m: Model, db: string): Model {
     let mut at = m;
     for t of m.tabs {
-        if m.store.and_then(fun(s) = path_for(s, t.page)) == Some(db) {
+        if name_in(m.store, t.page) == Some(db) {
             at = with_tab(at, t.id, unpictured);
         }
     }
@@ -132,14 +138,15 @@ fun wrote(m: Model, path: string, id: i64, load: i64, msg: Value, got: Queried):
         }
         queue = rest;
         let live = match app(after, next_id) {
-            Some(p) => p.load == next_load,
-            None => false,
+            .Some(p) => p.load == next_load,
+            .None => false,
         };
-        if live {
+        // A write was queued only with a data folder, so there is one.
+        if let (true, .Some(s)) = (live, after.store) {
             writing[path] = queue;
             return (
                 Model { writing: writing, ..after },
-                writing_task(path, next_id, next_load, next_msg, steps),
+                writing_task(after.world.fs, s, path, next_id, next_load, next_msg, steps),
             );
         }
     }
@@ -149,13 +156,15 @@ fun wrote(m: Model, path: string, id: i64, load: i64, msg: Value, got: Queried):
 
 /** A write's task, answered with `Wrote` so the next write there can start. */
 fun writing_task(
+    fs: Fs,
+    s: Store,
     path: string,
     id: i64,
     load: i64,
     msg: Value,
     steps: BatchStep[],
-): Cmd<Msg> = Cmd.task(
-    fun(): Queried = call(path, Call.Write(steps)),
+): Cmd<Msg> = Cmd.task<Queried>(
+    fun(): Queried = call(fs, s, path, Call.Write(steps)),
     fun(got: Queried) = Msg.Wrote(path, id, load, msg, got),
 );
 
@@ -168,14 +177,14 @@ fun writing_task(
  */
 fun arrive(m: Model, id: i64, load: i64, msg: Value, got: Queried): Model {
     let p = match app(m, id) {
-        Some(p) if p.load == load => p,
+        .Some(p) if p.load == load => p,
         _ => {
             return m;
         }
     };
     let (answer, tables) = match got {
-        Answer(v, ts) => (v, ts),
-        Failed(why) => (reply(Reply.Failed(why)), []),
+        .Answer(v, ts) => (v, ts),
+        .Failed(why) => (reply(Reply.Failed(why)), []),
     };
     let answered = with_tab(m, id, fun(page: AppPage) {
         let less = AppPage {
@@ -187,9 +196,9 @@ fun arrive(m: Model, id: i64, load: i64, msg: Value, got: Queried): Model {
     if tables.len == 0 {
         return answered;
     }
-    let mine = match answered.store.and_then(fun(s) = path_for(s, p)) {
-        Some(at) => at,
-        None => {
+    let mine = match name_in(answered.store, p) {
+        .Some(at) => at,
+        .None => {
             return answered;
         }
     };
@@ -200,7 +209,7 @@ fun arrive(m: Model, id: i64, load: i64, msg: Value, got: Queried): Model {
     // Windows sharing the database are the same app, so only they hear of it.
     let mut told = answered;
     for t of answered.tabs {
-        let same = answered.store.and_then(fun(s) = path_for(s, t.page)) == Some(mine);
+        let same = name_in(answered.store, t.page) == Some(mine);
         if !same {
             continue;
         }

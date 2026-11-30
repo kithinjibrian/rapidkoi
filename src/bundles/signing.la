@@ -36,7 +36,7 @@ struct Signed {
     key: u8[],
     /** The SHA-256 of the whole `.rkb` file: its id in an index. */
     hash: u8[],
-}
+} with Eq
 
 /** A bundle read from bytes, and its signature if it has one. */
 struct Opened {
@@ -44,7 +44,7 @@ struct Opened {
     bundle: Bundle,
     /** `None` for format 1, which is unsigned. */
     signed: Option<Signed>,
-}
+} with Eq
 
 /** The signed bundle format. */
 const SIGNED_FORMAT: i64 = 2;
@@ -107,15 +107,15 @@ fun read_any(bytes: u8[]): Result<Opened, BundleError> {
         max_bytes: MAX_BUNDLE,
         max_string: MAX_MODULE,
     };
-    let root = decode(bytes, bounds).map_err(fun(e) = BundleError.Decode("{e}"))?;
+    let root = decode(bytes, bounds).map_err(fun(e) = BundleError.Decode("{e.debug()}"))?;
     if root.as_map().is_none() {
         return Err(BundleError.NotAMap);
     }
     match root.get("format").map(fun(v: Value) = v.as_i64().unwrap_or(-1)) {
-        Some(1) => Ok(Opened { bundle: read(bytes)?, signed: None }),
-        Some(2) => signed(root, bytes),
-        Some(n) => Err(BundleError.Format(n)),
-        None => Err(BundleError.Missing("format")),
+        .Some(1) => Ok(Opened { bundle: read(bytes)?, signed: None }),
+        .Some(2) => signed(root, bytes),
+        .Some(n) => Err(BundleError.Format(n)),
+        .None => Err(BundleError.Missing("format")),
     }
 }
 
@@ -133,9 +133,9 @@ fun signed(root: Value, bytes: u8[]): Result<Opened, BundleError> {
         max_items: 2 * MAX_ASSETS + 64,
         max_bytes: 1024 * 1024,
         max_string: 4096,
-    }).map_err(fun(e) = BundleError.Decode("{e}"))?;
+    }).map_err(fun(e) = BundleError.Decode("{e.debug()}"))?;
     let host = match m.get("host") {
-        Some(Text(h)) => h,
+        .Some(.Text(h)) => h,
         _ => {
             return Err(BundleError.Missing("host"));
         }
@@ -147,25 +147,25 @@ fun signed(root: Value, bytes: u8[]): Result<Opened, BundleError> {
     }
     let assets = assets_of(root)?;
     let signed_hashes = match m.get("asset_sha256") {
-        Some(Map(entries)) => entries,
+        .Some(.Map(entries)) => entries,
         _ => {
             return Err(BundleError.Missing("asset_sha256"));
         }
     };
     for a of assets {
         match lookup(signed_hashes, a.0) {
-            Some(h) => {
+            .Some(h) => {
                 if !equal(sha256(a.1), h) {
                     return Err(BundleError.HashMismatch("asset \"{a.0}\""));
                 }
             }
-            None => {
+            .None => {
                 return Err(BundleError.UnsignedAsset(a.0));
             }
         }
     }
     for e of signed_hashes {
-        if let Text(name) = e.key {
+        if let .Text(name) = e.key {
             if !assets.any(fun(a: (string, u8[])) = a.0 == name) {
                 return Err(BundleError.AbsentAsset(name));
             }
@@ -177,9 +177,9 @@ fun signed(root: Value, bytes: u8[]): Result<Opened, BundleError> {
 }
 
 fun blob(v: Value, field: string): Result<u8[], BundleError> = match v.get(field) {
-    Some(Bytes(b)) => Ok(b),
-    Some(_) => Err(BundleError.Wrong(field, "must be bytes")),
-    None => Err(BundleError.Missing(field)),
+    .Some(.Bytes(b)) => Ok(b),
+    .Some(_) => Err(BundleError.Wrong(field, "must be bytes")),
+    .None => Err(BundleError.Missing(field)),
 };
 
 fun lookup(entries: Entry[], name: string): Option<u8[]> {

@@ -75,16 +75,20 @@ fun apps_of(m: Model): Value = Value.Map([entry("items", Value.Array(shown_apps(
 fun answer_app(m: Model, p: AppPage, ask: Effect, grant: bool): (Model, Option<Value>, Cmd<Msg>) {
     if !grant {
         return match ask {
-            Apps(_) => (m, Some(Value.Map([entry("items", Value.Array([]))])), Cmd.none()),
+            .Apps(_) => (m, Some(Value.Map([entry("items", Value.Array([]))])), Cmd.none()),
             _ => (m, None, Cmd.none()),
         };
     }
     match ask {
-        Apps(_) => (m, Some(apps_of(m)), Cmd.none()),
-        OpenApp(_, i) => (m, None, after(at(m, i), fun(a: App) = Msg.OpenPinned(a.path, a.origin))),
-        AppInfo(_, i) => (m, None, after(at(m, i), fun(a: App) = Msg.AppInfo(a.path, a.origin))),
+        .Apps(_) => (m, Some(apps_of(m)), Cmd.none()),
+        .OpenApp(_, i) => (
+            m,
+            None,
+            after(at(m, i), fun(a: App) = Msg.OpenPinned(a.path, a.origin)),
+        ),
+        .AppInfo(_, i) => (m, None, after(at(m, i), fun(a: App) = Msg.AppInfo(a.path, a.origin))),
         // Rapidkoi's own apps are part of Rapidkoi: never forgotten, whoever asks.
-        ForgetApp(_, i) => (
+        .ForgetApp(_, i) => (
             m,
             None,
             after(
@@ -95,8 +99,8 @@ fun answer_app(m: Model, p: AppPage, ask: Effect, grant: bool): (Model, Option<V
             ),
         ),
         // A new pin goes at the dock's end, and an app already pinned isn't pinned twice.
-        PinApp(_, i) => match at(m, i) {
-            Some(a) if !m.pinned.any(fun(q: Pin) = pins_app(q, a.path, a.origin)) => {
+        .PinApp(_, i) => match at(m, i) {
+            .Some(a) if !m.pinned.any(fun(q: Pin) = pins_app(q, a.path, a.origin)) => {
                 let mut docked = m.pinned;
                 docked.push(Pin {
                     name: a.face.name,
@@ -108,8 +112,8 @@ fun answer_app(m: Model, p: AppPage, ask: Effect, grant: bool): (Model, Option<V
             }
             _ => (m, None, Cmd.none()),
         },
-        UnpinApp(_, i) => match at(m, i) {
-            Some(a) => (
+        .UnpinApp(_, i) => match at(m, i) {
+            .Some(a) => (
                 Model {
                     pinned: m.pinned.filter(fun(q: Pin) = !pins_app(q, a.path, a.origin)),
                     ..m,
@@ -117,7 +121,7 @@ fun answer_app(m: Model, p: AppPage, ask: Effect, grant: bool): (Model, Option<V
                 None,
                 Cmd.none(),
             ),
-            None => (m, None, Cmd.none()),
+            .None => (m, None, Cmd.none()),
         },
         _ => (m, None, Cmd.none()),
     }
@@ -134,8 +138,8 @@ fun at(m: Model, i: i64): Option<App> {
  * for no app.
  */
 fun after(a: Option<App>, f: fun(App): Msg): Cmd<Msg> = match a {
-    Some(x) => Cmd.after(0, f(x)),
-    None => Cmd.none(),
+    .Some(x) => Cmd.after(0, f(x)),
+    .None => Cmd.none(),
 };
 
 fun entry(k: string, v: Value): Entry = Entry { key: Value.Text(k), value: v };

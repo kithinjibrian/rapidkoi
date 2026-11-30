@@ -8,14 +8,13 @@
  * Doesn't read the rest at launch: that's `data.restoring`.
  */
 import data.preferences { prefs_file };
-import std.env;
-import std.time;
 import data.states { Saved, move_state, keep_in, drop_app, drop_state_in };
 import people.people_codec { people_file };
 import data.store {
     Store,
     StoreError,
     data_dir,
+    open_data,
     store_at,
     save,
     remove,
@@ -50,14 +49,16 @@ import window.notices { joined, with_more, couldnt_save };
 import window.tabs { Tab, AppPage, state_of, state_version_of };
 
 /**
- * This session's data folder, from `$XDG_DATA_HOME` and `$HOME`.
+ * This session's data folder, from `$XDG_DATA_HOME` and `$HOME`, opened
+ * and made (owner-only) when it isn't there yet.
  *
- * @returns the folder; the store's error when neither gives a usable one
+ * @returns the folder; the store's error when neither gives a usable one,
+ *     or it couldn't be opened or made
  */
-fun session_store(): Result<Store, StoreError> = data_dir(
-    env.get("XDG_DATA_HOME"),
-    env.get("HOME"),
-).map(store_at);
+fun session_store(fs: Fs, env: Env): Result<Store, StoreError> {
+    let path = data_dir(env.get("XDG_DATA_HOME"), env.get("HOME"))?;
+    Ok(store_at(open_data(fs, path)?, path))
+}
 
 /**
  * Where the keyring was before a message. Every copy of the model shares
@@ -87,29 +88,29 @@ fun persist(before: Model, given: Model, at: Mark): Model {
     // are noted whether or not there's a data folder to save them in.
     let after = noted(before, given);
     let s = match after.store {
-        Some(s) => s,
-        None => {
+        .Some(s) => s,
+        .None => {
             return after;
         }
     };
     let mut failed: Notice[] = [];
     if after.pinned != before.pinned {
-        if let Some(e) = problem(save(s, PINS.file, pins_file(after.pinned)), PINS) {
+        if let .Some(e) = problem(save(s, PINS.file, pins_file(after.pinned)), PINS) {
             failed.push(e);
         }
     }
     if after.prefs != before.prefs {
-        if let Some(e) = problem(save(s, PREFS.file, prefs_file(after.prefs)), PREFS) {
+        if let .Some(e) = problem(save(s, PREFS.file, prefs_file(after.prefs)), PREFS) {
             failed.push(e);
         }
     }
     if after.people != before.people {
-        if let Some(e) = problem(save(s, PEOPLE.file, people_file(after.people)), PEOPLE) {
+        if let .Some(e) = problem(save(s, PEOPLE.file, people_file(after.people)), PEOPLE) {
             failed.push(e);
         }
     }
     if changes(after.ring) != at.changes {
-        if let Some(e) = problem(save(s, TRUST.file, trust_file(identities(after.ring))), TRUST) {
+        if let .Some(e) = problem(save(s, TRUST.file, trust_file(identities(after.ring))), TRUST) {
             failed.push(e);
         }
     }
@@ -118,7 +119,7 @@ fun persist(before: Model, given: Model, at: Mark): Model {
     let moved = moves(after.ring);
     for i in at.moves..moved.len {
         let (host, old, new) = moved[i];
-        if let Some(e) = problem(move_state(s, host, old, new), STATE) {
+        if let .Some(e) = problem(move_state(s, host, old, new), STATE) {
             failed.push(e);
         }
     }
@@ -126,7 +127,7 @@ fun persist(before: Model, given: Model, at: Mark): Model {
     // offer it back however this one ends.
     let open = open_of(after);
     if open != open_of(before) {
-        if let Some(e) = problem(save(s, OPEN.file, open_file(open)), OPEN) {
+        if let .Some(e) = problem(save(s, OPEN.file, open_file(open)), OPEN) {
             failed.push(e);
         }
     }
@@ -135,9 +136,9 @@ fun persist(before: Model, given: Model, at: Mark): Model {
     // last belongs in an app's storage.
     for t of before.tabs {
         let gone = !after.tabs.any(fun(a: Tab) = a.id == t.id);
-        if let Some(tr) = t.page.trust {
+        if let .Some(tr) = t.page.trust {
             if gone {
-                if let Some(e) = problem(
+                if let .Some(e) = problem(
                     drop_state_in(s, tr.host, tr.key, t.page.instance),
                     STATE,
                 ) {
@@ -149,7 +150,7 @@ fun persist(before: Model, given: Model, at: Mark): Model {
     // Every open signed window's state is saved as it changes, so each
     // reopens as it was.
     for t of after.tabs {
-        if let (Some(tr), Some(state)) = (t.page.trust, state_of(t.page)) {
+        if let (.Some(tr), .Some(state)) = (t.page.trust, state_of(t.page)) {
             let was = before.tabs.filter(fun(b: Tab) = b.id == t.id).map(
                 fun(b: Tab) = state_of(b.page),
             );
@@ -159,16 +160,16 @@ fun persist(before: Model, given: Model, at: Mark): Model {
                     key: tr.key,
                     state_version: state_version_of(t.page),
                     state: state,
-                    used: time.now_ms(),
+                    used: after.world.clock.now_ms(),
                 };
-                if let Some(e) = problem(keep_in(s, sv, t.page.instance), STATE) {
+                if let .Some(e) = problem(keep_in(s, sv, t.page.instance), STATE) {
                     failed.push(e);
                 }
             }
         }
     }
     if after.recent != before.recent {
-        if let Some(e) = problem(save(s, RECENT.file, recent_file(after.recent)), RECENT) {
+        if let .Some(e) = problem(save(s, RECENT.file, recent_file(after.recent)), RECENT) {
             failed.push(e);
         }
     }
@@ -176,19 +177,19 @@ fun persist(before: Model, given: Model, at: Mark): Model {
     // rate isn't kept.
     if after.notifications.items != before.notifications.items {
         let bytes = notifications_file(after.notifications);
-        if let Some(e) = problem(save(s, NOTIFICATIONS.file, bytes), NOTIFICATIONS) {
+        if let .Some(e) = problem(save(s, NOTIFICATIONS.file, bytes), NOTIFICATIONS) {
             failed.push(e);
         }
     }
     // Widgets count their changes, so saving compares a number instead of
     // every card.
     if after.widgets.changes != before.widgets.changes {
-        if let Some(e) = problem(save(s, WIDGETS.file, widgets_file(after.widgets)), WIDGETS) {
+        if let .Some(e) = problem(save(s, WIDGETS.file, widgets_file(after.widgets)), WIDGETS) {
             failed.push(e);
         }
     }
     if after.apps != before.apps {
-        if let Some(e) = problem(save(s, APPS.file, apps_file(after.apps)), APPS) {
+        if let .Some(e) = problem(save(s, APPS.file, apps_file(after.apps)), APPS) {
             failed.push(e);
         }
     }
@@ -204,31 +205,31 @@ fun persist(before: Model, given: Model, at: Mark): Model {
  * @param after the model `pins.forget` gave
  */
 fun forgotten(before: Model, after: Model): Model = match page_of(before) {
-    App(a) => forgotten_of(a, after),
+    .App(a) => forgotten_of(a, after),
     _ => after,
 };
 
 /** `forgotten` for the app of page `a`, whether it's open or not. */
 fun forgotten_of(a: AppPage, after: Model): Model {
     let s = match after.store {
-        Some(s) => s,
-        None => {
+        .Some(s) => s,
+        .None => {
             return after;
         }
     };
     match a.trust.map(fun(t) = (t.host, t.key)) {
-        Some((host, key)) => match problem(drop_app(s, host, key), STATE) {
-            Some(e) => Model { notice: Some(e), ..after },
-            None => after,
+        .Some((host, key)) => match problem(drop_app(s, host, key), STATE) {
+            .Some(e) => Model { notice: Some(e), ..after },
+            .None => after,
         },
-        None => after,
+        .None => after,
     }
 }
 
 /** A failed save's notice, or nothing. */
 fun problem(r: Result<(), StoreError>, p: Part): Option<Notice> = match r {
-    Err(e) => Some(couldnt_save(p.noun, store_reason(e))),
-    Ok(()) => None,
+    .Err(e) => Some(couldnt_save(p.noun, store_reason(e))),
+    .Ok(()) => None,
 };
 
 /**
@@ -261,8 +262,8 @@ fun open_of(m: Model): Open {
                 // loading, so it reopens as that app and not another
                 // publisher's at the same address.
                 origin: match (t.page.trust, t.page.screen) {
-                    (Some(tr), _) => Some(tr.origin),
-                    (None, Loading(p)) => p.origin,
+                    (.Some(tr), _) => Some(tr.origin),
+                    (.None, .Loading(p)) => p.origin,
                     _ => None,
                 },
             },

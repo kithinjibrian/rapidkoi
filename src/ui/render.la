@@ -77,7 +77,7 @@ enum Msg {
     OpenWidgetPlace(i64, i64),
     /** A widget card's "Remove from new tab" was chosen, by the card's place in the row. */
     RemoveWidget(i64),
-}
+} with Eq
 
 /** Builds the view of a decoded tree. A control without a message is drawn disabled. */
 fun screen(n: Node, t: Theme): View<Msg> = screen_as(n, t, AS_STYLED);
@@ -106,11 +106,11 @@ fun screen_with(
     slot: fun(string): View<Msg>,
     place: fun(i64, View<Msg>): View<Msg>,
 ): View<Msg> = match n {
-    Unsupported(kind) => text("Unsupported component: {kind}").style(dim(t)).align(Align.Start),
-    Slot(name) => slot(name),
+    .Unsupported(kind) => text("Unsupported component: {kind}").style(dim(t)).align(Align.Start),
+    .Slot(name) => slot(name),
     // A place in a widget card is pressable only where the caller makes it so.
-    Place(k, _, inner) => place(k, screen_with(inner, t, own, slot, place)),
-    Boxed(look, facts, press, context, kids) => boxed(
+    .Place(k, _, inner) => place(k, screen_with(inner, t, own, slot, place)),
+    .Boxed(look, facts, press, context, kids) => boxed(
         look,
         facts,
         press,
@@ -121,25 +121,25 @@ fun screen_with(
         slot,
         place,
     ),
-    Words(s, look, facts) => placed(
+    .Words(s, look, facts) => placed(
         flowing(text(s), look).style(body(t) + drawn(look, facts, t, own, false)),
         look,
         Align.Start,
     ),
-    Field(typing, look) => placed(
+    .Field(typing, look) => placed(
         typing_box(typing, t).style(field(t) + drawn(look, typing_facts(typing), t, own, false)),
         look,
         Align.Fill,
     ),
-    Pictured(p, look) => picture_view(p, look, t, own),
-    Slider(s, look) => placed(
+    .Pictured(p, look) => picture_view(p, look, t, own),
+    .Slider(s, look) => placed(
         slid(s, fun(v: Value, n: i64) = Msg.Event(v, Some("{n}"))),
         look,
         Align.Fill,
     ),
     // Parts are filled into words before drawing (`guest.placeholders`). Any
     // left unfilled show only the app's own words.
-    Parts(ps, look, facts) => screen_with(
+    .Parts(ps, look, facts) => screen_with(
         Node.Words(plain_of(ps), look, facts),
         t,
         own,
@@ -150,7 +150,7 @@ fun screen_with(
 
 /** A text's plain parts, joined: what's left of it with nothing filled in. */
 fun plain_of(ps: Part[]): string = ps.fold("", fun(out: string, p: Part) = match p {
-    Plain(s) => out + s,
+    .Plain(s) => out + s,
     _ => out,
 });
 
@@ -184,7 +184,7 @@ fun boxed(
     // A scrolling box's padding scrolls with what it holds, as in CSS, so
     // its content is cut at the box's edge, not short of it.
     if look.scroll.is_some() {
-        if let Some((v, h)) = resolved.padding {
+        if let .Some((v, h)) = resolved.padding {
             inner.push(padding_xy(h, v));
         }
     }
@@ -195,25 +195,25 @@ fun boxed(
     // The rest of its style goes on the scrolled area, so its sizes bound
     // what scrolls.
     let spaced = match look.scroll {
-        Some(axis) => {
+        .Some(axis) => {
             let area = if look.grow { scroll(spaced) } else { scroll_fit(spaced) };
             match one_way(axis) {
-                Some(o) => area.style([o]),
-                None => area,
+                .Some(o) => area.style([o]),
+                .None => area,
             }
         }
-        None => spaced,
+        .None => spaced,
     };
     // A disabled box sends nothing on a right-click and opens no menu.
     let answering = fun(v: View<Msg>): View<Msg> = match context {
-        Some(Message(c)) if !facts.disabled => v.on_context(Msg.Event(c, None)),
+        .Some(.Message(c)) if !facts.disabled => v.on_context(Msg.Event(c, None)),
         // The menu needs the palette's popover look: without a look of its
         // own, its words are drawn bare over the box.
-        Some(Menu(cs)) if !facts.disabled => v.menu(cs.map(entry)).style([MenuLook.look()]),
+        .Some(.Menu(cs)) if !facts.disabled => v.menu(cs.map(entry)).style([MenuLook.look()]),
         _ => v,
     };
     match press {
-        Some(m) => {
+        .Some(m) => {
             let pressed = button_with(spaced, Msg.Event(m, None)).style(bare(t) + styles);
             placed(
                 answering(if facts.disabled { pressed.disabled(true) } else { pressed }),
@@ -221,21 +221,21 @@ fun boxed(
                 Align.Fill,
             )
         }
-        None => placed(answering(spaced.style(styles)), look, Align.Fill),
+        .None => placed(answering(spaced.style(styles)), look, Align.Fill),
     }
 }
 
 /** One entry of an app's menu: picking an item sends its message as a press does. */
 fun entry(c: Choice): MenuEntry<Msg> = match c {
-    Item(label, m, off) => item(label, Msg.Event(m, None)).disabled(off),
-    Separator => menu_separator(),
+    .Item(label, m, off) => item(label, Msg.Event(m, None)).disabled(off),
+    .Separator => menu_separator(),
 };
 
 /** A box's children laid out in its direction: a row, a column, layers, a wrapping row or a fitting row. */
 fun laid_out(look: Look, kids: Node[], inside: View<Msg>[]): View<Msg> = match look.direction {
-    Row => row(inside),
-    Column => column(inside),
-    Layers => {
+    .Row => row(inside),
+    .Column => column(inside),
+    .Layers => {
         if inside.len == 0 {
             return column([]);
         }
@@ -245,74 +245,74 @@ fun laid_out(look: Look, kids: Node[], inside: View<Msg>[]): View<Msg> = match l
         let mut i = 1;
         while i < inside.len {
             layers.push(match look_of(kids[i]).and_then(fun(l: Look) = l.place) {
-                Some(s) => {
+                .Some(s) => {
                     let (across, down) = layer_place(s);
                     inside[i].place(across, down)
                 }
-                None => inside[i],
+                .None => inside[i],
             });
             i = i + 1;
         }
         overlay(inside[0], layers)
     }
-    Wrap => {
+    .Wrap => {
         let w = wrap(inside);
         let evened = if look.equal { w.equal() } else { w };
         match look.per_line {
-            Some(n) => evened.max_per_line(n),
-            None => evened,
+            .Some(n) => evened.max_per_line(n),
+            .None => evened,
         }
     }
     // Nothing stands in for the children that don't fit, such as a "more".
-    Fit => fit_row(inside, column([])),
+    .Fit => fit_row(inside, column([])),
 };
 
 /** Where a layer sits on its base, across and down, as kivuli places it. */
 fun layer_place(s: Spot): (Align, Align) = match s {
-    TopStart => (Align.Start, Align.Start),
-    Top => (Align.Center, Align.Start),
-    TopEnd => (Align.End, Align.Start),
-    Start => (Align.Start, Align.Center),
-    Center => (Align.Center, Align.Center),
-    End => (Align.End, Align.Center),
-    BottomStart => (Align.Start, Align.End),
-    Bottom => (Align.Center, Align.End),
-    BottomEnd => (Align.End, Align.End),
-    Fill => (Align.Fill, Align.Fill),
+    .TopStart => (Align.Start, Align.Start),
+    .Top => (Align.Center, Align.Start),
+    .TopEnd => (Align.End, Align.Start),
+    .Start => (Align.Start, Align.Center),
+    .Center => (Align.Center, Align.Center),
+    .End => (Align.End, Align.Center),
+    .BottomStart => (Align.Start, Align.End),
+    .Bottom => (Align.Center, Align.End),
+    .BottomEnd => (Align.End, Align.End),
+    .Fill => (Align.Fill, Align.Fill),
 };
 
 /** A node's look, for what its parent reads from it (a layer's place). */
 fun look_of(n: Node): Option<Look> = match n {
-    Boxed(l, _, _, _, _) => Some(l),
-    Words(_, l, _) => Some(l),
-    Parts(_, l, _) => Some(l),
-    Field(_, l) => Some(l),
-    Slider(_, l) => Some(l),
-    Pictured(_, l) => Some(l),
-    Unsupported(_) | Slot(_) => None,
-    Place(_, _, inner) => look_of(inner),
+    .Boxed(l, _, _, _, _) => Some(l),
+    .Words(_, l, _) => Some(l),
+    .Parts(_, l, _) => Some(l),
+    .Field(_, l) => Some(l),
+    .Slider(_, l) => Some(l),
+    .Pictured(_, l) => Some(l),
+    .Unsupported(_) | .Slot(_) => None,
+    .Place(_, _, inner) => look_of(inner),
 };
 
 /** Keeps a scrolling box to its one axis, so a box that scrolls down never scrolls sideways. */
 fun one_way(axis: Axis): Option<Overflow> = match axis {
-    Vertical => Some(Overflow.scroll_y()),
-    Horizontal => Some(Overflow.scroll_x()),
-    Both => None,
+    .Vertical => Some(Overflow.scroll_y()),
+    .Horizontal => Some(Overflow.scroll_x()),
+    .Both => None,
 };
 
 /** How an app's text fits its box: wrapped to its width, or one line cut with "…". */
 enum Flow {
     Wrap,
     Truncate,
-}
+} with Eq
 
 /** A text's flow, as its look says: it wraps, as on the web, unless it's truncated. */
 fun flow_of(look: Look): Flow = if look.truncate { Flow.Truncate } else { Flow.Wrap };
 
 /** A text set to flow as its look says, so it never pushes its box wider. */
 fun flowing<M>(v: View<M>, look: Look): View<M> = match flow_of(look) {
-    Wrap => v.wrap(),
-    Truncate => v.ellipsize(),
+    .Wrap => v.wrap(),
+    .Truncate => v.ellipsize(),
 };
 
 /**
@@ -320,8 +320,8 @@ fun flowing<M>(v: View<M>, look: Look): View<M> = match flow_of(look) {
  * its children instead, and a scrolling box's padding scrolls with them.
  */
 fun drawn_on_box(look: Look): Look = match look.scroll {
-    Some(_) => Look { gap: None, padding: None, ..look },
-    None => Look { gap: None, ..look },
+    .Some(_) => Look { gap: None, padding: None, ..look },
+    .None => Look { gap: None, ..look },
 };
 
 /** A pressable box's look before the app's: no fill, edge or shadow; the accent ring on focus. */
@@ -383,8 +383,8 @@ fun typing_box(f: Typing, t: Theme): View<Msg> {
         f.label.unwrap_or(f.placeholder),
     );
     let submitting = match f.on_submit {
-        Some(m) => line.on_submit(Msg.Event(m, Some(f.value))),
-        None => line,
+        .Some(m) => line.on_submit(Msg.Event(m, Some(f.value))),
+        .None => line,
     };
     if change.is_none() { submitting.disabled(true) } else { submitting }
 }
@@ -392,17 +392,17 @@ fun typing_box(f: Typing, t: Theme): View<Msg> {
 /** What a screen reader hears for a node: the app's role, its checked and selected state, and its label. */
 fun heard(f: Facts): Accessible {
     let role = match f.role {
-        Some(Button) => Spoken.Button,
-        Some(Checkbox) => Spoken.Checkbox,
-        Some(Switch) => Spoken.Switch,
-        Some(Tab) => Spoken.Tab,
-        Some(TabList) => Spoken.TabList,
-        Some(Heading) => Spoken.Heading,
-        Some(List) => Spoken.List,
-        Some(ListItem) => Spoken.ListItem,
-        Some(Group) => Spoken.Group,
-        Some(Separator) => Spoken.Separator,
-        None => Spoken.Theme,
+        .Some(.Button) => Spoken.Button,
+        .Some(.Checkbox) => Spoken.Checkbox,
+        .Some(.Switch) => Spoken.Switch,
+        .Some(.Tab) => Spoken.Tab,
+        .Some(.TabList) => Spoken.TabList,
+        .Some(.Heading) => Spoken.Heading,
+        .Some(.List) => Spoken.List,
+        .Some(.ListItem) => Spoken.ListItem,
+        .Some(.Group) => Spoken.Group,
+        .Some(.Separator) => Spoken.Separator,
+        .None => Spoken.Theme,
     };
     Accessible { role: role, checked: f.checked, selected: f.selected, label: f.label }
 }

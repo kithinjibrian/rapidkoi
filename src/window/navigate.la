@@ -8,7 +8,7 @@
  * The window's state is `window.window`; Rapidkoi's own apps open through
  * `window.ownapps`.
  */
-import std.fs;
+import data.folders { is_file };
 import window.tabs { AppPage, Tab, Pin, close_page, state_of, state_version_of, failed_page };
 import window.restarts { load_again };
 import window.recent { remember };
@@ -52,12 +52,12 @@ fun go(m: Model): (Model, Cmd<Msg>) {
     if is_address(wanted) {
         // An address that doesn't parse gets the reason why.
         return match parse(wanted) {
-            Ok(_) => open_file(m, wanted),
-            Err(e) => (here(m, bad_address(address.reason(e))), Cmd.none()),
+            .Ok(_) => open_file(m, wanted),
+            .Err(e) => (here(m, bad_address(address.reason(e))), Cmd.none()),
         };
     }
     // An app already open is shown even if its file has gone since.
-    if fs.is_file(wanted) || open_tab_of(m, wanted).is_some() {
+    if is_file(m.world.fs, wanted) || open_tab_of(m, wanted).is_some() {
         return open_file(m, wanted);
     }
     (here(m, no_such(wanted)), Cmd.none())
@@ -79,7 +79,7 @@ fun open_file(m: Model, text: string): (Model, Cmd<Msg>) {
     }
     // A link is its app's address with a version and fields.
     let (path, version, fields) = match parse(text) {
-        Ok(a) if is_address(text) => (without_link(text), a.version, a.fields),
+        .Ok(a) if is_address(text) => (without_link(text), a.version, a.fields),
         // A local app's place keeps its fields too: `counter.rkb?count=2`.
         _ => {
             let (file, named) = local_place(text);
@@ -100,22 +100,22 @@ fun open_file(m: Model, text: string): (Model, Cmd<Msg>) {
         return begin_link(tidy, id, path, version, fields);
     }
     // With several apps at this address, open the default or ask which.
-    if let Some(asking) = asks_which(Model { draft: "", editing: false, ..m }, path) {
+    if let .Some(asking) = asks_which(Model { draft: "", editing: false, ..m }, path) {
         return asking;
     }
     // One tab per app: an app already open is shown, not started twice.
-    if let Some(id) = open_tab_of(m, path) {
+    if let .Some(id) = open_tab_of(m, path) {
         return (show_tab(Model { draft: "", editing: false, ..m }, id), Cmd.none());
     }
     let placed = match m.current {
         // The app in this tab gives way to the new one, which starts as its
         // first instance: the old one's name and key don't carry over.
-        Some(id) if app(m, id).is_some() => (
+        .Some(id) if app(m, id).is_some() => (
             {
                 // Its place goes into Recent; its window's state goes with
                 // the window.
                 let mut kept = m;
-                if let Some(a) = app(m, id) {
+                if let .Some(a) = app(m, id) {
                     kept = Model { recent: remember(m.recent, m.people, a, m.now), ..m };
                     close_page(a);
                 }
@@ -143,7 +143,7 @@ fun open_file(m: Model, text: string): (Model, Cmd<Msg>) {
  */
 fun local(m: Model, id: i64, path: string, fields: (string, string)[]): (Model, Cmd<Msg>) {
     let held = Ref.new(m.modules);
-    let page = opened_at(held, m.engine, m.now, m.ring, path, fields);
+    let page = opened_at(held, m.engine, m.now, m.world.fs, m.network, m.ring, path, fields);
     (
         with_tab(tab_loaded(Model { modules: held.get(), ..m }, id), id, fun(_: AppPage) = page),
         Cmd.none(),
@@ -188,15 +188,15 @@ fun from_outside(item: string): string {
  */
 fun new_instance(m: Model): (Model, Cmd<Msg>) {
     let p = match page_of(m) {
-        App(a) => a,
-        Home => {
+        .App(a) => a,
+        .Home => {
             return (m, Cmd.none());
         }
     };
     match another(p, next_instance_of(m, p)) {
         // Fresh, as every new window is.
-        Some(fresh) => (add_tab(m, fresh), Cmd.none()),
-        None => (m, Cmd.none()),
+        .Some(fresh) => (add_tab(m, fresh), Cmd.none()),
+        .None => (m, Cmd.none()),
     }
 }
 
@@ -225,7 +225,7 @@ fun reopen_all(m: Model, o: Open): (Model, Cmd<Msg>) {
             t.origin,
             x.page.trust,
         ) {
-            (Some(o), Some(tr)) => equal(o, tr.origin),
+            (.Some(o), .Some(tr)) => equal(o, tr.origin),
             _ => true,
         });
         if current.len > 0 {
@@ -242,7 +242,7 @@ fun reopen_all(m: Model, o: Open): (Model, Cmd<Msg>) {
         if t.path == settings_app.SETTINGS_KEY {
             // Rapidkoi's own Settings comes back built in, never from a file.
             let held = Ref.new(at.modules);
-            if let Ok(page) = settings_app.open_kept(held, at.engine, at.now) {
+            if let .Ok(page) = settings_app.open_kept(held, at.engine, at.now) {
                 at = add_tab(Model { modules: held.get(), ..at }, named(page));
             }
         } else if is_address(t.path) && parse(t.path).is_ok() {
@@ -255,7 +255,7 @@ fun reopen_all(m: Model, o: Open): (Model, Cmd<Msg>) {
             tasks.push(task);
         } else {
             let held = Ref.new(at.modules);
-            let local = opened(held, at.engine, at.now, at.ring, t.path);
+            let local = opened(held, at.engine, at.now, at.world.fs, at.network, at.ring, t.path);
             let (page, said) = resumed(at, named(local), t.link);
             let placed = add_tab(Model { modules: held.get(), ..at }, page);
             // A notice about that window's app shows on its tab.
@@ -264,7 +264,7 @@ fun reopen_all(m: Model, o: Open): (Model, Cmd<Msg>) {
         ids.push(at.current.unwrap_or(-1));
     }
     let front = match o.current {
-        Some(i) if i < ids.len => Some(ids[i]),
+        .Some(i) if i < ids.len => Some(ids[i]),
         _ => at.current,
     };
     (Model { current: front, ..at }, if tasks.len == 0 { Cmd.none() } else { Cmd.batch(tasks) })
@@ -281,14 +281,14 @@ fun open_pin(m: Model, path: string, origin: Option<u8[]>): (Model, Cmd<Msg>) = 
 ) {
     // An old pin may name no app by its key; at an address with several,
     // ask which.
-    Some(_) if origin.is_none() && asks_which(m, path).is_some() => asks_which(
+    .Some(_) if origin.is_none() && asks_which(m, path).is_some() => asks_which(
         Model { draft: "", editing: false, ..go_home(m) },
         path,
     ).unwrap_or((m, Cmd.none())),
-    Some(id) => (show_tab(Model { draft: "", editing: false, ..m }, id), Cmd.none()),
+    .Some(id) => (show_tab(Model { draft: "", editing: false, ..m }, id), Cmd.none()),
     // A pin names its app, so it opens that one, never another at its address.
-    None => match origin {
-        Some(o) if is_address(path) && parse(path).is_ok() => {
+    .None => match origin {
+        .Some(o) if is_address(path) && parse(path).is_ok() => {
             let home = Model { draft: "", editing: false, ..go_home(m) };
             let id = slot(home);
             begin_app(add_tab(home, failed_page(path, "")), id, path, o)
@@ -306,13 +306,13 @@ fun open_pin(m: Model, path: string, origin: Option<u8[]>): (Model, Cmd<Msg>) = 
 fun reload(m: Model): (Model, Cmd<Msg>) = match (m.current, page_of(m)) {
     // One upgrade or reload of an app at a time, because each moves every
     // window of the app.
-    (Some(_), App(a)) if upgrading(m, a.path) => (m, Cmd.none()),
-    (Some(id), App(a)) if a.path == settings_app.SETTINGS_KEY => {
+    (.Some(_), .App(a)) if upgrading(m, a.path) => (m, Cmd.none()),
+    (.Some(id), .App(a)) if a.path == settings_app.SETTINGS_KEY => {
         // Settings is built in, so it starts again as it is, its settings
         // read afresh and its module from the modules kept for the run.
         let held = Ref.new(m.modules);
         match settings_app.open_kept(held, m.engine, m.now) {
-            Ok(page) => {
+            .Ok(page) => {
                 let same = AppPage { instance: a.instance, label: a.label, seen: a.seen, ..page };
                 let (moved, notice) = landed(
                     Model { modules: held.get(), ..m },
@@ -323,26 +323,36 @@ fun reload(m: Model): (Model, Cmd<Msg>) = match (m.current, page_of(m)) {
                 );
                 (told(moved, id, notice), Cmd.none())
             }
-            Err(_) => (m, Cmd.none()),
+            .Err(_) => (m, Cmd.none()),
         }
     },
-    (Some(id), App(a)) => {
+    (.Some(id), .App(a)) => {
         let saved = state_of(a).map(fun(st: u8[]) = (st, state_version_of(a)));
         if is_address(a.path) && parse(a.path).is_ok() {
             // In the background: the running page stays until the new one
             // is ready (or a changed key is answered); a loading one is
             // simply started again, its result now stale.
             return match a.screen {
-                Loading(p) => begin(m, id, a.path, false, p.saved, p.kept),
+                .Loading(p) => begin(m, id, a.path, false, p.saved, p.kept),
                 _ => begin(m, id, a.path, false, saved, [a]),
             };
         }
         let held = Ref.new(m.modules);
-        let (loaded, over) = load_again(held, m.engine, m.now, m.ring, a.path, saved, a.link);
+        let (loaded, over) = load_again(
+            held,
+            m.engine,
+            m.now,
+            m.world.fs,
+            m.network,
+            m.ring,
+            a.path,
+            saved,
+            a.link,
+        );
         // A changed key asks first: the open page waits, in case the
         // person keeps using it.
         let page = match loaded.screen {
-            Unapproved(c, _) => AppPage { screen: tabs.Screen.Unapproved(c, [a]), ..loaded },
+            .Unapproved(c, _) => AppPage { screen: tabs.Screen.Unapproved(c, [a]), ..loaded },
             _ => loaded,
         };
         let notice = if over { Some(started_over(page.name)) } else { None };
@@ -357,9 +367,9 @@ fun reload(m: Model): (Model, Cmd<Msg>) = match (m.current, page_of(m)) {
 
 /** "Open my version" on a changed key: back to the person's version, or the tab closes when there's none. */
 fun keep_mine(m: Model): Model = match (m.current, page_of(m)) {
-    (Some(id), App(a)) => match a.screen {
-        Unapproved(_, kept) if kept.len > 0 => with_tab(m, id, fun(_: AppPage) = kept[0]),
-        Unapproved(_, _) => window.close(m, id),
+    (.Some(id), .App(a)) => match a.screen {
+        .Unapproved(_, kept) if kept.len > 0 => with_tab(m, id, fun(_: AppPage) = kept[0]),
+        .Unapproved(_, _) => window.close(m, id),
         _ => m,
     },
     _ => m,
@@ -375,12 +385,12 @@ fun on_pin(
     origin: Option<u8[]>,
     action: PinAction,
 ): (Model, Cmd<Msg>) = match action {
-    Open => open_pin(m, path, origin),
-    Unpin => (
+    .Open => open_pin(m, path, origin),
+    .Unpin => (
         Model { pinned: m.pinned.filter(fun(p: Pin) = !pins_app(p, path, origin)), ..m },
         Cmd.none(),
     ),
-    Forget => {
+    .Forget => {
         let (opened, cmd) = open_pin(m, path, origin);
         let tab = opened.current.unwrap_or(-1);
         (Model { panel: Some(PanelPage.Main), confirm: Some(Confirm.Forget(tab)), ..opened }, cmd)
@@ -396,7 +406,7 @@ fun open_place(m: Model, to: string, origin: Option<u8[]>): (Model, Cmd<Msg>) = 
     parse(to),
     origin,
 ) {
-    (Ok(a), Some(o)) if is_address(to) && a.fields.len > 0 => {
+    (.Ok(a), .Some(o)) if is_address(to) && a.fields.len > 0 => {
         let path = without_link(to);
         let home = Model { draft: "", editing: false, ..go_home(m) };
         let placed = add_tab(home, AppPage {
@@ -405,7 +415,7 @@ fun open_place(m: Model, to: string, origin: Option<u8[]>): (Model, Cmd<Msg>) = 
         });
         begin_place(placed, placed.current.unwrap_or(-1), path, a.version, a.fields, o)
     },
-    (Ok(_), Some(_)) if is_address(to) => open_pin(m, without_link(to), origin),
+    (.Ok(_), .Some(_)) if is_address(to) => open_pin(m, without_link(to), origin),
     _ => open_file(Model { draft: "", editing: false, ..go_home(m) }, to),
 };
 
@@ -415,14 +425,14 @@ fun open_place(m: Model, to: string, origin: Option<u8[]>): (Model, Cmd<Msg>) = 
  * the end changes nothing.
  */
 fun on_bell(m: Model, action: BellAction): (Model, Cmd<Msg>) = match action {
-    Show(open) => (Model { bell: open, menu: if open { false } else { m.menu }, ..m }, Cmd.none()),
-    Open(index) => match open_at(m.notifications, index) {
-        (marked, Some(x)) => open_place(
+    .Show(open) => (Model { bell: open, menu: if open { false } else { m.menu }, ..m }, Cmd.none()),
+    .Open(index) => match open_at(m.notifications, index) {
+        (marked, .Some(x)) => open_place(
             Model { notifications: marked, bell: false, ..m },
             x.address,
             x.origin,
         ),
-        (_, None) => (m, Cmd.none()),
+        (_, .None) => (m, Cmd.none()),
     },
-    Dismiss(index) => (Model { notifications: dismiss(m.notifications, index), ..m }, Cmd.none()),
+    .Dismiss(index) => (Model { notifications: dismiss(m.notifications, index), ..m }, Cmd.none()),
 };

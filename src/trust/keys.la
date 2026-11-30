@@ -7,8 +7,8 @@
  * Doesn't sign anything: std.crypto does, for `trust.index` and
  * `bundles.signing`.
  */
-import std.crypto { ed25519_keypair, ed25519_public, sha256, random_bytes };
-import std.fs;
+import std.crypto { ed25519_keypair, ed25519_public, sha256 };
+import data.folders { open_making, split_path };
 import cbor { Value, Entry, Limits, decode, encode };
 
 /** A publisher's key pair, for one host. */
@@ -19,7 +19,7 @@ struct SecretKey {
     secret: u8[],
     /** The 32-byte public key. */
     public_key: u8[],
-}
+} with Eq
 
 /** Why a key couldn't be made or read. */
 enum KeyError {
@@ -54,21 +54,22 @@ const OWNER_ONLY: i64 = 0b110_000_000;
  *     the key can't be made; `Err(Io)` when a folder or the file can't be
  *     written
  */
-fun keygen(host: string, path: string, project: string): Result<SecretKey, KeyError> {
+fun keygen(
+    fs: Fs,
+    entropy: Entropy,
+    host: string,
+    path: string,
+    project: string,
+): Result<SecretKey, KeyError> {
     if inside(path, project) {
         return Err(KeyError.InsideProject(path));
     }
-    if fs.exists(path) {
+    let (folder, name) = split_path(path);
+    let (dir, _) = open_making(fs, folder).map_err(fun(e: string) = KeyError.Io(folder, e))?;
+    if dir.exists(name) {
         return Err(KeyError.Exists(path));
     }
-    let (secret, pk) = ed25519_keypair().map_err(fun(e) = KeyError.Crypto(e.message()))?;
-    let parts = path.split("/");
-    if parts.len > 1 {
-        let folder = path.slice(0, path.len - parts[parts.len - 1].len - 1);
-        if folder != "" {
-            fs.make_dirs(folder).map_err(fun(e: string) = KeyError.Io(folder, e))?;
-        }
-    }
+    let (secret, pk) = ed25519_keypair(entropy).map_err(fun(e) = KeyError.Crypto(e.message()))?;
     let file = encode(
         Value.Map([
             entry("format", Value.int(1)),
@@ -84,16 +85,15 @@ fun keygen(host: string, path: string, project: string): Result<SecretKey, KeyEr
     // is either whole or absent. Its name is random, so it's never a file
     // already there, left by a crash or put there to catch the secret.
     let io = fun(e: string) = KeyError.Io(path, e);
-    let suffix = random_bytes(8).map_err(fun(e) = KeyError.Crypto(e.message()))?;
-    let tmp = "{path}.{hex(suffix)}.tmp";
-    if fs.exists(tmp) {
-        return Err(KeyError.Io(tmp, "it already exists"));
+    let tmp = "{name}.{hex(entropy.bytes(8))}.tmp";
+    if dir.exists(tmp) {
+        return Err(KeyError.Io("{folder}/{tmp}", "it already exists"));
     }
-    write_bytes(tmp, []).map_err(io)?;
-    fs.set_mode(tmp, OWNER_ONLY).map_err(io)?;
-    write_bytes(tmp, file).map_err(io)?;
-    fs.sync(tmp).map_err(io)?;
-    fs.rename(tmp, path).map_err(io)?;
+    dir.write_bytes(tmp, []).map_err(io)?;
+    dir.set_mode(tmp, OWNER_ONLY).map_err(io)?;
+    dir.write_bytes(tmp, file).map_err(io)?;
+    dir.sync(tmp).map_err(io)?;
+    dir.rename(tmp, name).map_err(io)?;
     Ok(SecretKey { host: host, secret: secret, public_key: pk })
 }
 
@@ -105,8 +105,10 @@ fun keygen(host: string, path: string, project: string): Result<SecretKey, KeyEr
  *     a Rapidkoi secret key or its two keys don't match; `Err(WrongHost)`
  *     when it's for another host
  */
-fun read_secret(path: string, host: string): Result<SecretKey, KeyError> {
-    let bytes = read_bytes(path).map_err(fun(e: string) = KeyError.Io(path, e))?;
+fun read_secret(fs: Fs, path: string, host: string): Result<SecretKey, KeyError> {
+    let (folder, name) = split_path(path);
+    let io = fun(e: string) = KeyError.Io(path, e);
+    let bytes = fs.dir(folder).map_err(io)?.read_bytes(name).map_err(io)?;
     let bad = fun(why: string) = KeyError.Malformed(path, why);
     let v = decode(bytes, Limits {
         max_depth: 2,
@@ -169,12 +171,12 @@ fun inside(path: string, dir: string): bool {
 
 /** A plain sentence for a key error. */
 fun reason(e: KeyError): string = match e {
-    Exists(p) => "{p} already exists: keygen never replaces a key",
-    InsideProject(p) => "{p} is inside the project: keep secret keys outside it, so they're never committed or published",
-    WrongHost(p, found, wanted) => "{p} is the key for {found}, not {wanted}",
-    Malformed(p, why) => "{p} isn't a Rapidkoi secret key ({why})",
-    Io(p, why) => "{p}: {why}",
-    Crypto(why) => "the key couldn't be made: {why}",
+    .Exists(p) => "{p} already exists: keygen never replaces a key",
+    .InsideProject(p) => "{p} is inside the project: keep secret keys outside it, so they're never committed or published",
+    .WrongHost(p, found, wanted) => "{p} is the key for {found}, not {wanted}",
+    .Malformed(p, why) => "{p} isn't a Rapidkoi secret key ({why})",
+    .Io(p, why) => "{p}: {why}",
+    .Crypto(why) => "the key couldn't be made: {why}",
 };
 
 /** `path` as an absolute path with `.` and `..` resolved; `..` stops at the root. */

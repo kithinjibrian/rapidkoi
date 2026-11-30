@@ -8,7 +8,7 @@ import rapidkoi.window.actions { Msg, TabAction };
 import rapidkoi.window.tabs { AppPage, Page, Pin, open_module };
 import kivuli.testing { click, pick, press };
 import wasmtime { Engine, Module };
-import support { echo };
+import support { echo, stand_in, files_in, not_an_app };
 
 fun app(engine: Engine, name: string): AppPage = open_module(
     name,
@@ -23,12 +23,12 @@ fun step(m: Model, msg: Msg): Model {
 }
 
 fun on_home(m: Model): bool = match page_of(m) {
-    Home => true,
-    App(_) => false,
+    .Home => true,
+    .App(_) => false,
 };
 
 fun fresh(): Model {
-    let (m, _) = start(["./main"], None);
+    let (m, _) = start(["./main"], stand_in(), None);
     m
 }
 
@@ -52,10 +52,11 @@ fun plus_goes_to_the_one_empty_tab() {
 }
 
 @test
-fun opening_from_an_empty_tab_fills_it() {
-    let m = fresh();
+fun opening_from_an_empty_tab_fills_it(dir: Dir) {
+    not_an_app(dir);
+    let m = Model { world: files_in(dir), ..fresh() };
     let id = m.blanks[0];
-    // A missing file still opens a tab, in the empty tab's place, to show why it failed.
+    // A file that isn't an app still opens a tab, in the empty tab's place, to show why it failed.
     let opened = step(step(m, Msg.Draft("lugha.toml")), Msg.Go);
     assert_eq((opened.tabs.len, opened.blanks.len), (1, 0));
     assert_eq((opened.tabs[0].id, opened.current), (id, Some(id)));
@@ -83,7 +84,7 @@ fun a_pin_and_continue_fill_the_empty_tab_too() {
 @test
 fun closing_selects_a_neighbour_and_the_last_leaves_one_empty() {
     let engine = Engine.new();
-    let m = step(with_pages(engine, [app(engine, "a")]), Msg.NewTab);
+    let m = step(with_pages(stand_in(), engine, [app(engine, "a")]), Msg.NewTab);
     let blank = m.blanks[0];
     // Closing the empty tab makes the app beside it current.
     let closed = step(m, Msg.CloseTab(blank));
@@ -105,11 +106,12 @@ fun the_current_empty_tab_closes_with_its_x_and_ctrl_w() {
 }
 
 @test
-fun app_and_empty_tabs_keep_their_creation_order() {
+fun app_and_empty_tabs_keep_their_creation_order(dir: Dir) {
+    not_an_app(dir);
     let engine = Engine.new();
-    // a (0), then an empty tab (1), then a missing file opened from it
-    // fills it, then + makes a new empty tab (2).
-    let m = step(with_pages(engine, [app(engine, "a")]), Msg.NewTab);
+    // a (0), then an empty tab (1), then a file that isn't an app opened
+    // from it fills it, then + makes a new empty tab (2).
+    let m = step(with_pages(files_in(dir), engine, [app(engine, "a")]), Msg.NewTab);
     let filled = step(step(m, Msg.Draft("lugha.toml")), Msg.Go);
     let ids = sidebar.order(step(filled, Msg.NewTab));
     assert_eq(ids, [0, 1, 2]);
@@ -118,7 +120,7 @@ fun app_and_empty_tabs_keep_their_creation_order() {
 @test
 fun home_shows_an_empty_tab() {
     let engine = Engine.new();
-    let m = with_pages(engine, [app(engine, "a")]);
+    let m = with_pages(stand_in(), engine, [app(engine, "a")]);
     let home = step(m, Msg.Home);
     assert(on_home(home));
     assert_eq(home.blanks.len, 1);

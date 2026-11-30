@@ -51,23 +51,23 @@ fun read_state(bytes: u8[]): Result<(Value, u8[]), ContractError> {
         return Err(nodes.invalid("update", "the result must be a map"));
     }
     let state = match value.get("state") {
-        Some(Map(entries)) => {
+        .Some(.Map(entries)) => {
             if !entries.all(fun(e: Entry) = e.key.as_text().is_some()) {
                 return Err(nodes.invalid("update", "\"state\"'s field names must be text"));
             }
             encode(Value.Map(entries))
         }
-        Some(_) => {
+        .Some(_) => {
             return Err(nodes.invalid("update", "\"state\" must be a map of named fields"));
         }
-        None => {
+        .None => {
             return Err(nodes.invalid("update", "\"state\" is missing"));
         }
     };
     match value.get("effects") {
-        Some(Array(_)) => Ok((value, state)),
-        Some(_) => Err(nodes.invalid("update", "\"effects\" must be an array")),
-        None => Err(nodes.invalid("update", "\"effects\" is missing")),
+        .Some(.Array(_)) => Ok((value, state)),
+        .Some(_) => Err(nodes.invalid("update", "\"effects\" must be an array")),
+        .None => Err(nodes.invalid("update", "\"effects\" is missing")),
     }
 }
 
@@ -86,7 +86,7 @@ fun read_update(bytes: u8[]): Result<Update, ContractError> {
     let link = read_link(value.get("link"))?;
     let kinds = read_kinds(value.get("kinds"))?;
     let items = match value.get("effects") {
-        Some(Array(xs)) => xs,
+        .Some(.Array(xs)) => xs,
         _ => [],
     };
     if items.len > MAX_EFFECTS {
@@ -133,7 +133,7 @@ fun read_update(bytes: u8[]): Result<Update, ContractError> {
             // Only the name is checked here. Whether the value fits is
             // `preferences.apply`'s question, once the ask is allowed.
             match (e.get("name"), e.get("value")) {
-                (Some(Text(n)), Some(v)) if n.len <= 32 => effects.push(
+                (.Some(.Text(n)), .Some(v)) if n.len <= 32 => effects.push(
                     Effect.SetPreference(msg, n, v),
                 ),
                 _ => {
@@ -144,14 +144,14 @@ fun read_update(bytes: u8[]): Result<Update, ContractError> {
             }
         } else if kind == "open_pin" {
             match e.get("index").map(fun(i: Value) = i.as_i64()) {
-                Some(Some(i)) if i >= 0 => effects.push(Effect.OpenPin(msg, i)),
+                .Some(.Some(i)) if i >= 0 => effects.push(Effect.OpenPin(msg, i)),
                 _ => {
                     return Err(nodes.invalid("update", "an open_pin needs an index of 0 or more"));
                 }
             }
         } else if kind == "open_recent" {
             match e.get("index").map(fun(i: Value) = i.as_i64()) {
-                Some(Some(i)) if i >= 0 => effects.push(Effect.OpenRecent(msg, i)),
+                .Some(.Some(i)) if i >= 0 => effects.push(Effect.OpenRecent(msg, i)),
                 _ => {
                     return Err(
                         nodes.invalid("update", "an open_recent needs an index of 0 or more"),
@@ -163,7 +163,7 @@ fun read_update(bytes: u8[]): Result<Update, ContractError> {
             effects.push(Effect.Fetch(msg, r, blob));
         } else if kind == "sign" {
             match e.get("challenge") {
-                Some(Bytes(c)) if c.len >= 1 && c.len <= MAX_CHALLENGE => effects.push(
+                .Some(.Bytes(c)) if c.len >= 1 && c.len <= MAX_CHALLENGE => effects.push(
                     Effect.Sign(msg, c),
                 ),
                 _ => {
@@ -175,13 +175,13 @@ fun read_update(bytes: u8[]): Result<Update, ContractError> {
                     );
                 }
             }
-        } else if let Some(ask) = notice_ask_of(kind, msg, e)? {
+        } else if let .Some(ask) = notice_ask_of(kind, msg, e)? {
             effects.push(ask);
-        } else if let Some(ask) = widget_ask_of(kind, msg, e)? {
+        } else if let .Some(ask) = widget_ask_of(kind, msg, e)? {
             effects.push(ask);
-        } else if let Some(ask) = app_ask_of(kind, msg, e)? {
+        } else if let .Some(ask) = app_ask_of(kind, msg, e)? {
             effects.push(ask);
-        } else if let Some(ask) = settings_ask_of(kind, msg, e)? {
+        } else if let .Some(ask) = settings_ask_of(kind, msg, e)? {
             effects.push(ask);
         } else {
             return Err(nodes.invalid("update", "unknown effect \"{kind}\""));
@@ -199,7 +199,7 @@ fun read_update(bytes: u8[]): Result<Update, ContractError> {
 fun fetch_of(e: Value): Result<(Request, Option<string>), ContractError> {
     let shape = fun(p: string) = nodes.invalid("update", p);
     let (method, url) = match (e.get("method"), e.get("url")) {
-        (Some(Text(m)), Some(Text(u))) => (m, u),
+        (.Some(.Text(m)), .Some(.Text(u))) => (m, u),
         _ => {
             return Err(shape("a fetch needs a method and a url"));
         }
@@ -208,11 +208,11 @@ fun fetch_of(e: Value): Result<(Request, Option<string>), ContractError> {
         return Err(shape("a fetch's url is at most {MAX_URL} bytes"));
     }
     let mut headers: (string, string)[] = [];
-    if let Some(given) = e.get("headers") {
+    if let .Some(given) = e.get("headers") {
         let entries = given.as_map().ok_or(shape("a fetch's headers must map text to text"))?;
         for h of entries {
             match (h.key, h.value) {
-                (Text(name), Text(value)) => headers.push((name, value)),
+                (.Text(name), .Text(value)) => headers.push((name, value)),
                 _ => {
                     return Err(shape("a fetch's headers must map text to text"));
                 }
@@ -226,15 +226,15 @@ fun fetch_of(e: Value): Result<(Request, Option<string>), ContractError> {
         );
     }
     let body = match e.get("body") {
-        Some(Bytes(b)) => b,
-        Some(_) => {
+        .Some(.Bytes(b)) => b,
+        .Some(_) => {
             return Err(shape("a fetch's body must be bytes"));
         }
-        None => [],
+        .None => [],
     };
     let blob = match e.get("body_blob") {
-        None | Some(Null) => None,
-        Some(k) => {
+        .None | .Some(.Null) => None,
+        .Some(k) => {
             if e.get("body").is_some() {
                 return Err(shape("a fetch takes body or body_blob, not both"));
             }
@@ -249,7 +249,7 @@ fun fetch_of(e: Value): Result<(Request, Option<string>), ContractError> {
  * server, or `{error}` with the sentence when it wasn't sent or failed.
  */
 fun reply(r: Reply): Value = match r {
-    Got(status, headers, body) => {
+    .Got(status, headers, body) => {
         let mut named: Entry[] = [];
         for (k, v) of headers {
             named.push(Entry { key: Value.Text(k), value: Value.Text(v) });
@@ -260,5 +260,5 @@ fun reply(r: Reply): Value = match r {
             Entry { key: Value.Text("body"), value: Value.Bytes(body) },
         ])
     }
-    Failed(why) => Value.Map([Entry { key: Value.Text("error"), value: Value.Text(why) }]),
+    .Failed(why) => Value.Map([Entry { key: Value.Text("error"), value: Value.Text(why) }]),
 };

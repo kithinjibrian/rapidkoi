@@ -20,7 +20,7 @@ fun read_picture(
     seen: Ref<string[]>,
 ): Result<(Picture, Look), ContractError> {
     let source = match given.get("src") {
-        Some(Text(s)) if good_source(s) => s,
+        .Some(.Text(s)) if good_source(s) => s,
         _ => {
             return Err(
                 invalid(
@@ -37,16 +37,16 @@ fun read_picture(
         seen.update(fun(xs: string[]) = xs + [source]);
     }
     let fit = match given.get("fit") {
-        None => Fitting.Contain,
-        Some(Text(s)) if s == "contain" => Fitting.Contain,
-        Some(Text(s)) if s == "cover" => Fitting.Cover,
-        Some(_) => {
+        .None => Fitting.Contain,
+        .Some(.Text(s)) if s == "contain" => Fitting.Contain,
+        .Some(.Text(s)) if s == "cover" => Fitting.Cover,
+        .Some(_) => {
             return Err(invalid(here, "fit must be contain or cover"));
         }
     };
     let tint = match given.get("color") {
-        None => None,
-        Some(c) => {
+        .None => None,
+        .Some(c) => {
             // Only the app's own SVG can be recoloured: a server's picture is a photo.
             if asset_of(source).is_none() {
                 return Err(invalid(here, "color only goes on a picture from the app's bundle"));
@@ -55,9 +55,9 @@ fun read_picture(
         }
     };
     let label = match given.get("label") {
-        None => None,
-        Some(Text(s)) if s.len >= 1 && s.len <= MAX_LABEL => Some(s),
-        Some(_) => {
+        .None => None,
+        .Some(.Text(s)) if s.len >= 1 && s.len <= MAX_LABEL => Some(s),
+        .Some(_) => {
             return Err(invalid(here, "label must be text of 1 to {MAX_LABEL} bytes"));
         }
     };
@@ -84,20 +84,20 @@ fun good_source(s: string): bool {
     }
     // An app's icon is named by its place: a host, or a file's name, so it
     // may hold no slash, backslash or control character.
-    if let Some(place) = icon_of(s) {
+    if let .Some(place) = icon_of(s) {
         return place.len >= 1 && place.len <= MAX_PLACE && !place.to_bytes().any(
             fun(b: u8) = b < 32 || b == 127 || b == 47 || b == 92,
         );
     }
-    if let Some(key) = blob_of(s) {
+    if let .Some(key) = blob_of(s) {
         // As `blob_set`'s keys: 1 to MAX_BLOB_KEY bytes, no control characters.
         return key.len >= 1 && key.len <= MAX_BLOB_KEY && !key.to_bytes().any(
             fun(b: u8) = b < 32 || b == 127,
         );
     }
     match asset_of(s) {
-        Some(name) => check_asset_name(name).is_ok(),
-        None => s.starts_with("https://") || s.starts_with("http://"),
+        .Some(name) => check_asset_name(name).is_ok(),
+        .None => s.starts_with("https://") || s.starts_with("http://"),
     }
 }
 
@@ -137,12 +137,12 @@ fun pictures_in(root: Node): Picture[] {
 
 fun gather(n: Node, out: Ref<Picture[]>) {
     match n {
-        Pictured(p, _) => {
+        .Pictured(p, _) => {
             if !out.get().any(fun(q: Picture) = q.source == p.source) {
                 out.update(fun(xs: Picture[]) = xs + [p]);
             }
         }
-        Boxed(_, _, _, _, kids) => {
+        .Boxed(_, _, _, _, kids) => {
             for k of kids {
                 gather(k, out);
             }

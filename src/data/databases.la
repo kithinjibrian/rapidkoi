@@ -13,9 +13,8 @@
  * `data.queries`. Blob files and their table are `data.blobs` and
  * `data.blobmap`.
  */
-import sqlite { Database, Guard, Kind, SqliteError };
+import sqlite { Database, Guard, Kind, SqliteError, Changed };
 import cbor { Value, Entry };
-import std.fs;
 import std.crypto { sha256 };
 import data.store { Store };
 import data.blobs {
@@ -59,24 +58,24 @@ enum Queried {
     Answer(Value, string[]),
     /** The sentence the app gets. */
     Failed(string),
-}
+} with Eq
 
 /**
- * Returns where an app's database lives: `databases/<sha256>.db` in the
- * data folder, hashed from its host and origin key when signed, else from
- * its local server's host and port or its file's path. Rapidkoi's built-in
- * apps keep none.
+ * Returns an app's database's name: its file is `databases/<name>.db` in
+ * the data folder, the name a SHA-256 of its host and origin key when
+ * signed, else of its local server's host and port or its file's path.
+ * Rapidkoi's built-in apps keep none.
  */
-fun path_for(s: Store, p: AppPage): Option<string> {
+fun name_for(p: AppPage): Option<string> {
     let name: u8[] = match p.trust {
-        Some(t) => {
+        .Some(t) => {
             let mut b = "signed\n{t.host}\n".to_bytes();
             for x of t.origin {
                 b.push(x);
             }
             b
         }
-        None => {
+        .None => {
             if p.path.starts_with("builtin:") {
                 return None;
             }
@@ -84,28 +83,42 @@ fun path_for(s: Store, p: AppPage): Option<string> {
             // written, so it's named by host and port: typing the address
             // another way finds the same data.
             match parse(p.path) {
-                Ok(a) => "local\n{a.host}:{a.port}".to_bytes(),
-                Err(_) => "file\n{p.path}".to_bytes(),
+                .Ok(a) => "local\n{a.host}:{a.port}".to_bytes(),
+                .Err(_) => "file\n{p.path}".to_bytes(),
             }
         }
     };
-    Some("{s.dir}/databases/{hex(sha256(name))}.db")
+    Some(hex(sha256(name)))
 }
 
+/** An app's database's name, when there's a data folder to keep it in. */
+fun name_in(s: Option<Store>, p: AppPage): Option<string> = s.and_then(fun(_: Store) = name_for(p));
+
+/** The data folder and an app's database's name in it, when it keeps one there. */
+fun db_in(s: Option<Store>, p: AppPage): Option<(Store, string)> = match s {
+    .Some(st) => name_for(p).map(fun(n: string) = (st, n)),
+    .None => None,
+};
+
+/** The database file of the app named `name`, in the data folder. */
+fun file_of(name: string): string = "databases/{name}.db";
+
 /**
- * Runs one call against the database at `path`, making it if missing, and
- * closes it after. Touches the disk: run it in a task, never in `update`.
+ * Runs one call against the database named `name` in `s`'s data folder,
+ * making it if missing, and closes it after. Touches the disk: run it in a
+ * task, never in `update`.
  *
  * @returns the answer and the tables changed, or the sentence the app gets
  *     for why not
  */
-fun call(path: string, c: Call): Queried {
-    if let Err(why) = folder_of(path) {
-        return Queried.Failed(why);
+fun call(fs: Fs, s: Store, name: string, c: Call): Queried {
+    if let .Err(e) = s.dir.make_dirs("databases") {
+        return Queried.Failed("Rapidkoi couldn't make a place for this app's data: {e}");
     }
-    let db = match Database.open(path) {
-        Ok(d) => d,
-        Err(e) => {
+    // SQLite opens the file by its path; `fs` is what lets its C code reach it.
+    let db = match Database.open(fs, "{s.at}/{file_of(name)}") {
+        .Ok(d) => d,
+        .Err(e) => {
             return Queried.Failed(sentence(e));
         }
     };
@@ -117,43 +130,37 @@ fun call(path: string, c: Call): Queried {
         reserved: "rapidkoi_",
         ..Guard.untrusted(),
     };
-    if let Err(e) = db.guard(guard) {
+    if let .Err(e) = db.guard(guard) {
         db.close();
         return Queried.Failed(sentence(e));
     }
-    let tables: Ref<string[]> = Ref.new([]);
-    db.on_change(fun(table: string, _rowid: i64) {
-        if !tables.get().any(fun(x: string) = x == table) {
-            tables.update(fun(xs: string[]) {
-                let mut next = xs;
-                next.push(table);
-                next
-            });
-        }
-    });
-    moved_in(path);
-    let folder = folder_for(path);
+    moved_in(s.dir, name);
+    let folder = folder_for(name);
     let outcome = match c {
-        Read(q) => read(db, q).map(fun(v: Value) = (v, false)),
-        Write(steps) => write(db, folder, steps),
-        BlobGet(r) => got(db, folder, r).map_err(blob_sentence).map(fun(v: Value) = (v, false)),
-        BlobList(prefix) => listed(db, prefix).map_err(blob_sentence).map(
-            fun(v: Value) = (v, false),
+        .Read(q) => read(db, q).map(fun(found: (Value, string[])) = (found.0, false, found.1)),
+        .Write(steps) => write(db, s.dir, folder, steps),
+        .BlobGet(r) => got(db, s.dir, folder, r).map_err(blob_sentence).map(
+            fun(v: Value) = (v, false, []),
+        ),
+        .BlobList(prefix) => listed(db, prefix).map_err(blob_sentence).map(
+            fun(v: Value) = (v, false, []),
         ),
     };
-    // SQLite's change hook never reports `WITHOUT ROWID` tables such as the
-    // blobs table, so it's named here when blobs changed. `data.queries`
+    // The blobs table is named here when blobs changed. `data.queries`
     // reloads pictures when it sees that name, and tells apps only of their
     // own tables.
-    let mut changed = tables.get().filter(fun(t: string) = !blobmap.reserved(t));
-    if let Ok((_, true)) = outcome {
+    let mut changed = match outcome {
+        .Ok((_, _, tables)) => tables.filter(fun(t: string) = !blobmap.reserved(t)),
+        .Err(_) => [],
+    };
+    if let .Ok((_, true, _)) = outcome {
         changed.push("rapidkoi_blobs");
     }
     // A single statement can delete a row that owns blobs too. Their keys
     // go now, and their files at the next write's sweep, because only
     // writes sweep: they run one at a time, so no other write is placing
     // files meanwhile.
-    if let Read(_) = c {
+    if let .Read(_) = c {
         if changed.len > 0 && blobmap.ours(db) == Ok(true) {
             // Keys that went change what `blob:` pictures show, as a write's do.
             if blobmap.check_owners(db) == Ok(true) {
@@ -163,21 +170,21 @@ fun call(path: string, c: Call): Queried {
     }
     db.close();
     match outcome {
-        Ok((v, _)) => Queried.Answer(v, changed),
-        Err(why) => Queried.Failed(why),
+        .Ok((v, _, _)) => Queried.Answer(v, changed),
+        .Err(why) => Queried.Failed(why),
     }
 }
 
 /**
- * Returns how big an app's database and its blobs are, in bytes: 0 when it
- * has none. Reads the file: run it in a task.
+ * Returns how big the database named `name` and its blobs are, in bytes: 0
+ * when it has none. Reads the file: run it in a task.
  */
-fun size_of(path: string): i64 {
-    if !fs.exists(path) {
+fun size_of(fs: Fs, s: Store, name: string): i64 {
+    if !s.dir.exists(file_of(name)) {
         return 0;
     }
-    match Database.open_read_only(path) {
-        Ok(db) => {
+    match Database.open_read_only(fs, "{s.at}/{file_of(name)}") {
+        .Ok(db) => {
             let count = number(db.query("PRAGMA page_count", [], 1));
             let size = number(db.query("PRAGMA page_size", [], 1));
             // Its blobs count too, so the person sees one total. Without a
@@ -186,7 +193,7 @@ fun size_of(path: string): i64 {
             db.close();
             count * size + kept
         }
-        Err(_) => 0,
+        .Err(_) => 0,
     }
 }
 
@@ -196,36 +203,41 @@ fun size_of(path: string): i64 {
  *
  * @returns `Err` with the sentence to show when a file couldn't be removed
  */
-fun clear(path: string): Result<(), string> {
+fun clear(s: Store, name: string): Result<(), string> {
+    let path = file_of(name);
     for f of [path, "{path}-journal", "{path}-wal", "{path}-shm"] {
-        if fs.exists(f) {
-            fs.remove_file(f).map_err(
+        if s.dir.exists(f) {
+            s.dir.remove_file(f).map_err(
                 fun(e: string) = "Rapidkoi couldn't remove this app's data: {e}",
             )?;
         }
     }
     // Its blobs may still be where older versions kept them, so they're
     // moved in first and nothing is left behind there.
-    moved_in(path);
-    remove_all(folder_for(path))
+    moved_in(s.dir, name);
+    remove_all(s.dir, folder_for(name))
 }
 
-/** Makes the folder `path` is in, if it's missing. */
-fun folder_of(path: string): Result<(), string> {
-    let parts = path.split("/");
-    let mut dir: string[] = [];
-    for i in 0..parts.len - 1 {
-        dir.push(parts[i]);
-    }
-    fs.make_dirs(dir.join("/")).map_err(
-        fun(e: string) = "Rapidkoi couldn't make a place for this app's data: {e}",
-    )?;
-    Ok(())
-}
+/** The tables the database's last call may have changed. */
+fun changed_tables(db: Database): string[] = match db.changed() {
+    .Tables(names) => names,
+    // More tables than SQLite's state keeps: any of them may have changed.
+    .All => match db.query_own("SELECT name FROM sqlite_schema WHERE type = 'table'", [], 10_000) {
+        .Ok(rows) => rows.values.map(fun(row: sqlite.Value[]) = match row[0] {
+            .Text(t) => t,
+            _ => "",
+        }).filter(fun(t: string) = t != ""),
+        .Err(_) => [],
+    },
+};
 
-/** One statement, its rows answered up to `max_rows` and `MAX_ANSWER` bytes. */
-fun read(db: Database, q: Query): Result<Value, string> {
+/**
+ * One statement, its rows answered up to `max_rows` and `MAX_ANSWER`
+ * bytes, and the tables it changed.
+ */
+fun read(db: Database, q: Query): Result<(Value, string[]), string> {
     let rows = db.query(q.sql, cells(q.params)?, q.max_rows).map_err(sentence)?;
+    let tables = changed_tables(db);
     let mut out: Value[] = [];
     let mut bytes = 0;
     let mut cut = rows.cut;
@@ -239,11 +251,14 @@ fun read(db: Database, q: Query): Result<Value, string> {
         out.push(Value.Array(values));
     }
     Ok(
-        Value.Map([
-            entry("columns", Value.Array(rows.columns.map(fun(c: string) = Value.Text(c)))),
-            entry("rows", Value.Array(out)),
-            entry("cut", Value.Bool(cut)),
-        ]),
+        (
+            Value.Map([
+                entry("columns", Value.Array(rows.columns.map(fun(c: string) = Value.Text(c)))),
+                entry("rows", Value.Array(out)),
+                entry("cut", Value.Bool(cut)),
+            ]),
+            tables,
+        ),
     )
 }
 
@@ -254,16 +269,21 @@ fun read(db: Database, q: Query): Result<Value, string> {
  * are swept. Returns what changed and whether any blob did, or the first
  * failure, which keeps no row; a file already placed goes at a later sweep.
  */
-fun write(db: Database, folder: string, steps: BatchStep[]): Result<(Value, bool), string> {
+fun write(
+    db: Database,
+    data: Dir,
+    folder: string,
+    steps: BatchStep[],
+): Result<(Value, bool, string[]), string> {
     let has_blobs = steps.any(fun(s: BatchStep) = match s {
-        Statement(_) => false,
+        .Statement(_) => false,
         _ => true,
     });
     // A blobs table whose columns aren't Rapidkoi's is never adopted, so
     // blob steps fail rather than write into it.
     let kept = match blobmap.ours(db) {
-        Ok(b) => b,
-        Err(e) => {
+        .Ok(b) => b,
+        .Err(e) => {
             if has_blobs {
                 return Err(blob_sentence(e));
             }
@@ -279,20 +299,21 @@ fun write(db: Database, folder: string, steps: BatchStep[]): Result<(Value, bool
     }
     for s of steps {
         batch.push(match s {
-            Statement(q) => sqlite.Step.Untrusted(q.sql, cells(q.params)?),
-            BlobSet(key, bytes, owner) => {
-                let hash = place(folder, bytes).map_err(blob_sentence)?;
+            .Statement(q) => sqlite.Step.Untrusted(q.sql, cells(q.params)?),
+            .BlobSet(key, bytes, owner) => {
+                let hash = place(data, folder, bytes).map_err(blob_sentence)?;
                 let at = match owner {
-                    Some(o) => Some((o.table, cells([o.key])?[0])),
-                    None => None,
+                    .Some(o) => Some((o.table, cells([o.key])?[0])),
+                    .None => None,
                 };
                 blobmap.set_step(key, hash, bytes.len, at)
             }
-            BlobDelete(key) => blobmap.delete_step(key),
-            BlobOwn(key, o) => blobmap.own_step(key, o.table, cells([o.key])?[0]),
+            .BlobDelete(key) => blobmap.delete_step(key),
+            .BlobOwn(key, o) => blobmap.own_step(key, o.table, cells([o.key])?[0]),
         });
     }
     let ran = db.batch_steps(batch).map_err(sentence)?;
+    let tables = changed_tables(db);
     let mut blobs_changed = has_blobs;
     if kept || has_blobs {
         // This is cleanup only: a failure here leaves files the next write
@@ -300,8 +321,8 @@ fun write(db: Database, folder: string, steps: BatchStep[]): Result<(Value, bool
         if blobmap.check_owners(db) == Ok(true) {
             blobs_changed = true;
         }
-        if let Ok(names) = blobmap.named(db) {
-            sweep(folder, names);
+        if let .Ok(names) = blobmap.named(db) {
+            sweep(data, folder, names);
         }
     }
     Ok(
@@ -311,6 +332,7 @@ fun write(db: Database, folder: string, steps: BatchStep[]): Result<(Value, bool
                 entry("last_rowid", Value.int(ran.last_rowid)),
             ]),
             blobs_changed,
+            tables,
         ),
     )
 }
@@ -325,30 +347,30 @@ fun checked(db: Database, kept: bool, steps: BatchStep[]): Result<(), BlobError>
     let mut count = start_count;
     let mut bytes = start_bytes;
     // Each key's size as the batch leaves it, so a key set twice counts once.
-    let mut sizes: Map<string, i64> = #{};
+    let mut sizes: Map<string, i64> = Map {};
     for s of steps {
         match s {
-            BlobSet(key, b, owner) => {
+            .BlobSet(key, b, owner) => {
                 if b.len > MAX_BLOB {
                     return Err(BlobError.TooBig);
                 }
-                if let Some(o) = owner {
+                if let .Some(o) = owner {
                     blobmap.owner_column(db, o.table)?;
                 }
                 let before = size_now(db, kept, sizes, key)?;
                 match before {
-                    Some(n) => {
+                    .Some(n) => {
                         bytes -= n;
                     }
-                    None => {
+                    .None => {
                         count += 1;
                     }
                 }
                 bytes += b.len;
                 sizes[key] = b.len;
             }
-            BlobDelete(key) => {
-                if let Some(n) = size_now(db, kept, sizes, key)? {
+            .BlobDelete(key) => {
+                if let .Some(n) = size_now(db, kept, sizes, key)? {
                     count -= 1;
                     bytes -= n;
                 }
@@ -356,13 +378,13 @@ fun checked(db: Database, kept: bool, steps: BatchStep[]): Result<(), BlobError>
             }
             // Only a blob that's there, stored or set earlier in this batch,
             // can be given an owner.
-            BlobOwn(key, o) => {
+            .BlobOwn(key, o) => {
                 if size_now(db, kept, sizes, key)?.is_none() {
                     return Err(BlobError.NoSuchKey);
                 }
                 blobmap.owner_column(db, o.table)?;
             }
-            Statement(_) => {}
+            .Statement(_) => {}
         }
     }
     if count > MAX_BLOBS {
@@ -382,9 +404,9 @@ fun size_now(
     key: string,
 ): Result<Option<i64>, BlobError> {
     match sizes.get(key) {
-        Some(n) => Ok(if n < 0 { None } else { Some(n) }),
-        None if !kept => Ok(None),
-        None => Ok(blobmap.stored(db, key)?.map(fun(found: (u8[], i64)) = found.1)),
+        .Some(n) => Ok(if n < 0 { None } else { Some(n) }),
+        .None if !kept => Ok(None),
+        .None => Ok(blobmap.stored(db, key)?.map(fun(found: (u8[], i64)) = found.1)),
     }
 }
 
@@ -393,17 +415,17 @@ fun size_now(
  * the app passes the hash from an earlier piece, a blob that changed since
  * is refused.
  */
-fun got(db: Database, folder: string, r: BlobRead): Result<Value, BlobError> {
+fun got(db: Database, data: Dir, folder: string, r: BlobRead): Result<Value, BlobError> {
     if !blobmap.ours(db)? {
         return Err(BlobError.NoSuchKey);
     }
     let (hash, size) = match blobmap.stored(db, r.key)? {
-        Some(found) => found,
-        None => {
+        .Some(found) => found,
+        .None => {
             return Err(BlobError.NoSuchKey);
         }
     };
-    if let Some(h) = r.hash {
+    if let .Some(h) = r.hash {
         if h != hash {
             return Err(BlobError.Changed);
         }
@@ -411,7 +433,7 @@ fun got(db: Database, folder: string, r: BlobRead): Result<Value, BlobError> {
     if r.from > size {
         return Err(BlobError.PastEnd);
     }
-    let bytes = piece(folder, hash, r.from, r.len)?;
+    let bytes = piece(data, folder, hash, r.from, r.len)?;
     Ok(
         Value.Map([
             entry("bytes", Value.Bytes(bytes)),
@@ -435,16 +457,16 @@ fun cells(params: Value[]): Result<sqlite.Value[], string> {
     let mut out: sqlite.Value[] = [];
     for p of params {
         out.push(match p {
-            Unsigned(_) | Negative(_) => match p.as_i64() {
-                Some(n) => sqlite.Value.Integer(n),
-                None => {
+            .Unsigned(_) | .Negative(_) => match p.as_i64() {
+                .Some(n) => sqlite.Value.Integer(n),
+                .None => {
                     return Err("This app's number is too large for its data");
                 }
             },
-            Float(x) => sqlite.Value.Real(x),
-            Bool(b) => sqlite.Value.Integer(if b { 1 } else { 0 }),
-            Text(s) => sqlite.Value.Text(s),
-            Bytes(b) => sqlite.Value.Bytes(b),
+            .Float(x) => sqlite.Value.Real(x),
+            .Bool(b) => sqlite.Value.Integer(if b { 1 } else { 0 }),
+            .Text(s) => sqlite.Value.Text(s),
+            .Bytes(b) => sqlite.Value.Bytes(b),
             _ => sqlite.Value.Null,
         });
     }
@@ -453,24 +475,24 @@ fun cells(params: Value[]): Result<sqlite.Value[], string> {
 
 /** SQLite's value as the app's. */
 fun value_of(c: sqlite.Value): Value = match c {
-    Integer(n) => Value.int(n),
-    Real(x) => Value.Float(x),
-    Text(s) => Value.Text(s),
-    Bytes(b) => Value.Bytes(b),
-    Null => Value.Null,
+    .Integer(n) => Value.int(n),
+    .Real(x) => Value.Float(x),
+    .Text(s) => Value.Text(s),
+    .Bytes(b) => Value.Bytes(b),
+    .Null => Value.Null,
 };
 
 /** About how many bytes a value takes in an answer. */
 fun size(c: sqlite.Value): i64 = match c {
-    Text(s) => s.len + 9,
-    Bytes(b) => b.len + 9,
+    .Text(s) => s.len + 9,
+    .Bytes(b) => b.len + 9,
     _ => 9,
 };
 
 /** The first column of a one-row answer, as a number; 0 otherwise. */
 fun number(r: Result<sqlite.Rows, SqliteError>): i64 = match r {
-    Ok(rows) if rows.values.len > 0 => match rows.values[0][0] {
-        Integer(n) => n,
+    .Ok(rows) if rows.values.len > 0 => match rows.values[0][0] {
+        .Integer(n) => n,
         _ => 0,
     },
     _ => 0,
@@ -478,11 +500,11 @@ fun number(r: Result<sqlite.Rows, SqliteError>): i64 = match r {
 
 /** The sentence an app gets for a failure. */
 fun sentence(e: SqliteError): string = match e.kind {
-    Full => "This app has no room left (100 MB)",
-    Interrupted => "This app's query took longer than a second",
-    Denied => "This app's SQL asked for something apps can't do",
-    TooBig => "This app's SQL or a value is too long",
-    Busy => "This app's data is busy; try again",
+    .Full => "This app has no room left (100 MB)",
+    .Interrupted => "This app's query took longer than a second",
+    .Denied => "This app's SQL asked for something apps can't do",
+    .TooBig => "This app's SQL or a value is too long",
+    .Busy => "This app's data is busy; try again",
     // Anything else is a mistake in the app's own SQL, so SQLite's words
     // help its developer.
     _ => e.message,

@@ -1,7 +1,8 @@
 /**
  * Helpers for tests of two apps at one address: Alice's
  * Counting at a local site, the site handed to a new key, and Bob's app
- * opened beside hers. Holds no tests itself.
+ * opened beside hers. The caller serves the site (`sites.with_site`). Holds
+ * no tests itself.
  */
 import rapidkoi.ui.layout { view };
 import rapidkoi.window.actions { Msg };
@@ -9,8 +10,7 @@ import rapidkoi.window.window { Model };
 import rapidkoi.window.tabs { AppPage, Cached };
 import rapidkoi.commands.publish { make_key, publish_site };
 import kivuli.testing { click };
-import std.fs;
-import sites { clean, folder, started, step, site, served, done };
+import sites { Lab, desk_of, emptied, folder, started, step };
 
 /** The tab running app `name`. */
 fun tab_of(m: Model, name: string): AppPage = m.tabs.iter().find(
@@ -35,43 +35,38 @@ fun added(m: Model, n: i64): Model {
     at
 }
 
-/** The site in `dir` signed from now on by a new key, Alice's kept beside it as `{dir}.alice`. */
-fun handed_over(dir: string) {
-    fs.rename("{dir}.key", "{dir}.alice").unwrap();
-    clean("{dir}/site");
-    make_key(dir).unwrap();
-    publish_site(dir).unwrap();
+/**
+ * The site for PORT signed from now on by a new key, Alice's kept beside it
+ * as `site-PORT.alice`. The site's folder stays, since it is being served.
+ */
+fun handed_over(l: Lab, port: i64) {
+    l.dir.rename("site-{port}.key", "site-{port}.alice").unwrap();
+    emptied(l.dir, "site-{port}/site");
+    make_key(desk_of(l), "{l.at}/site-{port}").unwrap();
+    publish_site(desk_of(l), "{l.at}/site-{port}").unwrap();
 }
 
 /**
- * Opens Counting at localhost:`port` twice, the second time from its kept
- * copy, and counts to 1; then hands the site to a new key and checks for
- * updates, which finds the move. Gives the model and the site's folder.
+ * Opens Counting at localhost:`port`, served by the caller, twice, the
+ * second time from its kept copy, and counts to 1; then hands the site to a
+ * new key and checks for updates, which finds the move.
  */
-fun moved_on(port: i64, name: string): (Model, string) {
-    let dir = site(port, "1.0.0");
-    served(dir, port);
-    let s = folder(name);
-    started(s, ["./main", "rapidkoi://localhost:{port}"]);
-    let m = added(started(s, ["./main", "rapidkoi://localhost:{port}"]), 1);
-    handed_over(dir);
-    (step(m, Msg.CheckForUpdates(0)), dir)
-}
-
-/** Removes the test's data folder, its site and both keys. */
-fun finish(m: Model, dir: string) {
-    done(m.store.unwrap(), dir);
-    clean("{dir}.alice");
+fun moved_on(l: Lab, port: i64, name: string): Model {
+    let s = folder(l, name);
+    started(l, s, ["./main", "rapidkoi://localhost:{port}"]);
+    let m = added(started(l, s, ["./main", "rapidkoi://localhost:{port}"]), 1);
+    handed_over(l, port);
+    step(m, Msg.CheckForUpdates(0))
 }
 
 /** Both apps open: Alice's Counting (back from its recent place) and "Bob's Notes", Bob's in front. */
-fun both(port: i64, name: string): (Model, string) {
-    let (m, dir) = moved_on(port, name);
+fun both(l: Lab, port: i64, name: string): Model {
+    let m = moved_on(l, port, name);
     let named = step(step(m, Msg.SeparateMoved), Msg.NameSeparate("Bob's Notes"));
     // Bob's app opens in place of Alice's; her app's recent place brings it back beside it.
     let bobs = step(named, Msg.ConfirmSeparate);
     let back = step(bobs, back_to(bobs, "Counting"));
-    (on(back, "Bob's Notes"), dir)
+    on(back, "Bob's Notes")
 }
 
 /** The first key of the app the page runs; `None` when it is unsigned. */
