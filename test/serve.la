@@ -1,10 +1,10 @@
 // The development server, without a network: what its handler answers,
-// and how the command checks its arguments. Writes only under test/tmp/.
+// and how the command checks its arguments. Each test writes only in its own
+// folder.
 import rapidkoi.commands.serve { BUNDLE_PATH, handle, prepare };
-import support { png };
+import support { png, TestFs };
 import rapidkoi.bundles.bundle { Bundle, Manifest, write };
-import std.http { Request };
-import std.fs;
+import std.http { Request, Response };
 
 fun request(method: string, path: string): Request = Request {
     method: method,
@@ -15,9 +15,9 @@ fun request(method: string, path: string): Request = Request {
     peer: "127.0.0.1:40000",
 };
 
-/** Writes a valid bundle of `version` to `test/tmp/{tag}.rkb`. */
-fun bundle_file(tag: string, version: string): string {
-    let p = "test/tmp/{tag}.rkb";
+/** Writes a valid bundle of `version` to `{tag}.rkb` in the test's folder. */
+fun bundle_file(dir: Dir, tag: string, version: string): string {
+    let p = "{tag}.rkb";
     let m = Manifest {
         contract: 11,
         name: "Served",
@@ -32,7 +32,7 @@ fun bundle_file(tag: string, version: string): string {
         primary_color: None,
         widgets: [],
     };
-    write_bytes(
+    dir.write_bytes(
         p,
         write(Bundle {
             manifest: m,
@@ -43,91 +43,105 @@ fun bundle_file(tag: string, version: string): string {
     p
 }
 
+/** What serving the bundle `file` in the test's folder answers. */
+fun bundle_answer(dir: Dir, file: string, method: string, path: string): Response = handle(
+    TestFs { root: dir },
+    None,
+    file,
+    8000,
+    request(method, path),
+);
+
+/** The port `prepare` settles on, or why not. */
+fun port_of(dir: Dir, args: string[]): Result<i64, string> = prepare(
+    TestFs { root: dir },
+    args,
+).map(fun(p: (string, i64, Option<Dir>)) = p.1);
+
 @test
-fun the_bundle_route_serves_the_current_file() {
-    let file = bundle_file("serve-current", "1.0.0");
-    let first = handle(file, 8000, request("GET", BUNDLE_PATH));
+fun the_bundle_route_serves_the_current_file(dir: Dir) {
+    let file = bundle_file(dir, "serve-current", "1.0.0");
+    let first = bundle_answer(dir, file, "GET", BUNDLE_PATH);
     assert_eq(first.status, 200);
-    assert_eq(first.body, read_bytes(file).unwrap());
+    assert_eq(first.body, dir.read_bytes(file).unwrap());
     assert_eq(first.header("content-type"), Some("application/vnd.rapidkoi.bundle"));
     // After a repack the next request gets the new bytes, with no restart.
-    bundle_file("serve-current", "1.1.0");
-    assert_eq(handle(file, 8000, request("GET", BUNDLE_PATH)).body, read_bytes(file).unwrap());
-    fs.remove_file(file).unwrap();
+    bundle_file(dir, "serve-current", "1.1.0");
+    assert_eq(bundle_answer(dir, file, "GET", BUNDLE_PATH).body, dir.read_bytes(file).unwrap());
 }
 
 @test
-fun other_requests() {
-    let file = bundle_file("serve-other", "1.0.0");
-    let root = handle(file, 8000, request("GET", "/"));
+fun other_requests(dir: Dir) {
+    let file = bundle_file(dir, "serve-other", "1.0.0");
+    let root = bundle_answer(dir, file, "GET", "/");
     assert_eq(
         (root.status, root.text()),
         (200, Ok("Rapidkoi development server: open rapidkoi://localhost:8000")),
     );
-    assert_eq(handle(file, 8000, request("GET", "/etc/passwd")).status, 404);
-    assert_eq(handle(file, 8000, request("GET", "/.well-known/rapidkoi/../../x")).status, 404);
-    assert_eq(handle(file, 8000, request("POST", BUNDLE_PATH)).status, 405);
-    fs.remove_file(file).unwrap();
+    assert_eq(bundle_answer(dir, file, "GET", "/etc/passwd").status, 404);
+    assert_eq(bundle_answer(dir, file, "GET", "/.well-known/rapidkoi/../../x").status, 404);
+    assert_eq(bundle_answer(dir, file, "POST", BUNDLE_PATH).status, 405);
 }
 
 @test
-fun a_bundle_broken_by_a_repack_is_a_500() {
-    let file = "test/tmp/serve-broken.rkb";
-    write_bytes(file, [1, 2, 3]).unwrap();
-    let r = handle(file, 8000, request("GET", BUNDLE_PATH));
+fun a_bundle_broken_by_a_repack_is_a_500(dir: Dir) {
+    let file = "serve-broken.rkb";
+    dir.write_bytes(file, [1, 2, 3]).unwrap();
+    let r = bundle_answer(dir, file, "GET", BUNDLE_PATH);
     assert_eq(r.status, 500);
     assert_eq(r.text().unwrap().starts_with("This file isn't a Rapidkoi bundle"), true);
-    fs.remove_file(file).unwrap();
 }
 
 @test
-fun the_command_checks_its_arguments() {
-    let file = bundle_file("serve-args", "1.0.0");
-    assert_eq(prepare([file]).map(fun(p: (string, i64)) = p.1), Ok(8000));
-    assert_eq(prepare([file, "--port", "9001"]).map(fun(p: (string, i64)) = p.1), Ok(9001));
-    assert_eq(prepare([]), Err("no bundle given: rapidkoi serve BUNDLE.rkb [--port N]"));
-    assert_eq(prepare([file, "--port", "0"]), Err("--port takes a number from 1 to 65535"));
-    assert_eq(prepare([file, "--port"]), Err("--port needs a value"));
-    assert_eq(prepare([file, "--colour", "red"]), Err("unknown flag --colour"));
-    assert_eq(prepare(["test/tmp/none.rkb"]).is_err(), true);
-    write_bytes("test/tmp/serve-bad.rkb", [9]).unwrap();
+fun the_command_checks_its_arguments(dir: Dir) {
+    let file = bundle_file(dir, "serve-args", "1.0.0");
+    assert_eq(port_of(dir, [file]), Ok(8000));
+    assert_eq(port_of(dir, [file, "--port", "9001"]), Ok(9001));
+    assert_eq(port_of(dir, []), Err("no bundle given: rapidkoi serve BUNDLE.rkb [--port N]"));
+    assert_eq(port_of(dir, [file, "--port", "0"]), Err("--port takes a number from 1 to 65535"));
+    assert_eq(port_of(dir, [file, "--port"]), Err("--port needs a value"));
+    assert_eq(port_of(dir, [file, "--colour", "red"]), Err("unknown flag --colour"));
+    assert_eq(port_of(dir, ["none.rkb"]).is_err(), true);
+    dir.write_bytes("serve-bad.rkb", [9]).unwrap();
     assert_eq(
-        prepare(["test/tmp/serve-bad.rkb"]).map_err(
+        port_of(dir, ["serve-bad.rkb"]).map_err(
             fun(e: string) = e.starts_with("This file isn't a Rapidkoi bundle"),
         ),
         Err(true),
     );
-    fs.remove_file(file).unwrap();
-    fs.remove_file("test/tmp/serve-bad.rkb").unwrap();
 }
 
-/** A fake site folder: a key, an index and one build, as files. */
-fun site_dir(tag: string): (string, string) {
-    let dir = "test/tmp/serve-{tag}";
-    let root = "{dir}/.well-known/rapidkoi";
-    fs.make_dirs("{root}/builds").unwrap();
-    write_bytes("{root}/key", [1]).unwrap();
-    write_bytes("{root}/index", [2]).unwrap();
+/** A fake site folder in the test's folder: a key, an index and one build, as files. */
+fun site_dir(dir: Dir, tag: string): (string, string) {
+    let site = "serve-{tag}";
+    let root = "{site}/.well-known/rapidkoi";
+    dir.make_dirs("{root}/builds").unwrap();
+    dir.write_bytes("{root}/key", [1]).unwrap();
+    dir.write_bytes("{root}/index", [2]).unwrap();
     let build = "builds/{times("ab", 32)}.rkb";
-    write_bytes("{root}/{build}", [3]).unwrap();
-    (dir, build)
+    dir.write_bytes("{root}/{build}", [3]).unwrap();
+    (site, build)
 }
 
-fun remove_site(dir: string, build: string) {
-    let root = "{dir}/.well-known/rapidkoi";
-    for f of ["key", "index", build] {
-        fs.remove_file("{root}/{f}").unwrap();
-    }
-    for d of ["{root}/builds", root, "{dir}/.well-known", dir] {
-        fs.remove_dir(d).unwrap();
-    }
-}
+/** What serving the site at `site` in the test's folder answers. */
+fun site_answer(dir: Dir, site: string, method: string, path: string): Response = handle(
+    TestFs { root: dir },
+    Some(dir.dir(site).unwrap()),
+    site,
+    8000,
+    request(method, path),
+);
 
 @test
-fun a_site_serves_its_key_index_and_builds() {
-    let (dir, build) = site_dir("site");
-    assert_eq(prepare([dir]), Ok((dir, 8000)));
-    let get = fun(path: string) = handle(dir, 8000, request("GET", path));
+fun a_site_serves_its_key_index_and_builds(dir: Dir) {
+    let (site, build) = site_dir(dir, "site");
+    assert_eq(
+        prepare(TestFs { root: dir }, [site]).map(
+            fun(p: (string, i64, Option<Dir>)) = (p.0, p.1, p.2.is_some()),
+        ),
+        Ok((site, 8000, true)),
+    );
+    let get = fun(path: string) = site_answer(dir, site, "GET", path);
     assert_eq(get("/.well-known/rapidkoi/key").body, [1]);
     assert_eq(get("/.well-known/rapidkoi/index").body, [2]);
     assert_eq(get("/.well-known/rapidkoi/{build}").body, [3]);
@@ -144,18 +158,16 @@ fun a_site_serves_its_key_index_and_builds() {
     assert_eq(get("/.well-known/rapidkoi/app.rkb").status, 404);
     assert_eq(get("/.well-known/rapidkoi/builds/").status, 404);
     assert_eq(get("/x/.well-known/rapidkoi/key").status, 404);
-    assert_eq(handle(dir, 8000, request("POST", "/.well-known/rapidkoi/key")).status, 405);
-    remove_site(dir, build);
+    assert_eq(site_answer(dir, site, "POST", "/.well-known/rapidkoi/key").status, 405);
 }
 
 @test
-fun a_folder_must_be_a_published_site() {
-    fs.make_dirs("test/tmp/serve-empty").unwrap();
+fun a_folder_must_be_a_published_site(dir: Dir) {
+    dir.make_dirs("serve-empty").unwrap();
     assert_eq(
-        prepare(["test/tmp/serve-empty"]),
-        Err("test/tmp/serve-empty isn't a published site: run rapidkoi publish first"),
+        port_of(dir, ["serve-empty"]),
+        Err("serve-empty isn't a published site: run rapidkoi publish first"),
     );
-    fs.remove_dir("test/tmp/serve-empty").unwrap();
 }
 
 fun times(s: string, n: i64): string {
@@ -167,17 +179,15 @@ fun times(s: string, n: i64): string {
 }
 
 @test
-fun a_site_answers_every_other_path_with_its_landing_page() {
+fun a_site_answers_every_other_path_with_its_landing_page(dir: Dir) {
     // Every link to the app lands somewhere when opened in a browser.
-    let (dir, build) = site_dir("site-landing");
-    write_file("{dir}/index.html", "<!doctype html><title>Notes</title>").unwrap();
+    let (site, _) = site_dir(dir, "site-landing");
+    dir.write_file("{site}/index.html", "<!doctype html><title>Notes</title>").unwrap();
     for path of ["/", "/@1.0.0", "/anything/else"] {
-        let r = handle(dir, 8000, request("GET", path));
+        let r = site_answer(dir, site, "GET", path);
         assert_eq((r.status, r.text()), (200, Ok("<!doctype html><title>Notes</title>")));
         assert_eq(r.header("content-type"), Some("text/html; charset=utf-8"));
     }
     // Rapidkoi's own files are still only its own.
-    assert_eq(handle(dir, 8000, request("GET", "/.well-known/rapidkoi/other")).status, 404);
-    fs.remove_file("{dir}/index.html").unwrap();
-    remove_site(dir, build);
+    assert_eq(site_answer(dir, site, "GET", "/.well-known/rapidkoi/other").status, 404);
 }

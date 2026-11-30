@@ -1,41 +1,41 @@
 // Signing in to an app's own server, end to end: a local test server checks
 // a sign-in as an app's server should (a fresh, single-use challenge, and the
 // signature checked against the server's own host), and Rapidkoi's real
-// signing answers it. Writes only under test/tmp/.
+// signing answers it. Writes only in the test's own folder.
 import rapidkoi.net.requests { send };
 import rapidkoi.net.network { Request, Reply };
 import rapidkoi.net.dialing { Network };
 import rapidkoi.people.identity { master, public_key, sign_in, sign_in_message };
-import rapidkoi.data.store { Store, store_at };
 import cbor { Value, Entry, Limits, decode, encode };
-import std.crypto { ed25519_verify, random_bytes, equal };
+import std.crypto { ed25519_verify, equal };
 import std.http { Request as Incoming, Response };
-import std.fs;
 import std.task { sleep };
+import support { store_of, reached };
 
 /** The server's own host, as the app's address shows it. */
 const HOST: string = "localhost:18921";
 
-fun clean(path: string) {
-    if fs.is_dir(path) {
-        for name of fs.list_dir(path).unwrap() {
-            clean("{path}/{name}");
-        }
-        fs.remove_dir(path).unwrap();
-    } else if fs.exists(path) {
-        fs.remove_file(path).unwrap();
+/** The challenges a server issued and not yet used, shared by its connections. */
+actor Challenges {
+    issued: u8[][],
+
+    fun issue(mut self, c: u8[]) {
+        self.issued.push(c);
+    }
+
+    /** Uses up `c`: whether it was issued and not used before. */
+    fun take(mut self, c: u8[]): bool {
+        let known = self.issued.any(fun(x: u8[]) = equal(x, c));
+        self.issued = self.issued.filter(fun(x: u8[]) = !equal(x, c));
+        known
     }
 }
 
 /** What an app's server does: issue challenges, then accept one proof per challenge. */
-fun server(r: Incoming, issued: Ref<u8[][]>): Response {
+fun server(r: Incoming, issued: Challenges, entropy: Entropy): Response {
     if r.method == "GET" && r.path == "/rapidkoi/challenge" {
-        let c = random_bytes(32).unwrap();
-        issued.update(fun(xs: u8[][]) {
-            let mut more = xs;
-            more.push(c);
-            more
-        });
+        let c = entropy.bytes(32);
+        issued.issue(c);
         return http.bytes(200, c);
     }
     if r.method == "POST" && r.path == "/rapidkoi/sign-in" {
@@ -61,11 +61,9 @@ fun server(r: Incoming, issued: Ref<u8[][]>): Response {
         };
         // Only a challenge this server issued, and only once, so a proof
         // can't be replayed.
-        let known = issued.get().any(fun(x: u8[]) = equal(x, challenge));
-        if !known {
+        if !issued.take(challenge) {
             return http.text(401, "unknown or used challenge");
         }
-        issued.update(fun(xs: u8[][]) = xs.filter(fun(x: u8[]) = !equal(x, challenge)));
         // The signature covers the server's own host, so one made for another
         // site fails here.
         if !ed25519_verify(key, sign_in_message(HOST, challenge), signature) {
@@ -76,11 +74,9 @@ fun server(r: Incoming, issued: Ref<u8[][]>): Response {
     http.text(404, "")
 }
 
-fun plain(): Network = Network { ca_file: None, hosts: [] };
-
-fun challenge(): u8[] = match send(
+fun challenge(plain: Network): u8[] = match send(
     Request { method: "GET", url: "http://{HOST}/rapidkoi/challenge", headers: [], body: [] },
-    plain(),
+    plain,
     5000,
     1024,
 ) {
@@ -88,7 +84,7 @@ fun challenge(): u8[] = match send(
     _ => panic("no challenge"),
 };
 
-fun post(key: u8[], c: u8[], signature: u8[]): i64 {
+fun post(plain: Network, key: u8[], c: u8[], signature: u8[]): i64 {
     let body = encode(
         Value.Map([
             Entry { key: Value.Text("key"), value: Value.Bytes(key) },
@@ -102,33 +98,43 @@ fun post(key: u8[], c: u8[], signature: u8[]): i64 {
         headers: [("content-type", "application/cbor")],
         body: body,
     };
-    match send(r, plain(), 5000, 1024) {
+    match send(r, plain, 5000, 1024) {
         .Got(status, _, _) => status,
         .Failed(why) => panic(why),
     }
 }
 
 @test
-fun a_server_checks_a_sign_in_as_the_doc_says() {
-    let issued: Ref<u8[][]> = Ref.new([]);
-    spawn http.serve("127.0.0.1:18921", fun(r: Incoming) = server(r, issued));
-    sleep(100);
-    let dir = "test/tmp/signin";
-    clean(dir);
-    let mm = master(store_at(dir)).unwrap();
-    let origin: u8[] = [3; 32];
-    let key = public_key(mm, HOST, origin, 0).unwrap();
-    // The three steps: a challenge, Rapidkoi's signature, the proof.
-    let c = challenge();
-    let signature = sign_in(mm, HOST, origin, 0, c).unwrap();
-    assert_eq(post(key, c, signature), 200);
-    // The same proof sent again is refused.
-    assert_eq(post(key, c, signature), 401);
-    // A proof signed for another site is refused.
-    let other = challenge();
-    assert_eq(post(key, other, sign_in(mm, "notes.acme.com", origin, 0, other).unwrap()), 401);
-    // A challenge the server never issued is refused.
-    let made_up: u8[] = [7; 32];
-    assert_eq(post(key, made_up, sign_in(mm, HOST, origin, 0, made_up).unwrap()), 401);
-    clean(dir);
+fun a_server_checks_a_sign_in_as_the_doc_says(dir: Dir, net: Net, clock: Clock, entropy: Entropy) {
+    let plain = reached(net, clock);
+    let r = scope s {
+        let issued = s.spawn(Challenges { issued: [] });
+        let running = s.spawn(http.serve(
+            net,
+            "127.0.0.1:18921",
+            fun(q: Incoming) = server(q, issued, entropy),
+        ));
+        sleep(100);
+        let mm = master(store_of(dir), entropy).unwrap();
+        let origin: u8[] = [3; 32];
+        let key = public_key(mm, HOST, origin, 0).unwrap();
+        // The three steps: a challenge, Rapidkoi's signature, the proof.
+        let c = challenge(plain);
+        let signature = sign_in(mm, HOST, origin, 0, c).unwrap();
+        assert_eq(post(plain, key, c, signature), 200);
+        // The same proof sent again is refused.
+        assert_eq(post(plain, key, c, signature), 401);
+        // A proof signed for another site is refused.
+        let other = challenge(plain);
+        assert_eq(
+            post(plain, key, other, sign_in(mm, "notes.acme.com", origin, 0, other).unwrap()),
+            401,
+        );
+        // A challenge the server never issued is refused.
+        let made_up: u8[] = [7; 32];
+        assert_eq(post(plain, key, made_up, sign_in(mm, HOST, origin, 0, made_up).unwrap()), 401);
+        running.cancel("done");
+        issued.stop();
+    };
+    r.unwrap();
 }

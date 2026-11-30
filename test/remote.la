@@ -1,59 +1,46 @@
 // Opening over HTTPS end to end, offline: a signed site served with TLS on
 // 127.0.0.1 as https://localhost:PORT, with a test certificate authority.
 // Remote host names can't be reached offline; localhost over TLS runs the
-// same HTTPS path. Writes only under test/tmp/.
+// same HTTPS path. Writes only in the test's own folder.
 import rapidkoi.shell { start, update };
 import rapidkoi.ui.layout { view };
 import rapidkoi.window.window { with_network, page_of, Model };
 import rapidkoi.ui.frame { marker_note, file_of };
-import rapidkoi.net.dialing { Network };
 import rapidkoi.window.actions { Msg };
-import rapidkoi.data.store { store_at };
 import rapidkoi.data.remembered { read_trust };
 import rapidkoi.commands.publish { make_key, publish_site };
 import rapidkoi.commands.serve { handle };
 import kivuli.testing { click, texts };
 import std.http { Request };
-import std.env;
-import std.fs;
 import std.task { sleep };
-import std.time;
-import support { settle, write_icon };
+import support { settle, write_icon, world_in, trusting, TestFs, LOCALHOST_PEM, LOCALHOST_KEY };
+import sites { Lab, lab, desk_of, folder };
 
-const TLS: string = "test/fixtures/tls";
-
-fun clean(path: string) {
-    if fs.is_dir(path) {
-        for name of fs.list_dir(path).unwrap() {
-            clean("{path}/{name}");
-        }
-        fs.remove_dir(path).unwrap();
-    } else if fs.exists(path) {
-        fs.remove_file(path).unwrap();
-    }
+/** Publishes Notes for localhost:PORT as `remote-{port}` in the test's folder. */
+fun tls_site(l: Lab, port: i64) {
+    let name = "remote-{port}";
+    l.dir.make_dirs(name).unwrap();
+    l.dir.write_bytes("{name}/m.wasm", [0, 97, 115, 109, 1, 0, 0, 0]).unwrap();
+    write_icon(l.dir, name);
+    l.dir.write_file(
+        "{name}/rapidkoi.toml",
+        "[app]\nname = \"Notes\"\nversion = \"1.0.0\"\nhost = \"localhost:{port}\"\nmodule = \"m.wasm\"\nicon = \"icon.png\"\n[publish]\nkey = \"{l.at}/{name}.key\"\n",
+    ).unwrap();
+    make_key(desk_of(l), "{l.at}/{name}").unwrap();
+    publish_site(desk_of(l), "{l.at}/{name}").unwrap();
 }
 
-fun tls_site(port: i64): string {
-    let dir = "{env.current_dir().unwrap()}/test/tmp/remote-{port}";
-    clean(dir);
-    clean("{dir}.key");
-    fs.make_dirs(dir).unwrap();
-    write_bytes("{dir}/m.wasm", [0, 97, 115, 109, 1, 0, 0, 0]).unwrap();
-    write_icon(dir);
-    write_file(
-        "{dir}/rapidkoi.toml",
-        "[app]\nname = \"Notes\"\nversion = \"1.0.0\"\nhost = \"localhost:{port}\"\nmodule = \"m.wasm\"\nicon = \"icon.png\"\n[publish]\nkey = \"{dir}.key\"\n",
-    ).unwrap();
-    make_key(dir).unwrap();
-    publish_site(dir).unwrap();
-    spawn http.serve_tls(
+/** Serves the site for PORT over TLS until cancelled: run it in a scope with `spawn`. */
+fun serving_tls(l: Lab, port: i64): Result<(), string> {
+    let site = l.dir.dir("remote-{port}/site").unwrap();
+    let fs = TestFs { root: l.dir };
+    http.serve_tls(
+        l.net,
         "127.0.0.1:{port}",
-        "{TLS}/localhost.pem",
-        "{TLS}/localhost.key",
-        fun(r: Request) = handle("{dir}/site", port, r),
-    );
-    sleep(150);
-    dir
+        LOCALHOST_PEM,
+        LOCALHOST_KEY,
+        fun(r: Request) = handle(fs, Some(site), "remote-{port}/site", port, r),
+    )
 }
 
 /** Types an address and presses Go, running the load to its end. */
@@ -67,38 +54,51 @@ fun shows(m: Model, s: string): bool = texts(view(m)).any(
 );
 
 @test
-fun a_tls_site_opens_verified_and_its_first_use_is_saved() {
-    let dir = tls_site(18791);
-    let s = store_at("test/tmp/remote-store");
-    clean(s.dir);
-    let before = time.now_ms();
-    let (home, _) = start(["./main"], Some(s));
-    let m = go(
-        with_network(home, Network { ca_file: Some("{TLS}/ca.pem"), hosts: [] }),
-        "https://localhost:18791",
-    );
-    assert_eq(
-        match page_of(m) {
-            .App(p) => marker_note(p, file_of(p.path)),
-            Home => "",
-        },
-        "localhost:18791 · verified (development)",
-    );
-    let saved = read_trust(read_bytes("{s.dir}/trust").unwrap()).unwrap();
-    assert_eq((saved.len, saved[0].host, saved[0].since >= before), (1, "localhost:18791", true));
-    clean(dir);
-    clean("{dir}.key");
-    clean(s.dir);
+fun a_tls_site_opens_verified_and_its_first_use_is_saved(
+    dir: Dir,
+    net: Net,
+    clock: Clock,
+    entropy: Entropy,
+) {
+    let l = lab(dir, net, clock, entropy);
+    tls_site(l, 18791);
+    let r = scope sc {
+        let server = sc.spawn(serving_tls(l, 18791));
+        sleep(150);
+        let s = folder(l, "remote-store");
+        let (home, _) = start(["./main"], world_in(dir, net, clock, entropy), Some(s));
+        let m = go(with_network(home, trusting(net, clock)), "https://localhost:18791");
+        assert_eq(
+            match page_of(m) {
+                .App(p) => marker_note(p, file_of(p.path)),
+                .Home => "",
+            },
+            "localhost:18791 · verified (development)",
+        );
+        let saved = read_trust(s.dir.read_bytes("trust").unwrap()).unwrap();
+        // A first use is trusted from now, by the window's clock.
+        assert_eq(
+            (saved.len, saved[0].host, saved[0].since),
+            (1, "localhost:18791", clock.now_ms()),
+        );
+        server.cancel("done");
+    };
+    r.unwrap();
 }
 
 @test
-fun the_window_itself_trusts_no_extra_ca() {
-    let dir = tls_site(18792);
-    // Without `with_network` the window has the network Rapidkoi really runs
-    // with, which trusts no extra certificate authority.
-    let (home, _) = start(["./main"], None);
-    let m = go(home, "https://localhost:18792");
-    assert_eq(shows(m, "localhost:18792's certificate couldn't be verified: "), true);
-    clean(dir);
-    clean("{dir}.key");
+fun the_window_itself_trusts_no_extra_ca(dir: Dir, net: Net, clock: Clock, entropy: Entropy) {
+    let l = lab(dir, net, clock, entropy);
+    tls_site(l, 18792);
+    let r = scope sc {
+        let server = sc.spawn(serving_tls(l, 18792));
+        sleep(150);
+        // Without `with_network` the window has the network Rapidkoi really
+        // runs with, which trusts no extra certificate authority.
+        let (home, _) = start(["./main"], world_in(dir, net, clock, entropy), None);
+        let m = go(home, "https://localhost:18792");
+        assert_eq(shows(m, "localhost:18792's certificate couldn't be verified: "), true);
+        server.cancel("done");
+    };
+    r.unwrap();
 }

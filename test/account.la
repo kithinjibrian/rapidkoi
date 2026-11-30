@@ -1,8 +1,10 @@
 // An app's account: who you are to it, Sign in, your name, and Forget,
 // after which the app sees someone new when reopened. Checked on the model
-// through `account_of`, not on the drawn pages. Writes only under test/tmp/.
+// through `account_of`, not on the drawn pages. Each test writes only in its
+// own folder.
 import rapidkoi.shell { update };
 import rapidkoi.window.window { Model, with_pages };
+import rapidkoi.window.world { World };
 import rapidkoi.people.account { Account, account_of };
 import rapidkoi.data.restoring { restore };
 import rapidkoi.window.actions { Msg, PanelPage, Confirm, NameScope, NamePart };
@@ -11,31 +13,16 @@ import rapidkoi.trust.verify { Trust, Standing };
 import rapidkoi.people.people { person, with_looks, looks_of };
 import rapidkoi.people.identity { master, public_key, user_label };
 import rapidkoi.guest.events { Happened, event_for };
-import rapidkoi.data.store { Store, store_at, save };
+import rapidkoi.data.store { store_in, Store, store_at, save };
 import cbor { Value, Entry, encode };
-import std.fs;
-import rapidkoi.data.databases { path_for };
+import rapidkoi.data.databases { name_for, file_of };
 import wasmtime { Engine, Module };
-import support { echo_init, t, kv, echo, event_in, stand_in };
+import support { echo_init, t, kv, echo, event_in, stand_in, store_of };
 
 const HOST: string = "notes.acme.com";
 
-fun clean(path: string) {
-    if fs.is_dir(path) {
-        for name of fs.list_dir(path).unwrap() {
-            clean("{path}/{name}");
-        }
-        fs.remove_dir(path).unwrap();
-    } else if fs.exists(path) {
-        fs.remove_file(path).unwrap();
-    }
-}
-
-fun folder(name: string): Store {
-    let dir = "test/tmp/account-{name}";
-    clean(dir);
-    store_at(dir)
-}
+/** The test's own folder as Rapidkoi's data folder. */
+fun folder(dir: Dir, name: string): Store = store_of(dir);
 
 fun asking(): u8[] = encode(
     Value.Map([
@@ -58,7 +45,7 @@ fun trust(): Trust = Trust {
 };
 
 /** Notes, signed and asking for its key at init, in a window on `s`, its Name page open. */
-fun notes(s: Store): Model {
+fun notes(entropy: Entropy, s: Store): Model {
     let engine = Engine.new();
     let p = AppPage {
         trust: Some(trust()),
@@ -69,7 +56,10 @@ fun notes(s: Store): Model {
             Module.from_text(engine, echo_init(asking())).unwrap(),
         ),
     };
-    let (m, _) = update(restore(with_pages(stand_in(), engine, [p]), s), Msg.TogglePanel);
+    let (m, _) = update(
+        restore(with_pages(World { entropy: entropy, ..stand_in() }, engine, [p]), s),
+        Msg.TogglePanel,
+    );
     step(m, Msg.PanelGo(PanelPage.Name))
 }
 
@@ -81,8 +71,8 @@ fun step(m: Model, msg: Msg): Model {
 /** Who you are to the first tab's app, as the Key and Name pages show it. */
 fun facts(m: Model): Account = account_of(m, m.tabs[0].page);
 
-fun key(s: Store, generation: i64): u8[] = public_key(
-    master(s).unwrap(),
+fun key(entropy: Entropy, s: Store, generation: i64): u8[] = public_key(
+    master(s, entropy).unwrap(),
     HOST,
     [3; 32],
     generation,
@@ -92,56 +82,52 @@ fun key(s: Store, generation: i64): u8[] = public_key(
 fun answer(msg: Value, value: Value): u8[] = event_for(Happened.Answer(msg, value));
 
 @test
-fun it_says_who_you_are_to_this_app() {
-    let s = folder("who");
+fun it_says_who_you_are_to_this_app(entropy: Entropy, dir: Dir) {
+    let s = folder(dir, "who");
     // One more message lets the app's init ask; then the page shows its key's label.
-    let m = step(notes(s), Msg.PanelGo(PanelPage.Name));
-    assert_eq(facts(m).label, Some(user_label(key(s, 0))));
-    clean(s.dir);
+    let m = step(notes(entropy, s), Msg.PanelGo(PanelPage.Name));
+    assert_eq(facts(m).label, Some(user_label(key(entropy, s, 0))));
 }
 
 @test
-fun the_sign_in_switch() {
-    let s = folder("out");
-    let m = notes(s);
+fun the_sign_in_switch(entropy: Entropy, dir: Dir) {
+    let s = folder(dir, "out");
+    let m = notes(entropy, s);
     let off = step(m, Msg.SetSignIn(false));
     assert_eq(person(off.people, HOST, [3; 32]).signs_in, false);
     assert_eq(person(step(off, Msg.SetSignIn(true)).people, HOST, [3; 32]).signs_in, true);
-    clean(s.dir);
 }
 
 @test
-fun a_forgotten_app_sees_someone_new_every_time() {
-    let s = folder("forget");
+fun a_forgotten_app_sees_someone_new_every_time(entropy: Entropy, dir: Dir) {
+    let s = folder(dir, "forget");
     // Its init asked for a key and got the first one.
-    let m = notes(s);
+    let m = notes(entropy, s);
     assert_eq(
         state_of(m.tabs[0].page).map(event_in),
-        Some(answer(t("me"), Value.Bytes(key(s, 0)))),
+        Some(answer(t("me"), Value.Bytes(key(entropy, s, 0)))),
     );
     let gone = step(step(m, Msg.Ask(Confirm.Forget(m.current.unwrap()))), Msg.Forget);
     assert_eq(gone.people.apps.len, 0);
     // Opened again on the same folder: the next key, never the first.
-    let again = notes(s);
+    let again = notes(entropy, s);
     assert_eq(
         state_of(again.tabs[0].page).map(event_in),
-        Some(answer(t("me"), Value.Bytes(key(s, 1)))),
+        Some(answer(t("me"), Value.Bytes(key(entropy, s, 1)))),
     );
     step(step(again, Msg.Ask(Confirm.Forget(again.current.unwrap()))), Msg.Forget);
     assert_eq(
-        state_of(notes(s).tabs[0].page).map(event_in),
-        Some(answer(t("me"), Value.Bytes(key(s, 2)))),
+        state_of(notes(entropy, s).tabs[0].page).map(event_in),
+        Some(answer(t("me"), Value.Bytes(key(entropy, s, 2)))),
     );
-    clean(s.dir);
 }
 
 @test
-fun a_failed_removal_still_forgets_who_you_were() {
-    let s = folder("stuck");
-    let m = notes(s);
+fun a_failed_removal_still_forgets_who_you_were(entropy: Entropy, dir: Dir) {
+    let s = folder(dir, "stuck");
+    let m = notes(entropy, s);
     // A folder where its database file would be makes the removal fail.
-    let path = path_for(s, m.tabs[0].page).unwrap();
-    fs.make_dirs(path).unwrap();
+    dir.make_dirs(file_of(name_for(m.tabs[0].page).unwrap())).unwrap();
     // Giving out the key also raised the reminder to write down your backup
     // words: clear it so the notice read below is Forget's.
     let m = Model { notice: None, ..m };
@@ -149,34 +135,32 @@ fun a_failed_removal_still_forgets_who_you_were() {
     assert_eq(gone.notice.map(fun(n) = n.short), Some("Notes's data couldn't be removed"));
     // Where its next key starts was kept all the same.
     assert_eq(
-        state_of(notes(s).tabs[0].page).map(event_in),
-        Some(answer(t("me"), Value.Bytes(key(s, 1)))),
+        state_of(notes(entropy, s).tabs[0].page).map(event_in),
+        Some(answer(t("me"), Value.Bytes(key(entropy, s, 1)))),
     );
-    clean(s.dir);
 }
 
 @test
-fun forget_reads_who_you_are_when_the_window_hasn_t() {
-    let s = folder("unread");
+fun forget_reads_who_you_are_when_the_window_hasn_t(entropy: Entropy, dir: Dir) {
+    let s = folder(dir, "unread");
     // The window hasn't read the identity file, as after it failed to at start.
-    let m = Model { master: None, notice: None, ..notes(s) };
+    let m = Model { master: None, notice: None, ..notes(entropy, s) };
     step(step(m, Msg.Ask(Confirm.Forget(m.current.unwrap()))), Msg.Forget);
     assert_eq(
-        state_of(notes(s).tabs[0].page).map(event_in),
-        Some(answer(t("me"), Value.Bytes(key(s, 1)))),
+        state_of(notes(entropy, s).tabs[0].page).map(event_in),
+        Some(answer(t("me"), Value.Bytes(key(entropy, s, 1)))),
     );
     // An identity file that can't be read is said, never passed over.
-    let broken = Model { master: None, notice: None, ..notes(s) };
+    let broken = Model { master: None, notice: None, ..notes(entropy, s) };
     save(s, "identity", [1, 2, 3]).unwrap();
     let gone = step(step(broken, Msg.Ask(Confirm.Forget(broken.current.unwrap()))), Msg.Forget);
     assert_eq(gone.notice.map(fun(n) = n.short), Some("Rapidkoi couldn't read your identity"));
-    clean(s.dir);
 }
 
 @test
-fun your_name_in_this_app() {
-    let s = folder("name");
-    let m = notes(s);
+fun your_name_in_this_app(entropy: Entropy, dir: Dir) {
+    let s = folder(dir, "name");
+    let m = notes(entropy, s);
     // Only this app's name: a name for every app is a Rapidkoi setting.
     let named = step(
         step(m, Msg.SetName(NameScope.ThisApp, NamePart.First, "Brian")),
@@ -187,32 +171,34 @@ fun your_name_in_this_app() {
     // Forgetting the app forgets its name too.
     let forgot = step(step(named, Msg.Ask(Confirm.Forget(named.current.unwrap()))), Msg.Forget);
     assert_eq(forgot.people.apps.len, 0);
-    clean(s.dir);
 }
 
 @test
-fun an_unsigned_app_can_t_have_an_account() {
+fun an_unsigned_app_can_t_have_an_account(entropy: Entropy) {
     let engine = Engine.new();
     let p = open_module("Plain", "plain.wasm", engine, Module.from_text(engine, echo()).unwrap());
-    let m = step(step(with_pages(stand_in(), engine, [p]), Msg.TogglePanel), Msg.PanelGo(PanelPage.Name));
+    let m = step(
+        step(with_pages(World { entropy: entropy, ..stand_in() }, engine, [p]), Msg.TogglePanel),
+        Msg.PanelGo(PanelPage.Name),
+    );
     assert_eq(facts(m).person.is_none(), true);
 }
 
 @test
-fun forgetting_an_unsigned_app_removes_its_settings() {
+fun forgetting_an_unsigned_app_removes_its_settings(entropy: Entropy) {
     let engine = Engine.new();
     let p = open_module("Plain", "plain.wasm", engine, Module.from_text(engine, echo()).unwrap());
-    let m = with_pages(stand_in(), engine, [p]);
+    let m = with_pages(World { entropy: entropy, ..stand_in() }, engine, [p]);
     let set = Model { people: with_looks(m.people, "plain.wasm", true, true), ..m };
     let forgot = step(step(set, Msg.Ask(Confirm.Forget(set.current.unwrap()))), Msg.Forget);
     assert_eq(looks_of(forgot.people, "plain.wasm"), (false, false));
 }
 
 @test
-fun after_a_restart_the_page_still_knows_who_you_are() {
-    let s = folder("restart");
+fun after_a_restart_the_page_still_knows_who_you_are(entropy: Entropy, dir: Dir) {
+    let s = folder(dir, "restart");
     // The first run made the master secret when Notes asked.
-    notes(s);
+    notes(entropy, s);
     // A new window on the same folder: Notes is resumed and doesn't ask,
     // yet the page shows the same label.
     let engine = Engine.new();
@@ -226,16 +212,18 @@ fun after_a_restart_the_page_still_knows_who_you_are() {
         ),
     };
     let again = step(
-        step(restore(with_pages(stand_in(), engine, [p]), s), Msg.TogglePanel),
+        step(
+            restore(with_pages(World { entropy: entropy, ..stand_in() }, engine, [p]), s),
+            Msg.TogglePanel,
+        ),
         Msg.PanelGo(PanelPage.Name),
     );
-    assert_eq(facts(again).label, Some(user_label(key(s, 0))));
-    clean(s.dir);
+    assert_eq(facts(again).label, Some(user_label(key(entropy, s, 0))));
 }
 
 @test
-fun no_master_secret_is_made_until_an_app_asks() {
-    let s = folder("none");
+fun no_master_secret_is_made_until_an_app_asks(entropy: Entropy, dir: Dir) {
+    let s = folder(dir, "none");
     let engine = Engine.new();
     let p = AppPage {
         trust: Some(trust()),
@@ -247,9 +235,11 @@ fun no_master_secret_is_made_until_an_app_asks() {
         ),
     };
     let m = step(
-        step(restore(with_pages(stand_in(), engine, [p]), s), Msg.TogglePanel),
+        step(
+            restore(with_pages(World { entropy: entropy, ..stand_in() }, engine, [p]), s),
+            Msg.TogglePanel,
+        ),
         Msg.PanelGo(PanelPage.Name),
     );
-    assert_eq((facts(m).label, fs.exists("{s.dir}/identity")), (None, false));
-    clean(s.dir);
+    assert_eq((facts(m).label, dir.exists("identity")), (None, false));
 }

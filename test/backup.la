@@ -1,13 +1,14 @@
 // Backup words: the card over Settings that shows the words once and asks
 // three back, restoring from words, replacing who you are only after
-// asking, and the reminder. Writes only under test/tmp/; no display.
+// asking, and the reminder. Each test writes only in its own folder; no
+// display.
 import rapidkoi.window.backup { backed_up, card, step, reminded, reminder_closed, back_up };
 import rapidkoi.window.backupcard { Card, Step };
 import rapidkoi.window.window { Model, with_pages };
+import rapidkoi.window.world { World };
 import rapidkoi.window.yourapps { App, opened };
 import rapidkoi.window.notices { REMINDER };
 import rapidkoi.data.remembered { Face };
-import rapidkoi.data.store { store_at };
 import rapidkoi.data.restoring { restore };
 import rapidkoi.window.settings_app { SETTINGS_KEY };
 import rapidkoi.window.tabs { Tab };
@@ -16,35 +17,14 @@ import rapidkoi.people.words { words_of };
 import rapidkoi.ui.wordscard { card_view };
 import kivuli.testing { texts };
 import wasmtime { Engine };
-import std.fs;
-import support { stand_in };
-
-fun clean(path: string) {
-    if fs.is_dir(path) {
-        for name of fs.list_dir(path).unwrap() {
-            clean("{path}/{name}");
-        }
-        fs.remove_dir(path).unwrap();
-    } else if fs.exists(path) {
-        fs.remove_file(path).unwrap();
-    }
-}
+import support { stand_in, store_of };
 
 const TAB: i64 = 4;
 
 /** A window on its own data folder, Settings' tab in front. */
-fun window_at(name: string): Model {
-    let dir = "test/tmp/backup-{name}";
-    clean(dir);
-    let m = with_pages(stand_in(), Engine.new(), []);
-    Model { store: Some(store_at(dir)), current: Some(TAB), ..m }
-}
-
-fun done_with(m: Model) {
-    match m.store {
-        .Some(s) => clean(s.dir),
-        None => {}
-    }
+fun window_at(dir: Dir, entropy: Entropy, name: string): Model {
+    let m = with_pages(World { entropy: entropy, ..stand_in() }, Engine.new(), []);
+    Model { store: Some(store_of(dir)), current: Some(TAB), ..m }
 }
 
 /** The words the card shows, and the places it asks back. */
@@ -74,15 +54,15 @@ fun type_all(m: Model, list12: string[]): Model {
 const ZOO: string = "zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong";
 
 @test
-fun the_words_show_once_and_three_come_back() {
-    let m = card(window_at("once"), TAB, false);
+fun the_words_show_once_and_three_come_back(entropy: Entropy, dir: Dir) {
+    let m = card(window_at(dir, entropy, "once"), TAB, false);
     let shown = match m.backup.map(fun(b) = b.card) {
         .Some(.Showing(w)) => w,
         _ => panic("no words"),
     };
     assert_eq(shown.len, 12);
     // The words shown are this computer's secret.
-    assert_eq(shown, words_for(master(m.store.unwrap()).unwrap()));
+    assert_eq(shown, words_for(master(m.store.unwrap(), entropy).unwrap()));
     assert(texts(card_view(m)).any(fun(x: string) = x == shown[0]));
     let checking = step(m, Step.Next);
     let (list12, asked) = asked_of(checking);
@@ -94,12 +74,11 @@ fun the_words_show_once_and_three_come_back() {
     assert(backed_up(done));
     // Once checked, the card never shows the words again.
     assert(card(done, TAB, false).backup.is_none());
-    done_with(done);
 }
 
 @test
-fun a_wrong_word_is_marked_and_the_card_stays() {
-    let checking = step(card(window_at("wrong"), TAB, false), Step.Next);
+fun a_wrong_word_is_marked_and_the_card_stays(entropy: Entropy, dir: Dir) {
+    let checking = step(card(window_at(dir, entropy, "wrong"), TAB, false), Step.Next);
     let (list12, asked) = asked_of(checking);
     let typed = [list12[asked[0]], "nope", list12[asked[2]]];
     let after = answer(checking, typed);
@@ -114,35 +93,32 @@ fun a_wrong_word_is_marked_and_the_card_stays() {
         _ => false,
     });
     assert(step(after, Step.Close).backup.is_none());
-    done_with(after);
 }
 
 @test
-fun words_on_a_computer_that_was_nobody_become_you() {
-    let m = type_all(card(window_at("fresh"), TAB, true), ZOO.split(" "));
+fun words_on_a_computer_that_was_nobody_become_you(entropy: Entropy, dir: Dir) {
+    let m = type_all(card(window_at(dir, entropy, "fresh"), TAB, true), ZOO.split(" "));
     let after = step(m, Step.Use);
     assert(after.backup.is_none());
-    assert_eq(master(after.store.unwrap()).unwrap().secret, [255; 16]);
+    assert_eq(master(after.store.unwrap(), entropy).unwrap().secret, [255; 16]);
     assert(backed_up(after));
     // No dot on ☰: you typed the words, so you have them written down.
     assert(!after.unbacked);
-    done_with(after);
 }
 
 @test
-fun bad_words_are_said_and_nothing_changes() {
+fun bad_words_are_said_and_nothing_changes(entropy: Entropy, dir: Dir) {
     let mut list12 = ZOO.split(" ");
     list12[11] = "zoo";
-    let after = step(type_all(card(window_at("bad"), TAB, true), list12), Step.Use);
+    let after = step(type_all(card(window_at(dir, entropy, "bad"), TAB, true), list12), Step.Use);
     assert(texts(card_view(after)).any(fun(x: string) = x == "These words aren't right"));
     assert(backup_of(after.store.unwrap()).unwrap().is_none());
-    done_with(after);
 }
 
 @test
-fun replacing_who_you_are_asks_then_forgets_every_app() {
-    let base = window_at("replace");
-    let before = master(base.store.unwrap()).unwrap();
+fun replacing_who_you_are_asks_then_forgets_every_app(entropy: Entropy, dir: Dir) {
+    let base = window_at(dir, entropy, "replace");
+    let before = master(base.store.unwrap(), entropy).unwrap();
     let notes = App {
         path: "rapidkoi://notes.dafifi.net",
         origin: Some([1; 32]),
@@ -158,18 +134,17 @@ fun replacing_who_you_are_asks_then_forgets_every_app() {
     );
     // Cancelling changes nothing.
     let kept = step(asking, Step.Close);
-    assert_eq(master(kept.store.unwrap()).unwrap().secret, before.secret);
+    assert_eq(master(kept.store.unwrap(), entropy).unwrap().secret, before.secret);
     let replaced = step(asking, Step.Replace);
-    assert_eq(master(replaced.store.unwrap()).unwrap().secret, [255; 16]);
+    assert_eq(master(replaced.store.unwrap(), entropy).unwrap().secret, [255; 16]);
     assert_eq(replaced.master.map(fun(x) = x.secret), Some([255; 16]));
     assert_eq(replaced.apps.items.len, 0);
-    done_with(replaced);
 }
 
 @test
-fun the_reminder_comes_once_and_stays_closed() {
-    let m = window_at("remind");
-    master(m.store.unwrap()).unwrap();
+fun the_reminder_comes_once_and_stays_closed(entropy: Entropy, dir: Dir) {
+    let m = window_at(dir, entropy, "remind");
+    master(m.store.unwrap(), entropy).unwrap();
     let shown = reminded(m);
     assert_eq(shown.notice, Some(REMINDER));
     let closed = Model { notice: None, ..reminder_closed(shown) };
@@ -178,27 +153,25 @@ fun the_reminder_comes_once_and_stays_closed() {
         backup_of(closed.store.unwrap()).unwrap().map(fun(b: Backup) = b.reminded),
         Some(true),
     );
-    done_with(closed);
 }
 
 @test
-fun no_reminder_once_backed_up() {
-    let checking = step(card(window_at("quiet"), TAB, false), Step.Next);
+fun no_reminder_once_backed_up(entropy: Entropy, dir: Dir) {
+    let checking = step(card(window_at(dir, entropy, "quiet"), TAB, false), Step.Next);
     let (list12, asked) = asked_of(checking);
     let done = answer(checking, asked.map(fun(p: i64) = list12[p]));
     assert_eq(reminded(done).notice, None);
     // The words shown are the secret's words.
-    assert_eq(list12, words_of(master(done.store.unwrap()).unwrap().secret));
-    done_with(done);
+    assert_eq(list12, words_of(master(done.store.unwrap(), entropy).unwrap().secret));
 }
 
 @test
-fun the_dot_waits_for_someone_and_stays_until_backed_up() {
+fun the_dot_waits_for_someone_and_stays_until_backed_up(entropy: Entropy, dir: Dir) {
     // Before you exist on this computer there is nothing to lose, so no dot.
-    let m = window_at("dot");
+    let m = window_at(dir, entropy, "dot");
     assert(!m.unbacked);
     // Once an app is given your key there is someone, not yet backed up.
-    master(m.store.unwrap()).unwrap();
+    master(m.store.unwrap(), entropy).unwrap();
     let given = reminded(m);
     assert(given.unbacked);
     // Closing the reminder leaves the dot.
@@ -212,13 +185,12 @@ fun the_dot_waits_for_someone_and_stays_until_backed_up() {
     let done = answer(checking, asked.map(fun(p: i64) = list12[p]));
     assert(!done.unbacked);
     assert(!restore(with_pages(stand_in(), Engine.new(), []), done.store.unwrap()).unbacked);
-    done_with(done);
 }
 
 @test
-fun back_up_opens_settings_with_the_words_over_it() {
-    let m = window_at("menu");
-    master(m.store.unwrap()).unwrap();
+fun back_up_opens_settings_with_the_words_over_it(entropy: Entropy, dir: Dir) {
+    let m = window_at(dir, entropy, "menu");
+    master(m.store.unwrap(), entropy).unwrap();
     let opened = back_up(Model { current: None, ..reminded(m) });
     let settings = opened.tabs.filter(fun(t: Tab) = t.page.path == SETTINGS_KEY);
     assert_eq(settings.len, 1);
@@ -228,5 +200,4 @@ fun back_up_opens_settings_with_the_words_over_it() {
         .Some(.Showing(w)) => w.len == 12,
         _ => false,
     });
-    done_with(opened);
 }

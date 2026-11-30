@@ -1,26 +1,37 @@
 /**
- * Each app's database: where it lives, one call run as a task, its size, and
- * Clear. The tests use real SQLite files under test/tmp/.
+ * Each app's database: what it's named, one call run as a task, its size,
+ * and Clear. The tests use real SQLite files in each test's own folder,
+ * which stands in for the data folder.
  */
-import rapidkoi.data.databases { Call, Queried, path_for, call, size_of, clear };
-import rapidkoi.data.store { store_in, store_at };
+import rapidkoi.data.databases {
+    Call,
+    Queried,
+    name_for,
+    file_of,
+    call as db_call,
+    size_of as db_size,
+    clear as db_clear,
+};
+import rapidkoi.data.store { Store };
 import rapidkoi.guest.effectkinds { Query, BatchStep };
 import rapidkoi.guest.limits { MAX_ROWS };
 import rapidkoi.window.tabs { AppPage, failed_page };
 import rapidkoi.trust.verify { Trust, Standing };
 import cbor { Value };
-import support { t, kv, store_of };
+import support { t, kv, store_of, TestFs };
 
-fun clean(dir: Dir, path: string) {
-    if dir.is_dir(path) {
-        for name of dir.list(path).unwrap() {
-            clean(dir, "{path}/{name}");
-        }
-        dir.remove_dir(path).unwrap();
-    } else if dir.exists(path) {
-        dir.remove_file(path).unwrap();
-    }
+/** An app's database in the test's folder: what each call goes through. */
+struct Db {
+    fs: Fs,
+    s: Store,
+    name: string,
 }
+
+fun call(d: Db, c: Call): Queried = db_call(d.fs, d.s, d.name, c);
+
+fun clear(d: Db): Result<(), string> = db_clear(d.s, d.name);
+
+fun size_of(d: Db): i64 = db_size(d.fs, d.s, d.name);
 
 fun q(sql: string, params: Value[]): Query = Query { sql: sql, params: params, max_rows: MAX_ROWS };
 
@@ -40,22 +51,22 @@ fun signed(host: string): AppPage = AppPage {
     ..failed_page("rapidkoi://{host}", ""),
 };
 
-fun db(dir: Dir, name: string): string {
-    let dir = "databases-{name}";
-    clean(dir);
-    path_for(store_in(store_of(dir), dir), failed_page("rapidkoi://localhost:8000", "")).unwrap()
-}
+/** The database of an app at `rapidkoi://localhost:8000`, in the test's folder. */
+fun db(dir: Dir, name: string): Db = Db {
+    fs: TestFs { root: dir },
+    s: store_of(dir),
+    name: name_for(failed_page("rapidkoi://localhost:8000", "")).unwrap(),
+};
 
 @test
-fun a_database_is_named_by_a_hash_never_the_address(dir: Dir) {
-    let s = store_in(store_of(dir), "databases-paths");
-    let a = path_for(s, signed("tasks.example.com")).unwrap();
-    assert_eq(a.starts_with("databases-paths/databases/") && a.ends_with(".db"), true);
+fun a_database_is_named_by_a_hash_never_the_address() {
+    let a = name_for(signed("tasks.example.com")).unwrap();
+    assert_eq((a.len, file_of(a)), (64, "databases/{a}.db"));
     assert_eq(a.contains("tasks.example.com"), false);
     // Another app, another file; the same app, the same file.
-    assert_eq(a != path_for(s, signed("notes.example.com")).unwrap(), true);
-    assert_eq(a == path_for(s, signed("tasks.example.com")).unwrap(), true);
-    let local = path_for(s, failed_page("rapidkoi://localhost:8000", "")).unwrap();
+    assert_eq(a != name_for(signed("notes.example.com")).unwrap(), true);
+    assert_eq(a == name_for(signed("tasks.example.com")).unwrap(), true);
+    let local = name_for(failed_page("rapidkoi://localhost:8000", "")).unwrap();
     assert_eq(local.contains("localhost"), false);
     // A local server is one app however its address is written: by host and port.
     for same of [
@@ -63,17 +74,17 @@ fun a_database_is_named_by_a_hash_never_the_address(dir: Dir) {
         "rapidkoi://localhost:8000/",
         "http://localhost:8000/app.rkb",
     ] {
-        assert_eq(path_for(s, failed_page(same, "")).unwrap() == local, true);
+        assert_eq(name_for(failed_page(same, "")).unwrap() == local, true);
     }
-    assert_eq(path_for(s, failed_page("rapidkoi://localhost:8001", "")).unwrap() != local, true);
+    assert_eq(name_for(failed_page("rapidkoi://localhost:8001", "")).unwrap() != local, true);
     // A file is its full path, never mistaken for an address.
-    let file = path_for(s, failed_page("/home/a/tasks.rkb", "")).unwrap();
+    let file = name_for(failed_page("/home/a/tasks.rkb", "")).unwrap();
     assert_eq(
-        file != local && file == path_for(s, failed_page("/home/a/tasks.rkb", "")).unwrap(),
+        file != local && file == name_for(failed_page("/home/a/tasks.rkb", "")).unwrap(),
         true,
     );
     // Rapidkoi's own apps keep nothing.
-    assert_eq(path_for(s, failed_page("builtin:newtab", "")).is_none(), true);
+    assert_eq(name_for(failed_page("builtin:newtab", "")).is_none(), true);
 }
 
 @test
@@ -123,7 +134,7 @@ fun one_call_writes_and_reads_every_value_type(dir: Dir) {
     }
     assert_eq(size_of(path) > 0, true);
     clear(path).unwrap();
-    assert_eq((dir.exists(path), size_of(path)), (false, 0));
+    assert_eq((dir.exists(file_of(path.name)), size_of(path)), (false, 0));
 }
 
 @test

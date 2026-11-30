@@ -1,28 +1,43 @@
 // Blobs in an app's database, end to end through `databases.call`:
 // keys committed with the rows, owners, reads checked by hash, lists, the
-// reserved table, limits, the size and Clear. Real SQLite and files, under
-// /tmp rather than test/tmp: every write syncs to disk several times, and on
-// a disk shared with the whole suite's processes each sync waited ~600 ms
-// (measured with strace), past the 10 s a test may take. /tmp is usually
-// memory, where a sync costs nothing; elsewhere these tests are only slower.
-import rapidkoi.data.databases { Call, Queried, path_for, call, size_of, clear };
+// reserved table, limits, the size and Clear. Real SQLite and files, in each
+// test's own folder, which stands in for the data folder.
+import rapidkoi.data.databases {
+    Call,
+    Queried,
+    name_for,
+    call as db_call,
+    size_of as db_size,
+    clear as db_clear,
+};
 import rapidkoi.data.blobs { folder_for };
-import rapidkoi.data.store { store_in, store_at };
+import rapidkoi.data.store { Store };
 import rapidkoi.guest.effectkinds { Query, BatchStep, Owner, BlobRead };
 import rapidkoi.guest.limits { MAX_ROWS, MAX_BLOB, MAX_BLOB_PIECE };
 import rapidkoi.window.tabs { failed_page };
 import cbor { Value };
-import support { t, store_of };
+import support { t, store_of, TestFs };
 import std.crypto { sha256 };
 
-fun db(dir: Dir, name: string): string {
-    let path = path_for(
-        store_in(store_of(dir), "/tmp/rapidkoi-test-blobmap-{name}"),
-        failed_page("rapidkoi://localhost:8000", ""),
-    ).unwrap();
-    let _ = clear(path);
-    path
+/** An app's database in the test's folder: what each call goes through. */
+struct Db {
+    fs: Fs,
+    s: Store,
+    name: string,
 }
+
+/** The database of an app at `rapidkoi://localhost:8000`, in the test's folder. */
+fun db(dir: Dir, name: string): Db = Db {
+    fs: TestFs { root: dir },
+    s: store_of(dir),
+    name: name_for(failed_page("rapidkoi://localhost:8000", "")).unwrap(),
+};
+
+fun call(d: Db, c: Call): Queried = db_call(d.fs, d.s, d.name, c);
+
+fun clear(d: Db): Result<(), string> = db_clear(d.s, d.name);
+
+fun size_of(d: Db): i64 = db_size(d.fs, d.s, d.name);
 
 fun sql(s: string, params: Value[]): BatchStep = BatchStep.Statement(Query {
     sql: s,
@@ -37,7 +52,7 @@ fun set(key: string, bytes: u8[], owner: Option<(string, Value)>): BatchStep = B
 );
 
 /** A write's answer, or a panic with why it failed. */
-fun wrote(path: string, steps: BatchStep[]): Value = match call(path, Call.Write(steps)) {
+fun wrote(path: Db, steps: BatchStep[]): Value = match call(path, Call.Write(steps)) {
     .Answer(v, _) => v,
     .Failed(why) => panic(why),
 };
@@ -56,7 +71,7 @@ fun read(key: string): Call = Call.BlobGet(BlobRead {
 });
 
 /** A blob's bytes, or `None` when the read failed. */
-fun bytes_of(path: string, key: string): Option<u8[]> = match call(path, read(key)) {
+fun bytes_of(path: Db, key: string): Option<u8[]> = match call(path, read(key)) {
     .Answer(v, _) => match v.get("bytes") {
         .Some(.Bytes(b)) => Some(b),
         _ => None,
@@ -64,12 +79,12 @@ fun bytes_of(path: string, key: string): Option<u8[]> = match call(path, read(ke
     _ => None,
 };
 
-fun files(dir: Dir, path: string): i64 = match dir.list(folder_for(path)) {
+fun files(dir: Dir, path: Db): i64 = match dir.list(folder_for(path.name)) {
     .Ok(names) => names.len,
     .Err(_) => 0,
 };
 
-fun notes(path: string) {
+fun notes(path: Db) {
     wrote(path, [sql("CREATE TABLE notes (id TEXT PRIMARY KEY, body TEXT, photo TEXT)", [])]);
 }
 
@@ -348,7 +363,7 @@ fun the_size_counts_blobs_and_clear_removes_them(dir: Dir) {
     wrote(path, [set("k", blob, None)]);
     assert_eq(size_of(path) >= before + 100_000, true);
     clear(path).unwrap();
-    assert_eq(dir.exists(folder_for(path)), false);
+    assert_eq(dir.exists(folder_for(path.name)), false);
     assert_eq(size_of(path), 0);
 }
 

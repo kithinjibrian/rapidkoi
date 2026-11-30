@@ -1,27 +1,20 @@
 // The person's files on disk: a file's size is checked before it's read, its
 // name is the only part of its path an app gets, and a failed save writes
-// nothing. Files go under /tmp, where a database's many syncs to disk cost
-// little.
+// nothing. The person's files and the app's database are both in each
+// test's own folder, the files by their absolute paths.
 import rapidkoi.data.files { Filed, open_into, save_new, save_back, name_of };
-import rapidkoi.data.databases { path_for, clear };
-import rapidkoi.data.store { store_in, store_at };
+import rapidkoi.data.databases { name_for };
 import rapidkoi.window.tabs { failed_page };
 import rapidkoi.guest.limits { MAX_BLOB };
-import support { store_of };
+import support { store_of, TestFs };
 
-fun db(dir: Dir, name: string): string {
-    let path = path_for(
-        store_in(store_of(dir), "/tmp/rapidkoi-test-files-{name}"),
-        failed_page("rapidkoi://localhost:8000", ""),
-    ).unwrap();
-    let _ = clear(path);
-    path
-}
+/** The database's name for an app at `rapidkoi://localhost:8000`. */
+fun db(): string = name_for(failed_page("rapidkoi://localhost:8000", "")).unwrap();
 
-fun folder(dir: Dir, name: string): string {
-    let at = "/tmp/rapidkoi-test-files-{name}-mine";
-    dir.make_dirs(at).unwrap();
-    at
+/** The person's folder, `mine` in the test's folder, by its absolute path. */
+fun folder(dir: Dir): string {
+    dir.make_dirs("mine").unwrap();
+    "{dir.path().unwrap()}/mine"
 }
 
 fun why(f: Filed): string = match f {
@@ -37,43 +30,45 @@ fun only_a_path_s_last_part_is_a_name() {
 
 @test
 fun a_file_over_16_mb_is_refused(dir: Dir) {
-    let at = folder(dir, "big");
+    let at = folder(dir);
+    let (fs, s) = (TestFs { root: dir }, store_of(dir));
     let big: u8[] = [0; MAX_BLOB + 1];
-    dir.write_bytes("{at}/big.bin", big).unwrap();
-    assert_eq(why(open_into(db(dir, "big"), "{at}/big.bin", "k", false)), "This file is over 16 MB");
+    dir.write_bytes("mine/big.bin", big).unwrap();
+    assert_eq(why(open_into(fs, s, db(), "{at}/big.bin", "k", false)), "This file is over 16 MB");
     assert_eq(
-        why(open_into(db(dir, "big"), "{at}/missing.bin", "k", false)),
+        why(open_into(fs, s, db(), "{at}/missing.bin", "k", false)),
         "Rapidkoi couldn't read this file",
     );
     // A folder can't be read as a file either.
-    assert_eq(why(open_into(db(dir, "big"), at, "k", false)), "Rapidkoi couldn't read this file");
+    assert_eq(why(open_into(fs, s, db(), at, "k", false)), "Rapidkoi couldn't read this file");
 }
 
 @test
-fun saving_a_missing_blob_says_so_and_writes_nothing(dir: Dir) {
-    let at = folder(dir, "missing");
+fun saving_a_missing_blob_says_so_and_writes_nothing(dir: Dir, entropy: Entropy) {
+    let at = folder(dir);
     assert_eq(
-        why(save_new(db(dir, "missing"), "{at}/out.txt", "nothing")),
+        why(
+            save_new(TestFs { root: dir }, entropy, store_of(dir), db(), "{at}/out.txt", "nothing"),
+        ),
         "This app has no blob with that key",
     );
-    assert_eq(dir.exists("{at}/out.txt"), false);
+    assert_eq(dir.exists("mine/out.txt"), false);
 }
 
 @test
-fun a_save_leaves_a_file_beside_it_alone(dir: Dir) {
+fun a_save_leaves_a_file_beside_it_alone(dir: Dir, entropy: Entropy) {
     // A file already where a save writes on its way, left by a crash or put
     // there by someone else, is never written through or renamed over yours.
-    let at = folder(dir, "beside");
+    let at = folder(dir);
+    let (fs, s) = (TestFs { root: dir }, store_of(dir));
     let path = "{at}/notes.txt";
-    dir.write_bytes(path, [1, 2, 3]).unwrap();
-    dir.write_bytes("{at}/.notes.txt.rapidkoi-saving", [9]).unwrap();
-    let d = db(dir, "beside");
-    let hash = match open_into(d, path, "note", true) {
+    dir.write_bytes("mine/notes.txt", [1, 2, 3]).unwrap();
+    dir.write_bytes("mine/.notes.txt.rapidkoi-saving", [9]).unwrap();
+    let hash = match open_into(fs, s, db(), path, "note", true) {
         .Opened(_, _, _, _, h, _) => h,
         _ => panic("not opened"),
     };
-    assert_eq(why(save_back(d, path, "h", "note", hash)), "");
-    assert_eq(dir.read_bytes("{at}/.notes.txt.rapidkoi-saving").unwrap(), [9]);
-    assert_eq(dir.read_bytes(path).unwrap(), [1, 2, 3]);
-    dir.remove_file("{at}/.notes.txt.rapidkoi-saving").unwrap();
+    assert_eq(why(save_back(fs, entropy, s, db(), path, "h", "note", hash)), "");
+    assert_eq(dir.read_bytes("mine/.notes.txt.rapidkoi-saving").unwrap(), [9]);
+    assert_eq(dir.read_bytes("mine/notes.txt").unwrap(), [1, 2, 3]);
 }

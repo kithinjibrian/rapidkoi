@@ -1,5 +1,6 @@
-// An app's blob files: named by their hash beside the database,
-// placed safely, read in pieces, swept and removed. Real files under test/tmp/.
+// An app's blob files: named by their hash in the app's own folder,
+// placed safely, read in pieces, swept and removed. Real files in each
+// test's own folder, which stands in for the data folder.
 import rapidkoi.data.blobs {
     BlobError,
     blob_sentence,
@@ -13,70 +14,61 @@ import rapidkoi.data.blobs {
 import rapidkoi.trust.keys { hex };
 import std.crypto { sha256 };
 
-fun fresh(dir: Dir, name: string): string {
-    let dir = "blobs-{name}";
-    let _ = remove_all(dir);
-    dir
-}
-
 @test
-fun a_blob_folder_sits_beside_its_database() {
-    assert_eq(folder_for("/data/databases/ab12.db"), "/data/blobs/ab12");
+fun a_blob_folder_is_named_for_its_database() {
+    assert_eq(folder_for("ab12"), "blobs/ab12");
 }
 
 @test
 fun blobs_kept_beside_the_database_move_to_their_own_folder(dir: Dir) {
-    let data = "blobs-moved";
-    let _ = remove_all("{data}/blobs/ab12");
-    let _ = remove_all("{data}/databases/ab12.blobs");
-    place("{data}/databases/ab12.blobs", [1, 2]).unwrap();
-    moved_in("{data}/databases/ab12.db");
-    assert_eq(dir.exists("{data}/databases/ab12.blobs"), false);
-    assert_eq(dir.list("{data}/blobs/ab12").unwrap(), [hex(sha256([1, 2]))]);
+    place(dir, "databases/ab12.blobs", [1, 2]).unwrap();
+    moved_in(dir, "ab12");
+    assert_eq(dir.exists("databases/ab12.blobs"), false);
+    assert_eq(dir.list("blobs/ab12").unwrap(), [hex(sha256([1, 2]))]);
     // Nothing there to move is nothing to do.
-    moved_in("{data}/databases/none.db");
-    assert_eq(dir.exists("{data}/blobs/none"), false);
-    remove_all("{data}/blobs/ab12").unwrap();
+    moved_in(dir, "none");
+    assert_eq(dir.exists("blobs/none"), false);
 }
 
 @test
 fun bytes_land_under_their_hash_once(dir: Dir) {
-    let dir = fresh(dir, "place");
+    let folder = "blobs/place";
     let bytes: u8[] = [1, 2, 3, 4];
-    let hash = place(dir, bytes).unwrap();
+    let hash = place(dir, folder, bytes).unwrap();
     assert_eq(hash, sha256(bytes));
-    assert_eq(dir.read_bytes("{dir}/{hex(hash)}").unwrap(), bytes);
+    assert_eq(dir.read_bytes("{folder}/{hex(hash)}").unwrap(), bytes);
     // The same bytes again are the same file; no temporary file is left.
-    assert_eq(place(dir, bytes).unwrap(), hash);
-    assert_eq(dir.list(dir).unwrap(), [hex(hash)]);
-    remove_all(dir).unwrap();
+    assert_eq(place(dir, folder, bytes).unwrap(), hash);
+    assert_eq(dir.list(folder).unwrap(), [hex(hash)]);
 }
 
 @test
 fun a_piece_is_cut_at_the_end(dir: Dir) {
-    let dir = fresh(dir, "piece");
-    let hash = place(dir, [10, 11, 12, 13, 14]).unwrap();
-    assert_eq(piece(dir, hash, 0, 2), Ok([10, 11]));
-    assert_eq(piece(dir, hash, 3, 100), Ok([13, 14]));
-    assert_eq(piece(dir, hash, 5, 4), Ok([]));
+    let folder = "blobs/piece";
+    let hash = place(dir, folder, [10, 11, 12, 13, 14]).unwrap();
+    assert_eq(piece(dir, folder, hash, 0, 2).ok(), Some([10, 11]));
+    assert_eq(piece(dir, folder, hash, 3, 100).ok(), Some([13, 14]));
+    assert_eq(piece(dir, folder, hash, 5, 4).ok(), Some([]));
     // A file that went (its key moved on) reads as changed.
-    assert_eq(piece(dir, [0; 32], 0, 4), Err(BlobError.Changed));
-    remove_all(dir).unwrap();
+    assert_eq(
+        piece(dir, folder, [0; 32], 0, 4).map_err(blob_sentence),
+        Err(blob_sentence(BlobError.Changed)),
+    );
 }
 
 @test
 fun a_sweep_keeps_only_named_files(dir: Dir) {
-    let dir = fresh(dir, "sweep");
-    let kept = hex(place(dir, [1]).unwrap());
-    let dropped = hex(place(dir, [2]).unwrap());
-    dir.write_bytes("{dir}/.tmp-{dropped}", [2]).unwrap();
-    sweep(dir, Set { kept });
-    assert_eq(dir.list(dir).unwrap(), [kept]);
+    let folder = "blobs/sweep";
+    let kept = hex(place(dir, folder, [1]).unwrap());
+    let dropped = hex(place(dir, folder, [2]).unwrap());
+    dir.write_bytes("{folder}/.tmp-{dropped}", [2]).unwrap();
+    sweep(dir, folder, Set { kept });
+    assert_eq(dir.list(folder).unwrap(), [kept]);
     // No folder is nothing to sweep.
-    sweep("blobs-none", Set {});
-    remove_all(dir).unwrap();
-    assert_eq(dir.exists(dir), false);
-    assert_eq(remove_all(dir), Ok(()));
+    sweep(dir, "blobs/none", Set<string> {});
+    remove_all(dir, folder).unwrap();
+    assert_eq(dir.exists(folder), false);
+    assert_eq(remove_all(dir, folder), Ok(()));
 }
 
 @test

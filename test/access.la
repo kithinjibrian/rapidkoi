@@ -1,6 +1,6 @@
 // What an app can reach: its servers, a switch for each, "new" after an
 // update adds one, and the one-time notice. Checked on the model through
-// `access_of`, not on the drawn page. Writes only under test/tmp/.
+// `access_of`, not on the drawn page. Each test writes only in its own folder.
 import rapidkoi.shell { start, update };
 import rapidkoi.window.window as windows { Model, with_pages };
 import rapidkoi.people.access { Access, access_of };
@@ -13,29 +13,14 @@ import rapidkoi.people.people { Person, person, with_person };
 import rapidkoi.window.info { Info, InfoPage };
 import rapidkoi.window.yourapps { App };
 import rapidkoi.data.remembered { Face };
-import rapidkoi.data.store { Store, store_at };
-import std.fs;
+import rapidkoi.data.store { store_in, Store, store_at };
 import wasmtime { Engine, Module };
-import support { echo, said, stand_in };
+import support { echo, said, stand_in, store_of };
 
 const HOST: string = "notes.acme.com";
 
-fun clean(path: string) {
-    if fs.is_dir(path) {
-        for name of fs.list_dir(path).unwrap() {
-            clean("{path}/{name}");
-        }
-        fs.remove_dir(path).unwrap();
-    } else if fs.exists(path) {
-        fs.remove_file(path).unwrap();
-    }
-}
-
-fun folder(name: string): Store {
-    let dir = "test/tmp/access-{name}";
-    clean(dir);
-    store_at(dir)
-}
+/** The test's own folder as Rapidkoi's data folder. */
+fun folder(dir: Dir, name: string): Store = store_of(dir);
 
 fun manifest(servers: string[]): Manifest = Manifest {
     contract: 11,
@@ -96,31 +81,29 @@ fun signed(s: Store, servers: string[]): Model = window(
 );
 
 @test
-fun it_lists_the_own_host_then_the_declared_servers() {
-    let s = folder("list");
+fun it_lists_the_own_host_then_the_declared_servers(dir: Dir) {
+    let s = folder(dir, "list");
     let a = facts(signed(s, ["api.acme.com", "files.acme.com"]));
     // A signed app's servers are switches.
     assert_eq(a.own, Some(HOST));
     assert_eq(a.servers, ["api.acme.com", "files.acme.com"]);
     assert_eq(a.switches, true);
-    clean(s.dir);
 }
 
 @test
-fun a_switch_turns_a_server_off_and_on() {
-    let s = folder("switch");
+fun a_switch_turns_a_server_off_and_on(dir: Dir) {
+    let s = folder(dir, "switch");
     let at = step(signed(s, ["api.acme.com"]), Msg.PanelGo(PanelPage.Access));
     let off = step(at, Msg.ToggleServer("api.acme.com"));
     assert_eq(person(off.people, HOST, [3; 32]).off, ["api.acme.com"]);
     assert_eq(facts(off).off, ["api.acme.com"]);
     let on = step(off, Msg.ToggleServer("api.acme.com"));
     assert_eq(person(on.people, HOST, [3; 32]).off.len, 0);
-    clean(s.dir);
 }
 
 @test
-fun an_update_that_adds_a_server_tells_you_once_and_marks_it_new() {
-    let s = folder("news");
+fun an_update_that_adds_a_server_tells_you_once_and_marks_it_new(dir: Dir) {
+    let s = folder(dir, "news");
     let first = signed(s, ["api.acme.com"]);
     // The first open records every server without a notice: nothing changed.
     assert_eq(said(first), None);
@@ -147,12 +130,11 @@ fun an_update_that_adds_a_server_tells_you_once_and_marks_it_new() {
     let left = step(at, Msg.PanelGo(PanelPage.Main));
     assert_eq(person(left.people, HOST, [3; 32]).fresh.len, 0);
     assert_eq(facts(step(left, Msg.PanelGo(PanelPage.Access))).fresh.len, 0);
-    clean(s.dir);
 }
 
 @test
-fun forget_clears_the_switches() {
-    let s = folder("forget");
+fun forget_clears_the_switches(dir: Dir) {
+    let s = folder(dir, "forget");
     let off = step(
         step(signed(s, ["api.acme.com"]), Msg.PanelGo(PanelPage.Access)),
         Msg.ToggleServer(HOST),
@@ -160,18 +142,16 @@ fun forget_clears_the_switches() {
     assert_eq(person(off.people, HOST, [3; 32]).off, [HOST]);
     let gone = step(off, Msg.Forget);
     assert_eq(person(gone.people, HOST, [3; 32]).off.len, 0);
-    clean(s.dir);
 }
 
 @test
-fun an_unsigned_app_reaches_only_this_computer() {
-    let s = folder("unsigned");
+fun an_unsigned_app_reaches_only_this_computer(dir: Dir) {
+    let s = folder(dir, "unsigned");
     let a = facts(window(s, notes("notes.rkb", ["api.acme.com", "localhost:9000"], false)));
     assert_eq(a.servers, ["localhost:9000"]);
     assert_eq(a.switches, false);
     let none = facts(window(s, notes("notes.rkb", [], false)));
     assert_eq((none.own, none.servers.len), (None, 0));
-    clean(s.dir);
 }
 
 /** `m` with App info shown on `p` at `at`, and api.acme.com marked "New" for it. */
@@ -200,7 +180,7 @@ fun info_on(m: Model, p: AppPage, at: InfoPage): Model {
 @test
 fun leaving_app_info_s_servers_clears_new_for_its_app() {
     // Notes isn't open: App info shows it over All apps.
-    let (started, _) = start(["./main"], None);
+    let (started, _) = start(["./main"], stand_in(), None);
     let m = step(started, Msg.OpenAllApps);
     let notes_page = notes("rapidkoi://notes.acme.com", ["api.acme.com"], true);
     let left = step(info_on(m, notes_page, InfoPage.Servers), Msg.InfoGo(InfoPage.Main));

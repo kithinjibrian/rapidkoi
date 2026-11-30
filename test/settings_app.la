@@ -1,8 +1,9 @@
 // Rapidkoi's Settings: the built-in app ☰ opens, the one that may
 // change the person's choices, and those choices remembered across
-// restarts. The real bundle built into ./main; no display. Writes only
-// under test/tmp/.
+// restarts. The real bundle built into ./main; no display. Each test
+// writes only in its own folder.
 import rapidkoi.shell { start, update };
+import rapidkoi.window.world { World };
 import rapidkoi.window.window { Model, with_pages };
 import rapidkoi.window.tabs { Tab, Pin };
 import rapidkoi.window.recent { Place };
@@ -10,26 +11,14 @@ import rapidkoi.ui.layout { view };
 import rapidkoi.window.actions { Msg };
 import rapidkoi.window.settings_app { SETTINGS_KEY, BUNDLE };
 import rapidkoi.bundles.bundle { read };
-import rapidkoi.data.store { Store, store_at };
+import rapidkoi.data.store { store_in, Store, store_at };
 import kivuli.testing { click, slide, texts };
 import wasmtime { Engine };
-import std.fs;
-import support { stand_in };
+import support { stand_in, store_of };
 
 fun step(m: Model, msg: Msg): Model {
     let (next, _) = update(m, msg);
     next
-}
-
-fun clean(path: string) {
-    if fs.is_dir(path) {
-        for name of fs.list_dir(path).unwrap() {
-            clean("{path}/{name}");
-        }
-        fs.remove_dir(path).unwrap();
-    } else if fs.exists(path) {
-        fs.remove_file(path).unwrap();
-    }
 }
 
 @test
@@ -64,16 +53,13 @@ fun its_controls_change_the_person_s_choices_at_once() {
 }
 
 @test
-fun choices_are_remembered_across_restarts() {
-    let dir = "test/tmp/settings-app";
-    clean(dir);
-    let s = store_at(dir);
-    let (m, _) = start(["./main"], Some(s));
+fun choices_are_remembered_across_restarts(entropy: Entropy, dir: Dir) {
+    let s = store_of(dir);
+    let (m, _) = start(["./main"], World { entropy: entropy, ..stand_in() }, Some(s));
     let opened = step(m, Msg.OpenSettings);
     step(opened, click(view(opened), "Light").unwrap());
-    let (again, _) = start(["./main"], Some(s));
+    let (again, _) = start(["./main"], World { entropy: entropy, ..stand_in() }, Some(s));
     assert_eq((again.prefs.light, again.theme.name), (true, "light"));
-    clean(dir);
 }
 
 @test
@@ -90,25 +76,22 @@ fun settings_opens_by_its_path_and_is_a_recent_place() {
 }
 
 @test
-fun a_first_run_starts_with_settings_pinned() {
+fun a_first_run_starts_with_settings_pinned(entropy: Entropy, dir: Dir) {
     // With no pins file yet, Settings starts pinned; once you change your
     // pins, your pins are what's kept.
-    let dir = "test/tmp/settings-pinned";
-    clean(dir);
-    let first = started(store_at(dir));
+    let first = started(entropy, store_of(dir));
     assert_eq(first.pinned.map(fun(p: Pin) = p.path), [SETTINGS_KEY]);
     assert_eq(first.pinned[0].icon.is_some(), true);
     // Unpinned (here, from its open tab), it stays unpinned after a restart.
     let unpinned = step(step(first, Msg.OpenSettings), Msg.TogglePin);
     assert_eq(unpinned.pinned.len, 0);
-    assert_eq(started(store_at(dir)).pinned.len, 0);
-    clean(dir);
+    assert_eq(started(entropy, store_of(dir)).pinned.len, 0);
     // With no data folder, no pins.
-    let (none, _) = start(["./main"], None);
+    let (none, _) = start(["./main"], stand_in(), None);
     assert_eq(none.pinned.len, 0);
 }
 
-fun started(s: Store): Model {
-    let (m, _) = start(["./main"], Some(s));
+fun started(entropy: Entropy, s: Store): Model {
+    let (m, _) = start(["./main"], World { entropy: entropy, ..stand_in() }, Some(s));
     m
 }

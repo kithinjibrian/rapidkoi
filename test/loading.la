@@ -1,7 +1,7 @@
 // Loading in the background: an address opens a loading tab and a task.
 // Results are handed to `update` by hand, so stale ones and refusals need no
 // network; the changed snapshot and end-to-end cases run the task over a
-// real local socket. Writes only under test/tmp/.
+// real local socket. Writes only in the test's own folder.
 import rapidkoi.shell { start, update, subscriptions };
 import rapidkoi.ui.layout { view };
 import rapidkoi.window.actions { Msg };
@@ -12,14 +12,12 @@ import rapidkoi.bundles.loader { Refusal };
 import rapidkoi.bundles.bundle { Bundle, Manifest, write };
 import rapidkoi.commands.publish { make_key, publish_site };
 import rapidkoi.commands.serve { handle };
-import rapidkoi.data.store { store_at };
 import kivuli { Cmd };
-import kivuli.testing { click, texts, Lookup };
+import kivuli.testing { click, texts, Lookup, run_tasks };
 import std.http { Request };
-import std.env;
-import std.fs;
 import std.task { sleep };
-import support { settle, write_icon, png };
+import support { settle, write_icon, png, stand_in, world_in, TestFs };
+import sites { Lab, lab, desk_of, folder };
 
 const ADDRESS: string = "rapidkoi://localhost:18771";
 
@@ -28,12 +26,12 @@ fun shows(m: Model, s: string): bool = texts(view(m)).any(fun(x: string) = x == 
 /** Whether the current app's trust marker, as its tooltip in the address box words it, reads `s`. */
 fun marks(m: Model, s: string): bool = match page_of(m) {
     .App(p) => marker_note(p, file_of(p.path)) == s,
-    Home => false,
+    .Home => false,
 };
 
 /** Opens ADDRESS from home, without running its task. */
 fun opening(): (Model, Cmd<Msg>) {
-    let (home, _) = start(["./main"], None);
+    let (home, _) = start(["./main"], stand_in(), None);
     update(Model { draft: ADDRESS, ..home }, Msg.Go)
 }
 
@@ -73,13 +71,14 @@ fun plain(): u8[] = write(Bundle {
 }).unwrap();
 
 /** The load number of the first tab's page, from the task's own message. */
-fun number(c: Cmd<Msg>): i64 = match c {
-    .Task(job) => match job() {
-        .Fetched(_, n, _) => n,
-        _ => -1,
-    },
-    _ => -1,
-};
+fun number(c: Cmd<Msg>): i64 {
+    for msg of run_tasks(c) {
+        if let .Fetched(_, n, _) = msg {
+            return n;
+        }
+    }
+    -1
+}
 
 @test
 fun an_address_opens_a_loading_tab_and_a_task() {
@@ -169,9 +168,9 @@ fun a_result_becomes_the_app_or_the_reason() {
 
 @test
 fun subscriptions_tick_only_while_loading() {
-    let (idle, _) = start(["./main"], None);
+    let (idle, _) = start(["./main"], stand_in(), None);
     let quiet = match subscriptions(idle) {
-        Quiet => true,
+        .Quiet => true,
         _ => false,
     };
     let (m, _) = opening();
@@ -182,89 +181,96 @@ fun subscriptions_tick_only_while_loading() {
     assert_eq((quiet, ticking), (true, true));
 }
 
-fun clean(path: string) {
-    if fs.is_dir(path) {
-        for name of fs.list_dir(path).unwrap() {
-            clean("{path}/{name}");
-        }
-        fs.remove_dir(path).unwrap();
-    } else if fs.exists(path) {
-        fs.remove_file(path).unwrap();
-    }
-}
-
-/** A signed site for localhost:PORT, published and served. */
-fun site(port: i64): string {
-    let dir = "{env.current_dir().unwrap()}/test/tmp/loading-{port}";
-    clean(dir);
-    clean("{dir}.key");
-    fs.make_dirs(dir).unwrap();
-    write_bytes("{dir}/m.wasm", [0, 97, 115, 109, 1, 0, 0, 0]).unwrap();
-    write_icon(dir);
-    write_file(
-        "{dir}/rapidkoi.toml",
-        "[app]\nname = \"Notes\"\nversion = \"1.0.0\"\nhost = \"localhost:{port}\"\nmodule = \"m.wasm\"\nicon = \"icon.png\"\n[publish]\nkey = \"{dir}.key\"\n",
+/** A signed site for localhost:PORT, published as `loading-{port}` in the test's folder (not served). */
+fun site(l: Lab, port: i64) {
+    let name = "loading-{port}";
+    l.dir.make_dirs(name).unwrap();
+    l.dir.write_bytes("{name}/m.wasm", [0, 97, 115, 109, 1, 0, 0, 0]).unwrap();
+    write_icon(l.dir, name);
+    l.dir.write_file(
+        "{name}/rapidkoi.toml",
+        "[app]\nname = \"Notes\"\nversion = \"1.0.0\"\nhost = \"localhost:{port}\"\nmodule = \"m.wasm\"\nicon = \"icon.png\"\n[publish]\nkey = \"{l.at}/{name}.key\"\n",
     ).unwrap();
-    make_key(dir).unwrap();
-    publish_site(dir).unwrap();
-    spawn http.serve("127.0.0.1:{port}", fun(r: Request) = handle("{dir}/site", port, r));
-    sleep(100);
-    dir
+    make_key(desk_of(l), "{l.at}/{name}").unwrap();
+    publish_site(desk_of(l), "{l.at}/{name}").unwrap();
+}
+
+/** Serves the site for PORT until cancelled: run it in a scope with `spawn`. */
+fun serving(l: Lab, port: i64): Result<(), string> {
+    let folder = l.dir.dir("loading-{port}/site").unwrap();
+    let fs = TestFs { root: l.dir };
+    http.serve(l.net, "127.0.0.1:{port}", fun(r: Request) = handle(fs, Some(folder), "", port, r))
 }
 
 @test
-fun a_changed_snapshot_loads_again_once_then_says_so() {
-    let dir = site(18772);
-    let (home, _) = start(["./main"], None);
-    // An app has one tab, so the same site can't load in two tabs: instead
-    // the load's task runs twice from one (empty) snapshot. The first result
-    // records the key in the keyring every copy of the model shares; the
-    // second then arrives at the load still waiting, its snapshot stale.
-    let (one, c1) = update(Model { draft: "rapidkoi://localhost:18772", ..home }, Msg.Go);
-    let first = match c1 {
-        .Task(job) => job(),
-        _ => Msg.Home,
+fun a_changed_snapshot_loads_again_once_then_says_so(
+    dir: Dir,
+    net: Net,
+    clock: Clock,
+    entropy: Entropy,
+) {
+    let l = lab(dir, net, clock, entropy);
+    site(l, 18772);
+    let r = scope sc {
+        let server = sc.spawn(serving(l, 18772));
+        sleep(100);
+        let (home, _) = start(["./main"], world_in(dir, net, clock, entropy), None);
+        // An app has one tab, so the same site can't load in two tabs: instead
+        // the load's task runs twice from one (empty) snapshot. The first result
+        // records the key in the keyring every copy of the model shares; the
+        // second then arrives at the load still waiting, its snapshot stale.
+        let (one, c1) = update(Model { draft: "rapidkoi://localhost:18772", ..home }, Msg.Go);
+        let first = run_tasks(c1)[0];
+        let second = run_tasks(c1)[0];
+        let _ = update(one, first);
+        let (b, again) = update(one, second);
+        assert_eq(is_task(again), true);
+        assert_eq(
+            match b.tabs[0].page.screen {
+                .Loading(_) => true,
+                _ => false,
+            },
+            true,
+        );
+        // Stale a second time (a hand-made stale result), the page says so.
+        let id = b.tabs[0].id;
+        let stale = match second {
+            .Fetched(_, _, f) => f,
+            _ => Fetched.Unsigned("", []),
+        };
+        let c = step(b, Msg.Fetched(id, number(again), stale));
+        assert_eq(shows(c, "Trust for localhost:18772 changed while it loaded; try again"), true);
+        // Run for real, the re-load opens it verified.
+        let settled = settle(b, again, update);
+        assert_eq(marks(settled, "localhost:18772 · verified (development)"), true);
+        server.cancel("done");
     };
-    let second = match c1 {
-        .Task(job) => job(),
-        _ => Msg.Home,
-    };
-    let _ = update(one, first);
-    let (b, again) = update(one, second);
-    assert_eq(is_task(again), true);
-    assert_eq(
-        match b.tabs[0].page.screen {
-            .Loading(_) => true,
-            _ => false,
-        },
-        true,
-    );
-    // Stale a second time (a hand-made stale result), the page says so.
-    let id = b.tabs[0].id;
-    let stale = match second {
-        .Fetched(_, _, f) => f,
-        _ => Fetched.Unsigned("", []),
-    };
-    let c = step(b, Msg.Fetched(id, number(again), stale));
-    assert_eq(shows(c, "Trust for localhost:18772 changed while it loaded; try again"), true);
-    // Run for real, the re-load opens it verified.
-    let settled = settle(b, again, update);
-    assert_eq(marks(settled, "localhost:18772 · verified (development)"), true);
-    clean(dir);
-    clean("{dir}.key");
+    r.unwrap();
 }
 
 @test
-fun end_to_end_start_returns_the_task_and_trust_is_saved() {
-    let dir = site(18773);
-    let s = store_at("test/tmp/loading-store");
-    clean(s.dir);
-    let (m, cmd) = start(["./main", "rapidkoi://localhost:18773"], Some(s));
-    assert_eq((loading(m), is_task(cmd)), (true, true));
-    let done = settle(m, cmd, update);
-    assert_eq(marks(done, "localhost:18773 · verified (development)"), true);
-    assert_eq(fs.is_file("{s.dir}/trust"), true);
-    clean(dir);
-    clean("{dir}.key");
-    clean(s.dir);
+fun end_to_end_start_returns_the_task_and_trust_is_saved(
+    dir: Dir,
+    net: Net,
+    clock: Clock,
+    entropy: Entropy,
+) {
+    let l = lab(dir, net, clock, entropy);
+    site(l, 18773);
+    let r = scope sc {
+        let server = sc.spawn(serving(l, 18773));
+        sleep(100);
+        let s = folder(l, "loading-store");
+        let (m, cmd) = start(
+            ["./main", "rapidkoi://localhost:18773"],
+            world_in(dir, net, clock, entropy),
+            Some(s),
+        );
+        assert_eq((loading(m), is_task(cmd)), (true, true));
+        let done = settle(m, cmd, update);
+        assert_eq(marks(done, "localhost:18773 · verified (development)"), true);
+        assert_eq(s.dir.is_file("trust"), true);
+        server.cancel("done");
+    };
+    r.unwrap();
 }
