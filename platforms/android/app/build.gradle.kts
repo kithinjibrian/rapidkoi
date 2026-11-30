@@ -9,7 +9,9 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "app.rapidkoi"
+        // As registered on Google Play; fixed for good once uploaded. The
+        // Kotlin package (`namespace`) is internal and can differ.
+        applicationId = "org.rapidkoi.app"
         // Android 10: the oldest lughac's Android target builds for, so
         // core can be linked later without raising it.
         minSdk = 29

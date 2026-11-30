@@ -30,7 +30,7 @@ Nothing runs an app yet. `core` isn't linked, so an app's page is empty. The she
 
 ### Must Do
 - **The project:**
-  - `platforms/android/`, application id `app.rapidkoi`, `minSdk` 29 (Android 10, the oldest lughac's Android target builds for), `targetSdk` and `compileSdk` 35.
+  - `platforms/android/`, application id `org.rapidkoi.app` (as registered on Google Play; the Kotlin package stays `app.rapidkoi`), `minSdk` 29 (Android 10, the oldest lughac's Android target builds for), `targetSdk` and `compileSdk` 35.
   - One activity, edge to edge.
   - The dark theme only, from Rapidkoi's own colours. The desktop ignores the system's theme too (DECISION-031).
 - **The shell's state is one Kotlin class with a pure `update`,** as the desktop's Elm architecture has it. The Compose screens only draw it and send its messages.
