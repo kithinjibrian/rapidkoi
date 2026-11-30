@@ -22,19 +22,21 @@ android {
     // RAPIDKOI_* variables say where it is and its passwords; otherwise it
     // builds unsigned. The key and its passwords never live in this
     // repository.
-    val keystore = System.getenv("RAPIDKOI_KEYSTORE")
-    val storePassword = System.getenv("RAPIDKOI_KEYSTORE_PASSWORD")
-    val keyAlias = System.getenv("RAPIDKOI_KEY_ALIAS")
-    val keyPassword = System.getenv("RAPIDKOI_KEY_PASSWORD")
-    val signed = listOf(keystore, storePassword, keyAlias, keyPassword).all { !it.isNullOrEmpty() }
+    // Named apart from the signing config's own properties, which a bare
+    // name inside `create` would mean instead.
+    val envKeystore = System.getenv("RAPIDKOI_KEYSTORE")
+    val envStorePassword = System.getenv("RAPIDKOI_KEYSTORE_PASSWORD")
+    val envKeyAlias = System.getenv("RAPIDKOI_KEY_ALIAS")
+    val envKeyPassword = System.getenv("RAPIDKOI_KEY_PASSWORD")
+    val signed = listOf(envKeystore, envStorePassword, envKeyAlias, envKeyPassword).all { !it.isNullOrEmpty() }
 
     signingConfigs {
         if (signed) {
             create("release") {
-                storeFile = file(keystore!!)
-                this.storePassword = storePassword
-                this.keyAlias = keyAlias
-                this.keyPassword = keyPassword
+                storeFile = file(envKeystore!!)
+                storePassword = envStorePassword
+                keyAlias = envKeyAlias
+                keyPassword = envKeyPassword
             }
         }
     }
