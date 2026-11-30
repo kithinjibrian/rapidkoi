@@ -1,0 +1,487 @@
+// Answering an app's asks: keys and sign-in, your name, permissions and
+// approvals, preferences and the time. An echo guest's state is the answer it
+// got, so each test reads exactly what Rapidkoi sent. Each test writes only in
+// its own folder.
+import rapidkoi.shell { update };
+import rapidkoi.window.window { Model, with_pages };
+import rapidkoi.ui.layout { view };
+import rapidkoi.guest.effects { answer_all };
+import rapidkoi.data.restoring { restore };
+import rapidkoi.window.tabs { AppPage, Pin, Screen, open_module, state_of };
+import rapidkoi.window.restarts { with_saved };
+import rapidkoi.window.actions { Msg, Approval, Answer, PanelPage };
+import core.bundles.permissions { Permission, Setting };
+import rapidkoi.people.access { key_of };
+import core.bundles.bundle { Manifest };
+import rapidkoi.guest.home { pins_of, left_off_of, session_of };
+import core.data.openfile { Open, OpenTab };
+import kivuli { Cmd };
+import core.trust.verify { Trust, Standing };
+import core.people.identity { master, public_key, sign_in_message };
+import rapidkoi.people.account { forget_app };
+import core.people.people { People, Person, person, with_person, nobody, with_setting, setting_of };
+import core.guest.events { Happened, event_for };
+import rapidkoi.data.preferences { prefs_value };
+import core.data.store { Store };
+import rapidkoi.window.world { World };
+import cbor { Value, Entry, encode, decode, Limits };
+import std.crypto { ed25519_verify };
+import wasmtime { Engine, Module };
+import testkit {
+    echo_init,
+    echo_opening,
+    event_in,
+    t,
+    kv,
+    leaf,
+    fixed,
+    counter_tree,
+    result_of,
+    Y2K_MS,
+    StillClock,
+};
+import support { stand_in, world_in, store_of };
+import kivuli.testing { texts };
+
+const HOST: string = "notes.acme.com";
+
+/** An init result asking for `effects`. */
+fun asking(wanted: Value[]): u8[] = encode(
+    Value.Map([
+        Entry { key: t("state"), value: kv([]) },
+        Entry { key: t("effects"), value: Value.Array(wanted) },
+    ]),
+);
+
+/** An echo page asking at init; signed by `HOST` when `signed`. */
+fun page(wanted: Value[], signed: bool): AppPage {
+    let engine = Engine.new();
+    let p = open_module(
+        "notes",
+        "rapidkoi://notes.acme.com",
+        engine,
+        Module.from_text(engine, echo_init(asking(wanted))).unwrap(),
+    );
+    if !signed {
+        return p;
+    }
+    AppPage {
+        trust: Some(Trust {
+            host: HOST,
+            key: [3; 32],
+            standing: Standing.Verified,
+            build: [0; 32],
+            separate: false,
+            since: 0,
+            origin: [3; 32],
+        }),
+        ..p,
+    }
+}
+
+/** A window on `s` showing `p`, its effects answered. */
+fun answered(w: World, s: Store, p: AppPage): Model {
+    let engine = Engine.new();
+    answer_all(restore(with_pages(w, engine, [p]), s)).0
+}
+
+/** The answer the echo page got last: the event its state holds. */
+fun got(m: Model): u8[] = event_in(state_of(m.tabs[0].page).unwrap_or([]));
+
+/** The event Rapidkoi sends with an answer. */
+fun answer(msg: Value, value: Value): u8[] = event_for(Happened.Answer(msg, value));
+
+@test
+fun a_signed_app_gets_its_own_public_key(dir: Dir, net: Net, clock: Clock, entropy: Entropy) {
+    let w = world_in(dir, net, clock, entropy);
+    let s = store_of(dir);
+    let m = answered(w, s, page([kv([("kind", t("identity")), ("msg", t("me"))])], true));
+    let pk = public_key(master(s, entropy).unwrap(), HOST, [3; 32], 0).unwrap();
+    assert_eq(got(m), answer(t("me"), Value.Bytes(pk)));
+    assert_eq(m.tabs[0].page.asks.len, 0);
+}
+
+@test
+fun a_sign_in_signature_checks_with_that_key_over_the_host(
+    dir: Dir,
+    net: Net,
+    clock: Clock,
+    entropy: Entropy,
+) {
+    let w = world_in(dir, net, clock, entropy);
+    let s = store_of(dir);
+    let m = answered(
+        w,
+        s,
+        page(
+            [
+                kv([
+                    ("kind", t("sign")),
+                    ("msg", t("signed")),
+                    ("challenge", Value.Bytes([5, 6, 7])),
+                ]),
+            ],
+            true,
+        ),
+    );
+    let pk = public_key(master(s, entropy).unwrap(), HOST, [3; 32], 0).unwrap();
+    let reply = decode(got(m), Limits.default()).unwrap();
+    let sig = reply.get("value").unwrap().as_bytes().unwrap();
+    assert_eq(ed25519_verify(pk, sign_in_message(HOST, [5, 6, 7]), sig), true);
+}
+
+@test
+fun an_unsigned_app_gets_nothing(dir: Dir, net: Net, clock: Clock, entropy: Entropy) {
+    let w = world_in(dir, net, clock, entropy);
+    let s = store_of(dir);
+    let m = answered(w, s, page([kv([("kind", t("identity")), ("msg", t("me"))])], false));
+    assert_eq(got(m), answer(t("me"), Value.Null));
+    // No master secret is made for an unsigned app.
+    assert_eq(dir.exists("identity"), false);
+}
+
+@test
+fun sign_in_off_gets_nothing_and_a_forgotten_app_gets_a_newer_key(
+    dir: Dir,
+    net: Net,
+    clock: Clock,
+    entropy: Entropy,
+) {
+    let w = world_in(dir, net, clock, entropy);
+    let s = store_of(dir);
+    let engine = Engine.new();
+    let base = restore(
+        with_pages(w, engine, [page([kv([("kind", t("identity")), ("msg", t("me"))])], true)]),
+        s,
+    );
+    let out = Model {
+        people: with_person(base.people, Person {
+            signs_in: false,
+            ..person(base.people, HOST, [3; 32]),
+        }),
+        ..base,
+    };
+    assert_eq(got(answer_all(out).0), answer(t("me"), Value.Null));
+    let again = restore(
+        with_pages(w, engine, [page([kv([("kind", t("identity")), ("msg", t("me"))])], true)]),
+        s,
+    );
+    // Generation 2 from an older file, then forgotten: reopened, it's at 3.
+    let mm = master(s, entropy).unwrap();
+    let carried = with_person(again.people, Person {
+        generation: 2,
+        ..person(again.people, HOST, [3; 32]),
+    });
+    let over = Model { people: forget_app(carried, Some(mm), HOST, [3; 32]).unwrap(), ..again };
+    let given = got(answer_all(over).0);
+    assert_eq(given, answer(t("me"), Value.Bytes(public_key(mm, HOST, [3; 32], 3).unwrap())));
+    for g of [0, 1, 2] {
+        assert_eq(
+            given != answer(t("me"), Value.Bytes(public_key(mm, HOST, [3; 32], g).unwrap())),
+            true,
+        );
+    }
+}
+
+/** A page whose screen says hello by name. */
+fun greeting(): AppPage {
+    let engine = Engine.new();
+    // The name is in `parts`, which Rapidkoi fills in, so the app never learns it.
+    let tree = leaf("text", [
+        (
+            "parts",
+            Value.Array([
+                t("Hello, "),
+                kv([("name", t("first"))]),
+                t(" "),
+                kv([("name", t("last"))]),
+                t("!"),
+            ]),
+        ),
+    ]);
+    open_module(
+        "hi",
+        "hi.wasm",
+        engine,
+        Module.from_text(engine, fixed(kv([]), encode(tree), result_of(kv([])))).unwrap(),
+    )
+}
+
+@test
+fun an_app_shows_your_name_without_knowing_it() {
+    let engine = Engine.new();
+    let m = with_pages(stand_in(), engine, [greeting()]);
+    let named = Model { people: People { first: "Brian", last: "Kithinji", ..m.people }, ..m };
+    assert_eq(texts(view(named)).any(fun(x: string) = x == "Hello, Brian Kithinji!"), true);
+    // With no name set, the parts are left empty.
+    assert_eq(texts(view(m)).any(fun(x: string) = x == "Hello,  !"), true);
+    // The name is only drawn, never sent: the app's state is still the empty map it began as.
+    assert_eq(state_of(named.tabs[0].page), Some(encode(kv([]))));
+}
+
+@test
+fun a_resumed_app_asks_again_when_opened(dir: Dir, net: Net, clock: Clock, entropy: Entropy) {
+    let w = world_in(dir, net, clock, entropy);
+    let s = store_of(dir);
+    let ask = encode(
+        Value.Map([
+            Entry { key: t("state"), value: kv([]) },
+            Entry {
+                key: t("effects"),
+                value: Value.Array([kv([("kind", t("identity")), ("msg", t("me"))])]),
+            },
+        ]),
+    );
+    let engine = Engine.new();
+    let p = AppPage {
+        trust: Some(Trust {
+            host: HOST,
+            key: [3; 32],
+            standing: Standing.Verified,
+            build: [0; 32],
+            separate: false,
+            since: 0,
+            origin: [3; 32],
+        }),
+        ..open_module(
+            "notes",
+            "rapidkoi://notes.acme.com",
+            engine,
+            Module.from_text(engine, echo_opening(ask)).unwrap(),
+        ),
+    };
+    // An app resumed from saved state skips init, but `on_open` still runs, so it asks there.
+    let (resumed, _) = with_saved(p, encode(kv([])), 1);
+    assert_eq(resumed.asks.len, 1);
+    let m = answer_all(restore(with_pages(w, engine, [resumed]), s)).0;
+    let pk = public_key(master(s, entropy).unwrap(), HOST, [3; 32], 0).unwrap();
+    assert_eq(got(m), answer(t("me"), Value.Bytes(pk)));
+}
+
+/** An echo page asking `kind` (with `extra` fields) at init, its manifest declaring `declared`. */
+fun holding(kind: string, extra: (string, Value)[], declared: string[]): AppPage {
+    let mut fields = [("kind", t(kind)), ("msg", t("got"))];
+    for e of extra {
+        fields.push(e);
+    }
+    AppPage {
+        manifest: Some(Manifest {
+            contract: 11,
+            name: "notes",
+            version: "1.0.0",
+            description: None,
+            state_version: 1,
+            icon: None,
+            banners: [],
+            servers: [],
+            permissions: declared,
+            controls: None,
+            primary_color: None,
+            widgets: [],
+        }),
+        ..page([kv(fields)], false),
+    }
+}
+
+/** A window with your pins showing `p`, its effects answered: the model and the commands. */
+fun asked(p: AppPage): (Model, Cmd<Msg>) = answer_all(Model {
+    pinned: [Pin { name: "Quote", path: "rapidkoi://quote.dafifi.net", icon: None, origin: None }],
+    ..with_pages(stand_in(), Engine.new(), [p]),
+});
+
+fun stopped_why(m: Model): string = match m.tabs[0].page.screen {
+    .Stopped(why, _) => why,
+    _ => "running",
+};
+
+/** Every message a command sends after a delay. */
+fun later(c: Cmd<Msg>): Msg[] = match c {
+    .After(_, msg) => [msg],
+    .Batch(cs) => {
+        let mut all: Msg[] = [];
+        for inner of cs {
+            for msg of later(inner) {
+                all.push(msg);
+            }
+        }
+        all
+    }
+    _ => [],
+};
+
+@test
+fun a_holder_reads_your_pins_and_where_you_left_off() {
+    let (m, _) = asked(holding("pins", [], ["read_pins"]));
+    assert_eq(got(m), answer(t("got"), pins_of(m)));
+    let (left, _) = asked(holding("left_off", [], ["read_left_off"]));
+    assert_eq(got(left), answer(t("got"), left_off_of(left)));
+}
+
+@test
+fun asking_without_declaring_stops_the_app() {
+    // Unlike a blocked ask, an undeclared one stops the app with a reason.
+    let (m, c) = asked(holding("pins", [], ["read_left_off"]));
+    assert_eq(stopped_why(m), "This app asked for reading your pins without declaring it");
+    let (left, _) = asked(holding("left_off", [], []));
+    assert_eq(
+        stopped_why(left),
+        "This app asked for reading your recent places without declaring it",
+    );
+    let (open, sent) = asked(holding("open_pin", [("index", Value.int(0))], ["read_pins"]));
+    assert_eq(stopped_why(open), "This app asked for opening your apps without declaring it");
+    assert_eq(later(sent), []);
+    let (cont, _) = asked(holding("continue", [], []));
+    assert_eq(stopped_why(cont), "This app asked for opening your apps without declaring it");
+    assert_eq(later(c), []);
+}
+
+@test
+fun open_pin_and_continue_open_through_the_window() {
+    let (_, c) = asked(holding("open_pin", [("index", Value.int(0))], ["open_apps"]));
+    assert_eq(later(c), [Msg.OpenPinned("rapidkoi://quote.dafifi.net", None)]);
+    let (_, past) = asked(holding("open_pin", [("index", Value.int(1))], ["open_apps"]));
+    assert_eq(later(past), []);
+    // With nowhere left off, Continue opens nothing.
+    let (_, none) = asked(holding("continue", [], ["open_apps"]));
+    assert_eq(later(none), []);
+}
+
+/** `asked`, with the person's setting for `p`'s permission. */
+fun set(p: AppPage, permission: Permission, s: Setting): (Model, Cmd<Msg>) = answer_all(Model {
+    pinned: [Pin { name: "Quote", path: "rapidkoi://quote.dafifi.net", icon: None, origin: None }],
+    people: with_setting(nobody(), key_of(p), permission, s),
+    ..with_pages(stand_in(), Engine.new(), [p]),
+});
+
+@test
+fun blocked_answers_with_nothing_and_the_app_runs_on() {
+    // Blocking is your choice, not the app's mistake: it gets an empty answer.
+    let (m, _) = set(holding("pins", [], ["read_pins"]), Permission.ReadPins, Setting.Blocked);
+    assert_eq(got(m), answer(t("got"), Value.Array([])));
+    let (left, _) = set(
+        holding("left_off", [], ["read_left_off"]),
+        Permission.ReadLeftOff,
+        Setting.Blocked,
+    );
+    assert_eq(got(left), answer(t("got"), Value.Null));
+    let (_, c) = set(
+        holding("open_pin", [("index", Value.int(0))], ["open_apps"]),
+        Permission.OpenApps,
+        Setting.Blocked,
+    );
+    assert_eq(later(c), []);
+}
+
+@test
+fun needs_approval_waits_for_the_person() {
+    let p = holding("pins", [], ["read_pins"]);
+    let (m, _) = set(p, Permission.ReadPins, Setting.Ask);
+    assert_eq(
+        m.approval,
+        Some(Approval { tab: Some(0), permission: Permission.ReadPins, app: "notes" }),
+    );
+    assert_eq(m.tabs[0].page.asks.len, 1);
+    // Allow once answers, and the setting stays as it was.
+    let (once, _) = update(m, Msg.Approve(Answer.Once));
+    assert_eq(got(once), answer(t("got"), pins_of(once)));
+    assert_eq(
+        (once.approval, setting_of(once.people, key_of(p), Permission.ReadPins)),
+        (None, Setting.Ask),
+    );
+    // Always allow answers and allows from now on. The app is then told its
+    // settings changed, so that is the last event it got, and only the
+    // approval and the setting are checked.
+    let (always, _) = update(m, Msg.Approve(Answer.Always));
+    assert_eq((always.approval, always.tabs[0].page.asks.len), (None, 0));
+    assert_eq(setting_of(always.people, key_of(p), Permission.ReadPins), Setting.Allowed);
+    // Don't allow answers as a blocked ask does, and the app is then told its
+    // settings changed in the same way.
+    let (deny, _) = update(m, Msg.Approve(Answer.Deny));
+    assert_eq((deny.approval, deny.tabs[0].page.asks.len), (None, 0));
+}
+
+@test
+fun leaving_the_page_keeps_the_approval_waiting() {
+    // The approval belongs to its own tab, so leaving the tab doesn't answer it.
+    let p = holding("pins", [], ["read_pins"]);
+    let (m, _) = set(p, Permission.ReadPins, Setting.Ask);
+    let (left, _) = update(m, Msg.NewTab);
+    assert_eq(left.approval.is_some(), true);
+    let (back, _) = update(left, Msg.Select(m.tabs[0].id));
+    assert_eq(back.approval.is_some(), true);
+}
+
+@test
+fun an_approval_waits_while_a_card_is_open() {
+    // Never asked over the settings card you're using: it waits until it closes.
+    let p = holding("pins", [], ["read_pins"]);
+    let m = Model {
+        pinned: [
+            Pin { name: "Quote", path: "rapidkoi://quote.dafifi.net", icon: None, origin: None },
+        ],
+        people: with_setting(nobody(), key_of(p), Permission.ReadPins, Setting.Ask),
+        panel: Some(PanelPage.Permissions),
+        ..with_pages(stand_in(), Engine.new(), [p]),
+    };
+    let (open, _) = answer_all(m);
+    assert_eq((open.approval, open.tabs[0].page.asks.len), (None, 1));
+    let (closed, _) = update(open, Msg.ClosePanel);
+    assert_eq(closed.approval.is_some(), true);
+}
+
+@test
+fun the_new_tab_reads_and_restores_the_last_session() {
+    // The last session needs `restore_session`, like the other built-in reads.
+    let o = Open {
+        apps: [],
+        tabs: [
+            OpenTab { link: [], path: "a.wasm", instance: "", label: None, seen: 0, origin: None },
+        ],
+        current: None,
+    };
+    let (m, _) = answer_all(Model {
+        previous: Some(o),
+        ..with_pages(stand_in(), Engine.new(), [holding("session", [], ["restore_session"])]),
+    });
+    assert_eq(got(m), answer(t("got"), session_of(m)));
+    let (_, c) = asked(holding("restore_session", [], ["restore_session"]));
+    assert_eq(later(c), [Msg.RestoreSession]);
+    let (refused, _) = asked(holding("restore_session", [], ["open_apps"]));
+    assert_eq(
+        stopped_why(refused),
+        "This app asked for restoring your last session without declaring it",
+    );
+}
+
+@test
+fun any_app_reads_the_person_s_choices() {
+    // Theme, more contrast and text size need no permission.
+    let (m, _) = asked(holding("preferences", [], []));
+    assert_eq(got(m), answer(t("got"), prefs_value(m.prefs)));
+}
+
+@test
+fun any_app_learns_the_time_in_utc_to_the_second() {
+    // The time in UTC says nothing of where you are, so it needs no permission.
+    // The clock stands a second and a half past 2000-01-01: the app gets the
+    // second, rounded down.
+    let p = holding("now", [], []);
+    let w = World { clock: StillClock { ms: Y2K_MS + 1500 }, ..stand_in() };
+    let (m, _) = answer_all(Model { world: w, ..with_pages(w, Engine.new(), [p]) });
+    assert_eq(got(m), answer(t("got"), Value.int(Y2K_MS + 1000)));
+}
+
+@test
+fun only_rapidkoi_s_settings_may_change_them() {
+    let light = [("name", t("theme")), ("value", t("light"))];
+    let (m, _) = asked(holding("set_preference", light, ["change_settings"]));
+    assert_eq((m.prefs.light, m.theme.name), (true, "light"));
+    let (no, _) = asked(holding("set_preference", light, []));
+    assert_eq(
+        stopped_why(no),
+        "This app asked for changing Rapidkoi's settings without declaring it",
+    );
+    let bad = [("name", t("text_size")), ("value", Value.int(133))];
+    let (refused, _) = asked(holding("set_preference", bad, ["change_settings"]));
+    assert_eq(stopped_why(refused), "text_size must be 80 to 200, in steps of 5");
+}

@@ -1,0 +1,291 @@
+/**
+ * The sidebar, pure: the dock of Rapidkoi's apps down the window's right.
+ * Pinned apps come first, open or not, then a line, then the other open
+ * apps and empty tabs, then +. All apps is the dock's last button. Once the
+ * apps don't fit they scroll, and + stays at the bottom.
+ *
+ * The current app's icon is ringed in the accent and has a ×, which Ctrl+W
+ * presses; any other open app shows its × while hovered. Each has a
+ * right-click menu.
+ *
+ * Doesn't decide the order tabs were made in: that's `window.window`.
+ */
+import window.apps { tab_of as app_tab, same };
+import window.pins { pins_app, origin_of };
+import core.trust.verify { known_for };
+import core.trust.publishers { apps_at };
+import ui.several { dot, met };
+import kivuli {
+    View,
+    Align,
+    Image,
+    MenuEntry,
+    column,
+    icon,
+    image,
+    item,
+    menu_separator,
+    overlay,
+    scroll_fit,
+    spacer,
+    text,
+    Group,
+};
+import kivuli.ui { Button, Menu, button_with as ui_button_with, separator };
+import window.actions { Msg, TabAction, PinAction };
+import window.tabs { Tab, Pin, AppPage };
+import window.window { Model, order as tab_order, open_tab_of };
+import window.instances { instances_of };
+import ui.frame { label, initial, icon_of };
+import ui.tokens { SPACE_XS, SPACE_SM, HEADER_ICON, TAB_CLOSE, TAB_CLOSE_ICON, gap, square };
+import ui.themes { heading };
+import ui.schemes { Theme };
+import ui.frame_looks { app_button, app_current, tab_close, tab_close_on_hover, count_badge };
+import ui.icons { Icon, icon as iconsax };
+
+/** Builds the sidebar's column: the apps, +, and All apps, top to bottom. */
+fun view(m: Model): View<Msg> {
+    let t = m.theme;
+    let mut pinned: View<Msg>[] = [];
+    for p of m.pinned {
+        // A pin is one app, so at an address with several it's found by its key.
+        match tab_by_id_opt(m, app_tab(m, p.path, p.origin)) {
+            // Pinned and open, it's one button, standing for its tab.
+            .Some(tab) => pinned.push(open_app(m, tab, true)),
+            .None => pinned.push(closed_pin(t, p)),
+        }
+    }
+    // The rest, app and empty tabs, in the order they were made.
+    let mut rest: View<Msg>[] = [];
+    for id of dock_order(m) {
+        match tab_by_id(m, id) {
+            .Some(tab) => rest.push(open_app(m, tab, false)),
+            .None => rest.push(empty_tab(m, id)),
+        }
+    }
+    let mut all = pinned;
+    if pinned.len > 0 && rest.len > 0 {
+        all.push(separator());
+    }
+    for v of rest {
+        all.push(v);
+    }
+    let plus = ui_button_with([icon("list-add-symbolic").size(HEADER_ICON)], Msg.NewTab).style(
+        app_button(t),
+    ).tooltip("Add a tab").shortcut("Ctrl+T").align(Align.Center);
+    // + sits right under the last app, as in Chrome's tab strip, and stays
+    // at the bottom once the apps scroll. `scroll_fit` grows only as tall as
+    // its apps, so the spare room goes to the spacer and All apps stays
+    // pinned to the end of the dock.
+    column([scroll_fit(column(all).style([gap(SPACE_SM)])), plus, spacer(), all_apps(m)]).style([
+        gap(SPACE_SM),
+    ])
+}
+
+/**
+ * Returns every tab's id, app and empty, in the order they were made: the
+ * sidebar's order for the tabs that aren't pinned.
+ */
+fun order(m: Model): i64[] = tab_order(m);
+
+/**
+ * The dock's entries below the pins, in order: one per app that isn't
+ * pinned, at its first window's place and standing for its last-used
+ * window, and one per empty tab. Opening another window of an app never
+ * moves its entry, so the dock doesn't shuffle under the person.
+ */
+fun dock_order(m: Model): i64[] {
+    let all = order(m);
+    let mut out: i64[] = [];
+    for i of range(0, all.len) {
+        match tab_by_id(m, all[i]) {
+            .Some(tab) => {
+                let pinned = m.pinned.any(
+                    fun(p: Pin) = pins_app(p, tab.page.path, origin_of(tab.page)),
+                );
+                // Only the app's first window places its entry.
+                let mut first = true;
+                for j of range(0, i) {
+                    if let .Some(earlier) = tab_by_id(m, all[j]) {
+                        if same(earlier.page, tab.page) {
+                            first = false;
+                        }
+                    }
+                }
+                if !pinned && first && tab.page.path != ALL_APPS {
+                    if let .Some(shown) = app_tab(m, tab.page.path, origin_of(tab.page)) {
+                        out.push(shown);
+                    }
+                }
+            }
+            .None => out.push(all[i]),
+        }
+    }
+    out
+}
+
+/** The app tab with this id, if it's one. */
+fun tab_by_id(m: Model, id: i64): Option<Tab> {
+    for tab of m.tabs {
+        if tab.id == id {
+            return Some(tab);
+        }
+    }
+    None
+}
+
+/** An empty tab: the new-tab placeholder, ringed when current, its ×, a menu with Close. */
+fun empty_tab(m: Model, id: i64): View<Msg> {
+    let t = m.theme;
+    let current = m.current == Some(id);
+    let mut look = app_button(t);
+    if current {
+        for x of app_current(t) {
+            look.push(x);
+        }
+    }
+    let button = ui_button_with([icon("tab-new-symbolic").size(HEADER_ICON)], Msg.Select(id)).style(
+        look,
+    ).tooltip("New tab").menu([item("Close", Msg.CloseTab(id))]).style([Menu.look()]);
+    with_close(t, id, button, "New tab", current)
+}
+
+/** The tab with this id, when there's an id. */
+fun tab_by_id_opt(m: Model, id: Option<i64>): Option<Tab> = match id {
+    .Some(i) => tab_by_id(m, i),
+    .None => None,
+};
+
+/**
+ * An open app, as one entry however many instances it has: its icon, the
+ * ring when one of them is current, its ×, a count past one, and its menu.
+ * The current entry's ×, or Ctrl+W, closes the instance in front; another
+ * entry's × closes every instance.
+ */
+fun open_app(m: Model, tab: Tab, pinned: bool): View<Msg> {
+    let t = m.theme;
+    let all = instances_of(m, tab.id);
+    let current = all.any(fun(x: Tab) = m.current == Some(x.id));
+    let mut look = app_button(t);
+    if current {
+        for x of app_current(t) {
+            look.push(x);
+        }
+    }
+    // When its address has several apps, its colour sits on its icon's
+    // corner to tell them apart.
+    let shown = face(t, tab.page.name, tab.page.path, tab.page.icon);
+    let marked = match tab.page.trust {
+        .Some(tr) => {
+            let here = apps_at(known_for(m.ring, tr.host), tr.host);
+            if here.len > 1 {
+                overlay(shown, [dot(t, met(here), tr.origin).place(Align.Start, Align.End)])
+            } else {
+                shown
+            }
+        }
+        .None => shown,
+    };
+    let button = ui_button_with([marked], Msg.Select(tab.id)).style(look).tooltip(
+        label(tab.page),
+    ).menu([
+        if all.len > 1 {
+            item("Close all", Msg.CloseApp(tab.id))
+        } else {
+            item("Close", Msg.OnTab(tab.id, TabAction.Close))
+        },
+        item(if pinned { "Unpin" } else { "Pin" }, Msg.OnTab(tab.id, TabAction.TogglePin)),
+        menu_separator(),
+        item("Forget this app…", Msg.OnTab(tab.id, TabAction.Forget)),
+    ]).style([Menu.look()]);
+    let closing = if current {
+        Msg.CloseTab(m.current.unwrap_or(tab.id))
+    } else {
+        Msg.CloseApp(tab.id)
+    };
+    let mut layers = [close_button(t, closing, tab.page.name, current)];
+    if all.len > 1 {
+        layers.push(text(count_text(all.len)).style(count_badge(t)).place(Align.End, Align.End));
+    }
+    overlay(button, layers).style([Group.mark()]).name("tab-{tab.id}").align(Align.Center)
+}
+
+/**
+ * Returns the dock's count of an app's instances, as its badge shows it:
+ * up to 9, then "9+", so the badge stays small.
+ */
+fun count_text(n: i64): string = if n > 9 { "9+" } else { "{n}" };
+
+/**
+ * A tab's button with its × over the top-right corner, named `tab-{id}` so
+ * the shell can scroll it into view. The overlay is the group: a layer
+ * isn't inside its base, so marking the button wouldn't reach the ×.
+ */
+fun with_close(
+    t: Theme,
+    id: i64,
+    button: View<Msg>,
+    name: string,
+    current: bool,
+): View<Msg> = overlay(button, [close_button(t, Msg.CloseTab(id), name, current)]).style([
+    Group.mark(),
+]).name("tab-{id}").align(Align.Center);
+
+/** A tab's ×: always shown on the current tab, with Ctrl+W; on the others, while hovered. */
+fun close_button(t: Theme, closing: Msg, name: string, current: bool): View<Msg> {
+    let x = ui_button_with(
+        [
+            image(iconsax(Icon.Close, t.on_frame)).style([square(TAB_CLOSE_ICON)]).align(
+                Align.Center,
+            ),
+        ],
+        closing,
+    ).tooltip("Close {name}").place(Align.End, Align.Start);
+    // Only the current tab's × takes Ctrl+W, so the window has just one.
+    if current { x.style(tab_close(t)).shortcut("Ctrl+W") } else { x.style(tab_close_on_hover(t)) }
+}
+
+/** A pinned app that isn't open: its icon, opening it, and its menu. */
+fun closed_pin(t: Theme, p: Pin): View<Msg> = ui_button_with(
+    [face(t, p.name, p.path, p.icon)],
+    Msg.OpenPinned(p.path, p.origin),
+).style(app_button(t)).tooltip("Open {p.name}").menu([
+    item("Open", Msg.OnPin(p.path, p.origin, PinAction.Open)),
+    item("Unpin", Msg.OnPin(p.path, p.origin, PinAction.Unpin)),
+    menu_separator(),
+    item("Forget this app…", Msg.OnPin(p.path, p.origin, PinAction.Forget)),
+]).style([Menu.look()]).align(Align.Center);
+
+/** An app's icon, or its initial without one. */
+fun face(t: Theme, name: string, path: string, bytes: Option<u8[]>): View<Msg> = match icon_of(
+    path,
+    bytes,
+) {
+    .Some(img) => image(img).style([square(HEADER_ICON)]).align(Align.Center),
+    // The initial stays at the base text size, whatever the person's
+    // text size, so the dock keeps its width.
+    .None => text(initial(name)).style(heading(Theme { scale: 1.0, ..t })).align(Align.Center),
+};
+
+/** All apps' path. Its tab is the dock's last button, so it's never listed with the other apps. */
+const ALL_APPS: string = "builtin:allapps";
+
+/**
+ * The dock's last button, opening All apps. It's ringed while All apps is
+ * in front, as the current app is.
+ */
+fun all_apps(m: Model): View<Msg> {
+    let t = m.theme;
+    let mut look = app_button(t);
+    if m.current.and_then(fun(id: i64) = tab_by_id(m, id)).map(
+        fun(tab: Tab) = tab.page.path == ALL_APPS,
+    ).unwrap_or(false) {
+        for x of app_current(t) {
+            look.push(x);
+        }
+    }
+    ui_button_with(
+        [image(iconsax(Icon.Apps, t.on_frame)).style([square(HEADER_ICON)]).align(Align.Center)],
+        Msg.OpenAllApps,
+    ).style(look).tooltip("All apps").align(Align.Center)
+}

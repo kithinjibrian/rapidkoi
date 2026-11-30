@@ -1,0 +1,94 @@
+// Recording recent places as windows move, pure: a window's place is
+// recorded when it first runs, when its address or title changes, and when
+// it leaves the front, the window in front last. Never the new tab, All apps
+// or a window that isn't running. An app that runs joins your apps. No
+// display.
+import rapidkoi.window.remembering { noted };
+import rapidkoi.window.window { Model, with_pages };
+import rapidkoi.window.tabs { AppPage, Tab, open_module, failed_page };
+import rapidkoi.window.recent { Place };
+import rapidkoi.window.yourapps { App };
+import wasmtime { Engine, Module };
+import testkit { echo };
+import support { stand_in };
+
+fun app(engine: Engine, name: string): AppPage = open_module(
+    name,
+    "apps/{name}.wasm",
+    engine,
+    Module.from_text(engine, echo()).unwrap(),
+);
+
+fun names(m: Model): string[] = m.recent.places.map(fun(p: Place) = p.name);
+
+@test
+fun a_window_newly_open_or_retitled_or_leaving_the_front_is_recorded() {
+    let engine = Engine.new();
+    let one = with_pages(stand_in(), engine, [app(engine, "a")]);
+    let none = with_pages(stand_in(), engine, []);
+    assert_eq(names(noted(none, one)), ["a"]);
+    assert_eq(names(noted(one, one)), []);
+    let titled = Model {
+        tabs: [
+            Tab { page: AppPage { title: Some("Shopping"), ..one.tabs[0].page }, ..one.tabs[0] },
+        ],
+        ..one,
+    };
+    assert_eq(m_titles(noted(one, titled)), [Some("Shopping")]);
+}
+
+fun m_titles(m: Model): Option<string>[] = m.recent.places.map(fun(p: Place) = p.title);
+
+@test
+fun the_window_in_front_is_the_newest() {
+    let engine = Engine.new();
+    let two = with_pages(stand_in(), engine, [app(engine, "a"), app(engine, "b")]);
+    let empty = with_pages(stand_in(), engine, []);
+    // Both are newly open with b in front: b is recorded last, so it's the newest.
+    let front_b = Model { current: Some(two.tabs[1].id), ..two };
+    assert_eq(names(noted(empty, front_b)), ["b", "a"]);
+    // Only a moved, leaving the front for b, so only a is recorded.
+    let front_a = Model { current: Some(two.tabs[0].id), ..two };
+    assert_eq(names(noted(front_a, front_b)), ["a"]);
+}
+
+@test
+fun the_new_tab_and_windows_not_running_are_never_recorded() {
+    let engine = Engine.new();
+    let none = with_pages(stand_in(), engine, []);
+    // Rapidkoi's own apps are recorded, but never the new tab.
+    let settings = with_pages(stand_in(), engine, [
+        AppPage { path: "builtin:settings", ..app(engine, "Settings") },
+    ]);
+    assert_eq(names(noted(none, settings)), ["Settings"]);
+    let newtab = with_pages(stand_in(), engine, [
+        AppPage { path: "builtin:newtab", ..app(engine, "New tab") },
+    ]);
+    assert_eq(names(noted(none, newtab)), []);
+    // Nor All apps: like the new tab, it's where you find apps, not one you used.
+    let all = with_pages(stand_in(), engine, [
+        AppPage { path: "builtin:allapps", ..app(engine, "All apps") },
+    ]);
+    assert_eq(names(noted(none, all)), []);
+    let broken = with_pages(stand_in(), engine, [
+        failed_page("gone.wasm", "Couldn't read gone.wasm"),
+    ]);
+    assert_eq(names(noted(none, broken)), []);
+}
+
+@test
+fun an_app_that_runs_is_one_of_your_apps() {
+    // Recorded again later, an app keeps its first time and only its last time moves.
+    let engine = Engine.new();
+    let one = with_pages(stand_in(), engine, [app(engine, "a")]);
+    let none = with_pages(stand_in(), engine, []);
+    let first = noted(none, Model { now: 5, ..one });
+    assert_eq(first.apps.items.map(fun(x: App) = (x.face.name, x.first, x.last)), [("a", 5, 5)]);
+    let titled = Model {
+        tabs: [Tab { page: AppPage { title: Some("Later"), ..one.tabs[0].page }, ..one.tabs[0] }],
+        now: 9,
+        ..first,
+    };
+    let again = noted(first, titled);
+    assert_eq(again.apps.items.map(fun(x: App) = (x.first, x.last)), [(5, 9)]);
+}

@@ -1,0 +1,167 @@
+// The trust file and `recall`: each round-trips, and every way
+// one can be wrong is Broken (naming the field) or Newer, never a panic.
+// Writes only under test/tmp/.
+import core.data.remembered { Face, Unreadable, Recalled, trust_file, read_trust, recall };
+import rapidkoi.data.pinfiles { pins_file, read_pins };
+import core.trust.verify { Identity };
+import core.data.store { store_in, Store, store_at, save };
+import cbor { Value, Entry, encode };
+import support { store_of };
+
+fun id(host: string, n: u8): Identity = Identity {
+    host: host,
+    key: [n; 32],
+    sequence: 3,
+    separate: false,
+    since: 1_760_000_000_000,
+    origin: [n; 32],
+    name: None,
+    default: false,
+};
+
+fun entry(k: string, v: Value): Entry = Entry { key: Value.Text(k), value: v };
+
+fun broken<T>(r: Result<T, Unreadable>): string = match r {
+    .Err(.Broken(why)) => why,
+    .Err(.Newer(n)) => "newer {n}",
+    .Ok(_) => "ok",
+};
+
+fun trust_with(entries: Value[]): u8[] = encode(
+    Value.Map([
+        entry("format", Value.int(1)),
+        entry("kind", Value.Text("rapidkoi trust")),
+        entry("entries", Value.Array(entries)),
+    ]),
+);
+
+fun one(host: string, key: u8[]): Value = Value.Map([
+    entry("host", Value.Text(host)),
+    entry("key", Value.Bytes(key)),
+    entry("sequence", Value.int(1)),
+    entry("separate", Value.Bool(false)),
+]);
+
+@test
+fun trust_round_trips() {
+    let ids = [id("localhost:8000", 1), Identity { separate: true, ..id("localhost:8000", 2) }];
+    assert_eq(read_trust(trust_file(ids)), Ok(ids));
+    assert_eq(read_trust(trust_file([])), Ok([]));
+}
+
+@test
+fun the_default_app_round_trips() {
+    // The default app is the one its address opens when the host has several.
+    let chosen = Identity { default: true, ..id("localhost:8000", 2) };
+    assert_eq(read_trust(trust_file([chosen])), Ok([chosen]));
+}
+
+@test
+fun a_separate_apps_name_round_trips_and_a_bad_one_is_broken() {
+    // A separate app keeps the name the person gave it.
+    let named = Identity { separate: true, name: Some("Bob's Notes"), ..id("localhost:8000", 2) };
+    assert_eq(read_trust(trust_file([named])), Ok([named]));
+    let empty = Identity { name: Some(""), ..named };
+    assert_eq(broken(read_trust(trust_file([empty]))), "an entry's name is empty or too long");
+    let mut n65 = "";
+    for _ of range(0, 65) {
+        n65 = "{n65}n";
+    }
+    let long = Identity { name: Some(n65), ..named };
+    assert_eq(broken(read_trust(trust_file([long]))), "an entry's name is empty or too long");
+}
+
+@test
+fun bad_trust_is_broken_naming_the_field() {
+    assert_eq(broken(read_trust([1, 2, 3])).starts_with("not CBOR"), true);
+    assert_eq(
+        broken(read_trust(trust_with([one("Bad Host", [1; 32])]))),
+        "an entry's host isn't a host name",
+    );
+    assert_eq(
+        broken(read_trust(trust_with([one("a.example", [1; 31])]))),
+        "an entry's key isn't 32 bytes",
+    );
+    assert_eq(broken(read_trust(trust_with([Value.int(1)]))), "an entry isn't a map");
+    // A pins file where the trust file should be.
+    assert_eq(broken(read_trust(pins_file([]))), "it isn't Rapidkoi's trust file");
+    let mut many: Value[] = [];
+    for _ in 0..10_001 {
+        many.push(one("a.example", [1; 32]));
+    }
+    assert_eq(broken(read_trust(trust_with(many))), "it has more than 10,000 entries");
+}
+
+/** The test's own folder as Rapidkoi's data folder. */
+fun fresh(dir: Dir, name: string): Store = store_of(dir);
+
+@test
+fun recalling_each_outcome(dir: Dir) {
+    let s = fresh(dir, "recall");
+    match recall(s, "trust", 1024, read_trust) {
+        .Fresh => {}
+        _ => panic("expected fresh"),
+    }
+    save(s, "trust", trust_file([id("a.example", 1)])).unwrap();
+    match recall(s, "trust", 1024 * 1024, read_trust) {
+        .Read(ids) => assert_eq(ids.len, 1),
+        _ => panic("expected read"),
+    }
+    // A file over its size cap is set aside like any broken file.
+    match recall(s, "trust", 10, read_trust) {
+        .Broken(aside, why) => {
+            assert_eq(aside, "{s.at}/trust.broken");
+            assert_eq(why.contains("too large"), true);
+        }
+        _ => panic("expected broken"),
+    }
+    save(s, "pins", [7, 7]).unwrap();
+    match recall(s, "pins", 1024, read_pins) {
+        .Broken(aside, _) => {
+            assert_eq(aside, "{s.at}/pins.broken");
+            assert_eq(dir.read_bytes("pins.broken").unwrap(), [7, 7]);
+        }
+        _ => panic("expected broken"),
+    }
+    // A file from a newer Rapidkoi is left exactly where it is.
+    let newer = encode(
+        Value.Map([entry("format", Value.int(9)), entry("kind", Value.Text("rapidkoi pins"))]),
+    );
+    save(s, "pins", newer).unwrap();
+    match recall(s, "pins", 1024, read_pins) {
+        .Newer(n) => assert_eq(n, 9),
+        _ => panic("expected newer"),
+    }
+    assert_eq(dir.read_bytes("pins").unwrap(), newer);
+}
+
+@test
+fun trust_format_1_still_reads_with_no_date() {
+    let old = encode(
+        Value.Map([
+            entry("format", Value.int(1)),
+            entry("kind", Value.Text("rapidkoi trust")),
+            entry("entries", Value.Array([one("localhost:8000", [1; 32])])),
+        ]),
+    );
+    let ids = read_trust(old).unwrap();
+    assert_eq((ids.len, ids[0].since), (1, 0));
+    // Written back in the current format, the date is kept.
+    assert_eq(read_trust(trust_file([id("a.example", 1)])).unwrap()[0].since, 1_760_000_000_000);
+    let three = encode(
+        Value.Map([entry("format", Value.int(6)), entry("kind", Value.Text("rapidkoi trust"))]),
+    );
+    assert_eq(broken(read_trust(three)), "newer 6");
+}
+
+@test
+fun the_fullest_trust_file_reads_back() {
+    // Every entry named: the most a trust file can hold.
+    let ids: Identity[] = range(0, 10_000).map(
+        fun(i: i64) = Identity {
+            name: Some("App {i}"),
+            ..id("app{i}.dafifi.net", (i % 256).truncate<u8>()),
+        },
+    ).collect();
+    assert_eq(read_trust(trust_file(ids)).unwrap() == ids, true);
+}

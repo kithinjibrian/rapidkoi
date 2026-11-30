@@ -4,7 +4,7 @@
 # any are found. Checks the given paths, or all of Rapidkoi's own code:
 # Lugha, the built-in apps' Rust, and these scripts.
 set -u
-paths=${*:-src test guest/rust scripts}
+paths=${*:-packages apps scripts}
 # A comment is a line starting with //, /* or a doc comment's *, or the part
 # of a line after //; in a shell script, a line starting with #. The
 # patterns are searched only in that part.

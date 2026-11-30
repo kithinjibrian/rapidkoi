@@ -1,0 +1,297 @@
+// An app's windows all run one version: upgrading or reloading one window
+// moves every window of the app, all or nothing. Through the window with no
+// display, on sites served on local sockets (`sites`).
+import rapidkoi.shell { update };
+import rapidkoi.window.window { Model };
+import rapidkoi.ui.layout { view };
+import rapidkoi.window.actions { Msg };
+import rapidkoi.window.tabs { AppPage, Cached };
+import tools.commands.publish { make_key, publish_site, withdraw_version };
+import kivuli.testing { click };
+import wasmtime { wat_to_wasm };
+import testkit { write_counting, echo };
+import support { settle, said };
+import sites {
+    Lab,
+    lab,
+    desk_of,
+    folder,
+    started,
+    step,
+    shows,
+    republish,
+    reshaped,
+    with_site,
+    emptied,
+};
+
+const UPGRADE: string = "A new version of this app is available: upgrade";
+
+/** The window with its `i`th tab in front. */
+fun on(m: Model, i: i64): Model = step(m, Msg.Select(m.tabs[i].id));
+
+/** The version tab `i` runs. */
+fun version_at(m: Model, i: i64): string = m.tabs[i].page.manifest.map(
+    fun(x) = x.version,
+).unwrap_or("none");
+
+/** Whether tab `i` offers a newer version. */
+fun offered_at(m: Model, i: i64): bool = m.tabs[i].page.cached.and_then(
+    fun(c: Cached) = c.newer,
+).is_some();
+
+/** Whether tab `i`'s site moved on to another publisher's key. */
+fun moved_at(m: Model, i: i64): bool = m.tabs[i].page.cached.and_then(
+    fun(c: Cached) = c.moved,
+).is_some();
+
+/** Presses Add `n` times in the window in front. */
+fun added(m: Model, n: i64): Model {
+    let mut at = m;
+    for _ of range(0, n) {
+        at = step(at, click(view(at), "Add").unwrap());
+    }
+    at
+}
+
+/**
+ * Counting at localhost:PORT, already served, open in two windows from its
+ * kept 1.0.0, the first counted to 1 and the second (in front) to 2, then
+ * `next` published and found by a check, so both offer it.
+ */
+fun two_windows(l: Lab, port: i64, next: string, state_version: i64): Model {
+    let s = folder(l, "upgrades-{port}");
+    started(l, s, ["./main", "rapidkoi://localhost:{port}"]);
+    let first = added(started(l, s, ["./main", "rapidkoi://localhost:{port}"]), 1);
+    let second = added(step(first, Msg.NewInstance), 2);
+    reshaped(l, port, next, state_version);
+    step(second, Msg.CheckForUpdates(0))
+}
+
+@test
+fun upgrading_one_window_moves_every_window_each_with_its_state(
+    dir: Dir,
+    net: Net,
+    clock: Clock,
+    entropy: Entropy,
+) {
+    let l = lab(dir, net, clock, entropy);
+    with_site(l, 18840, fun() {
+        let m = two_windows(l, 18840, "2.0.0", 1);
+        assert((offered_at(m, 0), offered_at(m, 1)) == (true, true));
+        let upgraded = step(m, Msg.Reload);
+        assert_eq((version_at(upgraded, 0), version_at(upgraded, 1)), ("2.0.0", "2.0.0"));
+        assert(shows(upgraded, "Count: 2"));
+        assert(shows(on(upgraded, 0), "Count: 1"));
+        // Neither window offers the upgrade any more.
+        assert((offered_at(upgraded, 0), offered_at(upgraded, 1)) == (false, false));
+        assert(click(view(on(upgraded, 0)), UPGRADE).is_err());
+        assert_eq(said(upgraded), None);
+    });
+}
+
+@test
+fun windows_whose_state_changed_shape_start_over_with_one_notice(
+    dir: Dir,
+    net: Net,
+    clock: Clock,
+    entropy: Entropy,
+) {
+    let l = lab(dir, net, clock, entropy);
+    with_site(l, 18841, fun() {
+        let upgraded = step(two_windows(l, 18841, "2.0.0", 2), Msg.Reload);
+        assert_eq((version_at(upgraded, 0), version_at(upgraded, 1)), ("2.0.0", "2.0.0"));
+        assert(shows(upgraded, "Count: 0"));
+        assert(shows(on(upgraded, 0), "Count: 0"));
+        assert_eq(said(upgraded), Some("Counting's saved state changed shape, so it started over"));
+    });
+}
+
+@test
+fun a_failed_upgrade_leaves_every_window_on_its_version(
+    dir: Dir,
+    net: Net,
+    clock: Clock,
+    entropy: Entropy,
+) {
+    let l = lab(dir, net, clock, entropy);
+    with_site(l, 18842, fun() {
+        let m = two_windows(l, 18842, "2.0.0", 1);
+        // The site now serves a broken build, so the upgrade is refused.
+        let builds = "site-18842/site/.well-known/rapidkoi/builds";
+        for name of dir.list(builds).unwrap() {
+            dir.write_file("{builds}/{name}", "not a bundle").unwrap();
+        }
+        let after = step(m, Msg.Reload);
+        assert_eq((version_at(after, 0), version_at(after, 1)), ("1.0.0", "1.0.0"));
+        assert(shows(after, "Count: 2"));
+        assert(shows(on(after, 0), "Count: 1"));
+        assert(said(after).is_some());
+        assert((offered_at(after, 0), offered_at(after, 1)) == (true, true));
+    });
+}
+
+@test
+fun a_changed_key_on_reload_keeps_your_version_in_every_window(
+    dir: Dir,
+    net: Net,
+    clock: Clock,
+    entropy: Entropy,
+) {
+    let l = lab(dir, net, clock, entropy);
+    with_site(l, 18848, fun() {
+        let m = two_windows(l, 18848, "2.0.0", 1);
+        // The site starts over with another key and no rotation to it. The
+        // site's folder stays, since the server serves it.
+        emptied(dir, "site-18848/site");
+        dir.remove_file("site-18848.key").unwrap();
+        make_key(desk_of(l), "{l.at}/site-18848").unwrap();
+        publish_site(desk_of(l), "{l.at}/site-18848").unwrap();
+        // Reload asks nothing: your version, its last kept build, opens in
+        // every window, each with its state, marked as moved on.
+        let reloaded = step(m, Msg.Reload);
+        assert_eq((version_at(reloaded, 0), version_at(reloaded, 1)), ("2.0.0", "2.0.0"));
+        assert(shows(reloaded, "Count: 2"));
+        assert(shows(on(reloaded, 0), "Count: 1"));
+        assert((moved_at(reloaded, 0), moved_at(reloaded, 1)) == (true, true));
+    });
+}
+
+@test
+fun a_second_reload_while_the_upgrade_loads_starts_nothing(
+    dir: Dir,
+    net: Net,
+    clock: Clock,
+    entropy: Entropy,
+) {
+    let l = lab(dir, net, clock, entropy);
+    with_site(l, 18843, fun() {
+        let m = two_windows(l, 18843, "2.0.0", 1);
+        let (loading, cmd) = update(m, Msg.Reload);
+        let (again, none) = update(loading, Msg.Reload);
+        assert_eq(again.loads, loading.loads);
+        let upgraded = settle(settle(again, none, update), cmd, update);
+        assert_eq((version_at(upgraded, 0), version_at(upgraded, 1)), ("2.0.0", "2.0.0"));
+    });
+}
+
+@test
+fun windows_closed_or_opened_during_the_upgrade(
+    dir: Dir,
+    net: Net,
+    clock: Clock,
+    entropy: Entropy,
+) {
+    let l = lab(dir, net, clock, entropy);
+    with_site(l, 18844, fun() {
+        let m = two_windows(l, 18844, "2.0.0", 1);
+        let (loading, cmd) = update(m, Msg.Reload);
+        // While it loads, a third window opens from the first on 1.0.0, then
+        // the first closes.
+        let third = step(on(loading, 0), Msg.NewInstance);
+        assert_eq(version_at(third, 2), "1.0.0");
+        let closed = step(third, Msg.CloseTab(third.tabs[0].id));
+        let upgraded = settle(closed, cmd, update);
+        assert_eq(upgraded.tabs.len, 2);
+        assert_eq((version_at(upgraded, 0), version_at(upgraded, 1)), ("2.0.0", "2.0.0"));
+    });
+}
+
+@test
+fun a_window_stopped_by_a_withdrawal_moves_too(dir: Dir, net: Net, clock: Clock, entropy: Entropy) {
+    let l = lab(dir, net, clock, entropy);
+    with_site(l, 18845, fun() {
+        let s = folder(l, "upgrades-18845");
+        started(l, s, ["./main", "rapidkoi://localhost:18845"]);
+        let two = step(started(l, s, ["./main", "rapidkoi://localhost:18845"]), Msg.NewInstance);
+        republish(l, 18845, "2.0.0");
+        withdraw_version(desk_of(l), "{l.at}/site-18845", "1.0.0", "it lost data").unwrap();
+        // The check stops the window in front, which is the second.
+        let checked = step(two, Msg.CheckForUpdates(0));
+        assert(shows(checked, "Counting 1.0.0 was withdrawn: it lost data"));
+        let upgraded = step(on(checked, 0), Msg.Reload);
+        assert_eq((version_at(upgraded, 0), version_at(upgraded, 1)), ("2.0.0", "2.0.0"));
+        assert(shows(on(upgraded, 1), "Count: 0"));
+    });
+}
+
+@test
+fun a_links_window_runs_the_version_already_open(
+    dir: Dir,
+    net: Net,
+    clock: Clock,
+    entropy: Entropy,
+) {
+    let l = lab(dir, net, clock, entropy);
+    with_site(l, 18846, fun() {
+        let s = folder(l, "upgrades-18846");
+        started(l, s, ["./main", "rapidkoi://localhost:18846"]);
+        let m = started(l, s, ["./main", "rapidkoi://localhost:18846"]);
+        republish(l, 18846, "2.0.0");
+        let checked = step(m, Msg.CheckForUpdates(0));
+        // A link with fields opens a new window on the version already open,
+        // though the kept copy is 2.0.0 now.
+        let linked = step(step(checked, Msg.Draft("rapidkoi://localhost:18846?count=3")), Msg.Go);
+        assert_eq(linked.tabs.len, 2);
+        assert_eq((version_at(linked, 0), version_at(linked, 1)), ("1.0.0", "1.0.0"));
+        assert(shows(linked, "Count: 3"));
+        assert(offered_at(linked, 1));
+        // A link naming another version opens the one already open and says so.
+        let named = step(
+            step(linked, Msg.Draft("rapidkoi://localhost:18846/@2.0.0?count=4")),
+            Msg.Go,
+        );
+        assert_eq(version_at(named, 2), "1.0.0");
+        assert_eq(said(named), Some("This link was made with Counting 2.0.0; opened 1.0.0"));
+    });
+}
+
+@test
+fun a_link_to_an_app_not_open_loads_as_before(dir: Dir, net: Net, clock: Clock, entropy: Entropy) {
+    let l = lab(dir, net, clock, entropy);
+    with_site(l, 18847, fun() {
+        let s = folder(l, "upgrades-18847");
+        let m = started(l, s, ["./main", "rapidkoi://localhost:18847?count=3"]);
+        assert_eq(version_at(m, m.tabs.len - 1), "1.0.0");
+        assert(shows(m, "Count: 3"));
+    });
+}
+
+/** A local app file open in two windows, counted to 1 and 2, then rewritten as `echo`. */
+fun two_file_windows(l: Lab, name: string): (Model, string) {
+    let path = "upgrades-{name}.wasm";
+    write_counting(l.dir, path);
+    let s = folder(l, "upgrades-{name}");
+    let first = added(started(l, s, ["./main", path]), 1);
+    let second = added(step(first, Msg.NewInstance), 2);
+    (second, path)
+}
+
+@test
+fun reloading_a_local_app_file_moves_every_window(
+    dir: Dir,
+    net: Net,
+    clock: Clock,
+    entropy: Entropy,
+) {
+    let (m, path) = two_file_windows(lab(dir, net, clock, entropy), "file");
+    dir.write_bytes(path, wat_to_wasm(echo()).unwrap()).unwrap();
+    let reloaded = step(m, Msg.Reload);
+    assert(shows(reloaded, "echo"));
+    assert(shows(on(reloaded, 0), "echo"));
+}
+
+@test
+fun a_failed_reload_of_a_local_file_leaves_every_window_running(
+    dir: Dir,
+    net: Net,
+    clock: Clock,
+    entropy: Entropy,
+) {
+    let (m, path) = two_file_windows(lab(dir, net, clock, entropy), "broken");
+    dir.write_file(path, "not a module").unwrap();
+    let after = step(m, Msg.Reload);
+    assert(shows(after, "Count: 2"));
+    assert(shows(on(after, 0), "Count: 1"));
+    assert(said(after).is_some());
+}

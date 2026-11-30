@@ -1,0 +1,139 @@
+/**
+ * The apps you forgot: for each, the generation its next key starts from,
+ * so a forgotten app opened again gets a new key, not one it had before.
+ * Each is kept in the people file under a tag worked out from the master
+ * secret and the app's identity, so this list doesn't name the apps:
+ * without the secret, a tag can't be matched to a host.
+ *
+ * Doesn't hold the rest of the people file (`people`, `people_codec`) or
+ * make keys (`identity`).
+ */
+import std.crypto { hkdf_sha256, equal };
+import cbor { Value, Entry };
+import people.identity { Master, IdentityError };
+import data.remembered { Unreadable };
+
+/** The most forgotten apps kept, the same as the people file's cap on apps. */
+const MAX_FORGOTTEN: i64 = 10_000;
+
+/** What every tag is worked out with: changing it would lose every forgotten app's place. */
+const LABEL: string = "rapidkoi forgotten 1";
+
+/** One forgotten app: its tag, and the generation its next key starts from. */
+public struct Forgotten {
+    /** 32 bytes from `tag_of`. */
+    public tag: u8[],
+    /** Added to the app's own generation when its key is made. */
+    public generation: i64,
+} with Eq
+
+/**
+ * Returns an app's tag: 32 bytes worked out with HKDF-SHA256 from the
+ * master secret and the app's identity, the same each time.
+ *
+ * @param host the app's verified host
+ * @param origin the key first trusted for it
+ * @returns `Err(Crypto)` when std.crypto fails
+ */
+public fun tag_of(m: Master, host: string, origin: u8[]): Result<u8[], IdentityError> {
+    // Encoding the label, host and origin as one CBOR array, as `identity`
+    // does for its seeds, keeps the parts apart: no two different hosts and
+    // origins give the same input.
+    let info = cbor.encode(Value.Array([Value.Text(LABEL), Value.Text(host), Value.Bytes(origin)]));
+    hkdf_sha256(m.secret, [], info, 32).map_err(fun(e) = IdentityError.Crypto(e.message()))
+}
+
+/**
+ * Returns the list with `tag` at `generation`, last, in place of any entry
+ * with the same tag. Past `MAX_FORGOTTEN`, the oldest entries go, and an
+ * app whose entry went gets the key for its own generation again when
+ * reopened: usually its very first key.
+ */
+public fun remember(list: Forgotten[], tag: u8[], generation: i64): Forgotten[] {
+    let others = list.filter(fun(f: Forgotten) = !equal(f.tag, tag));
+    let mut out: Forgotten[] = [];
+    // The oldest are first, so keeping the last MAX_FORGOTTEN - 1 leaves
+    // room for this one.
+    let skip = others.len - (MAX_FORGOTTEN - 1);
+    let mut i = 0;
+    for f of others {
+        if i >= skip {
+            out.push(f);
+        }
+        i += 1;
+    }
+    out.push(Forgotten { tag: tag, generation: generation });
+    out
+}
+
+/** Returns the generation kept for `tag`, if that app was forgotten. */
+fun recall(list: Forgotten[], tag: u8[]): Option<i64> {
+    for f of list {
+        if equal(f.tag, tag) {
+            return Some(f.generation);
+        }
+    }
+    None
+}
+
+/**
+ * Returns the generation an app's key is made with: its own, plus what was
+ * kept when it was forgotten.
+ *
+ * @param own the app's `Person.generation`
+ * @returns `Err(Crypto)` when its tag can't be worked out
+ */
+public fun key_generation(
+    list: Forgotten[],
+    m: Master,
+    host: string,
+    origin: u8[],
+    own: i64,
+): Result<i64, IdentityError> = Ok(own + recall(list, tag_of(m, host, origin)?).unwrap_or(0));
+
+/** Encodes the list for the people file. */
+fun forgotten_value(list: Forgotten[]): Value = Value.Array(
+    list.map(
+        fun(f: Forgotten) = Value.Map([
+            entry("tag", Value.Bytes(f.tag)),
+            entry("generation", Value.int(f.generation)),
+        ]),
+    ),
+);
+
+/**
+ * Reads the list from the people file, as hostile input. A file older than
+ * format 5 has none.
+ *
+ * @returns `Err(Broken)` with why when the list is missing, isn't a list
+ *     or holds more than `MAX_FORGOTTEN`, when a tag isn't 32 bytes, or
+ *     when a generation isn't a whole number of 0 or more
+ */
+fun read_forgotten(v: Value, format: i64): Result<Forgotten[], Unreadable> {
+    if format < 5 {
+        return Ok([]);
+    }
+    let items = match v.get("forgotten") {
+        .Some(.Array(xs)) if xs.len <= MAX_FORGOTTEN => xs,
+        _ => {
+            return Err(Unreadable.Broken("its forgotten apps aren't a list"));
+        }
+    };
+    let mut out: Forgotten[] = [];
+    for x of items {
+        let tag = match x.get("tag") {
+            .Some(.Bytes(b)) if b.len == 32 => b,
+            _ => {
+                return Err(Unreadable.Broken("a forgotten app's tag isn't 32 bytes"));
+            }
+        };
+        let generation = x.get("generation").and_then(fun(n: Value) = n.as_i64()).unwrap_or(-1);
+        if generation < 0 {
+            return Err(Unreadable.Broken("a forgotten app's generation isn't a whole number"));
+        }
+        out.push(Forgotten { tag: tag, generation: generation });
+    }
+    Ok(out)
+}
+
+fun entry(key: string, v: Value): Entry = Entry { key: Value.Text(key), value: v };

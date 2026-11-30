@@ -1,0 +1,101 @@
+/**
+ * Several apps at one address, pure: the chip at the start of the address
+ * box, showing the app's colour and name, and the list of every app at the
+ * address, which the chip opens and "Which app?" shows. Each row has the
+ * app's colour, name and key fingerprint, Default and, in the chip's list,
+ * Rename. Nothing shows at an address with one app.
+ *
+ * Doesn't decide which colour each app gets: that's `ui.themes`.
+ */
+import std.crypto { equal };
+import kivuli { View, Align, button_with, column, row, text };
+import kivuli.ui {
+    Button,
+    button as ui_button,
+    checkbox,
+    group_button_with,
+    popover as ui_popover,
+};
+import window.actions { Msg };
+import window.window { Model };
+import window.tabs { AppPage };
+import core.trust.verify { Identity, known_for };
+import core.trust.publishers { apps_at };
+import core.trust.keys { fingerprint };
+import ui.tokens { SPACE_XS, SPACE_SM, ADDRESS_HEIGHT, EDGE_WIDTH, APPS_WIDTH, gap, exactly };
+import ui.themes { body, dim, heading, colour_among };
+import ui.frame_looks { app_dot, app_chip, app_row };
+import ui.schemes { Theme };
+
+/**
+ * The chip for the app in front, when its address has several apps: its
+ * colour and name, opening the list of them all. `None` otherwise.
+ */
+fun chip(m: Model, p: AppPage): Option<View<Msg>> {
+    let t = p.trust?;
+    let apps = apps_at(known_for(m.ring, t.host), t.host);
+    if apps.len < 2 {
+        return None;
+    }
+    let face = group_button_with(
+        [
+            row([dot(m.theme, met(apps), t.origin), text(p.name).style(body(m.theme))]).style([
+                gap(SPACE_SM),
+            ]).align(Align.Center),
+        ],
+        Msg.Chip(true),
+    ).style(app_chip(m.theme, ADDRESS_HEIGHT - 2 * EDGE_WIDTH)).align(Align.Center).tooltip(p.name);
+    Some(ui_popover(face, m.chip, list(m.theme, apps, Some(t.origin), true), Msg.Chip(false)))
+}
+
+/**
+ * The list of the apps at an address, one row each, at a fixed width.
+ *
+ * @param current the app in front's first key, if one is
+ * @param renaming whether rows offer Rename (the chip's list)
+ */
+fun list(t: Theme, apps: Identity[], current: Option<u8[]>, renaming: bool): View<Msg> = column(
+    apps.map(fun(i: Identity) = app_line(t, met(apps), i, current, renaming)),
+).style([gap(SPACE_XS), exactly(APPS_WIDTH)]);
+
+/**
+ * One app's row: its colour, name and key's fingerprint as one button that
+ * goes to it, then Default and, in the chip's list, Rename, at the right.
+ * The app in front's name is bold.
+ */
+fun app_line(t: Theme, all: u8[][], i: Identity, current: Option<u8[]>, renaming: bool): View<Msg> {
+    let here = current.map(fun(o: u8[]) = equal(o, i.origin)).unwrap_or(false);
+    let name: View<Msg> = text(i.name.unwrap_or(i.host)).style(
+        if here { heading(t) } else { body(t) },
+    ).ellipsize();
+    let who = column([name, text(fingerprint(i.key)).style(dim(t))]).expand();
+    let go = button_with(
+        row([dot(t, all, i.origin), who]).style([gap(SPACE_SM)]).expand(),
+        Msg.Choose(i.origin),
+    ).style(app_row()).expand();
+    let mut parts: View<Msg>[] = [
+        go,
+        checkbox("Default", i.default, fun(on: bool) = Msg.SetDefault(i.origin, on)).align(
+            Align.Center,
+        ),
+    ];
+    if renaming {
+        parts.push(
+            ui_button("Rename", Msg.Rename(i.origin)).style([Button.ghost()]).align(Align.Center),
+        );
+    }
+    row(parts).style([gap(SPACE_SM)])
+}
+
+/**
+ * An app's colour dot: its key's colour, unless another app at its
+ * address took that one (`themes.colour_among`).
+ *
+ * @param all the first keys of the apps at the address, in the order met
+ */
+fun dot(t: Theme, all: u8[][], origin: u8[]): View<Msg> = column([]).style(
+    app_dot(colour_among(t, all, origin)),
+).align(Align.Center);
+
+/** The first keys of the apps at an address, in the order met. */
+fun met(apps: Identity[]): u8[][] = apps.map(fun(i: Identity) = i.origin);

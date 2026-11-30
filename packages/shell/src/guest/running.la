@@ -1,0 +1,138 @@
+/**
+ * Runs a guest: opens it in a fresh store, sends it the init event on a
+ * fresh start and the opened event on every open, passes it messages and
+ * Rapidkoi's answers through `handle`, reads each result with its effects,
+ * and calls `view` for the screen. Any failure closes the guest and leaves
+ * a stopped screen saying why.
+ *
+ * Calls guests, which fuel bounds, but never draws: that's `ui.render`.
+ */
+import core.guest.guest { Guest, open, reason };
+import core.guest.contract { read_update };
+import core.guest.nodes { ContractError };
+import core.guest.effectkinds { Effect, Update, LinkChange };
+import core.guest.events { Happened, event_for };
+import core.guest.links { with_link };
+import core.guest.tree { read_tree };
+import window.tabs { Screen, Program };
+
+/** What one or more events left: the screen, what they asked for, and the change to the address. */
+struct Ran {
+    /** The screen: running, or stopped with why. */
+    screen: Screen,
+    /** What the events asked for, in order. */
+    asks: Effect[],
+    /** The last change to the address's fields. */
+    link: LinkChange,
+}
+
+/**
+ * Opens the guest in a fresh store and brings it up. With no saved state it
+ * sends the init event from an empty state, then sets the link's fields in
+ * the state it returns (an empty field takes one when init said its kind).
+ * Every start then sends the opened event and calls `view`.
+ *
+ * @returns the screen and everything both events asked for
+ */
+fun start(p: Program, saved: Option<u8[]>, link: (string, string)[]): Ran = match open(
+    p.engine,
+    p.module,
+) {
+    .Err(e) => stopped(reason(e)),
+    .Ok(g) => {
+        let (state, first, named) = match saved {
+            .Some(state) => (state, [], LinkChange.Keep),
+            .None => match settle(g, [], event_for(Happened.Init), "init") {
+                .Ok(u) => (with_link(u.state, link, u.kinds), u.effects, u.link),
+                .Err(why) => {
+                    return stopped(why);
+                }
+            },
+        };
+        match settle(g, state, event_for(Happened.Open), "opened") {
+            .Err(why) => stopped(why),
+            .Ok(u) => {
+                let mut asks = first;
+                for e of u.effects {
+                    asks.push(e);
+                }
+                // The opened event acts last, so its change to the address wins over init's.
+                let last = if u.link == LinkChange.Keep { named } else { u.link };
+                shown(g, u.state, asks, last)
+            }
+        }
+    }
+};
+
+/** A guest that stopped before it could run, with why. */
+fun stopped(why: string): Ran = Ran {
+    screen: Screen.Stopped(why, true),
+    asks: [],
+    link: LinkChange.Keep,
+};
+
+/**
+ * Sends an event to the guest's `handle`, then calls `view` on the new state.
+ *
+ * @returns the screen and what the event asked for
+ */
+fun happen(g: Guest, state: u8[], h: Happened): Ran = match settle(
+    g,
+    state,
+    event_for(h),
+    "update",
+) {
+    .Err(why) => stopped(why),
+    .Ok(u) => shown(g, u.state, u.effects, u.link),
+};
+
+/**
+ * Makes one `handle` call and reads its result; on any failure it closes
+ * the guest and returns why.
+ */
+fun settle(g: Guest, state: u8[], event: u8[], what: string): Result<Update, string> {
+    let bytes = match g.handle(state, event) {
+        .Ok(b) => b,
+        .Err(e) => {
+            g.close();
+            return Err(reason(e));
+        }
+    };
+    match read_update(bytes) {
+        .Ok(u) => Ok(u),
+        .Err(e) => {
+            g.close();
+            Err(broken("{what} result", e))
+        }
+    }
+}
+
+/** Calls `view` on a state; when that stops the guest, what was asked for is dropped. */
+fun shown(g: Guest, state: u8[], asks: Effect[], link: LinkChange): Ran {
+    let screen = show(g, state);
+    match screen {
+        .Running(_, _, _) => Ran { screen: screen, asks: asks, link: link },
+        _ => Ran { screen: screen, asks: [], link: link },
+    }
+}
+
+/** Calls `view(state)` and decodes the screen. */
+fun show(g: Guest, state: u8[]): Screen = match g.view(state) {
+    .Err(e) => halt(g, reason(e)),
+    .Ok(bytes) => match read_tree(bytes) {
+        .Err(e) => halt(g, broken("screen description", e)),
+        .Ok(d) => Screen.Running(g, state, d),
+    },
+};
+
+/** Stops the guest, freeing its store, and keeps why. */
+fun halt(g: Guest, why: string): Screen {
+    g.close();
+    Screen.Stopped(why, true)
+}
+
+fun broken(what: string, e: ContractError): string = match e {
+    .Invalid(path, problem) => "This app's {what} is broken ({path}: {problem})",
+    .TooLong(_, n) => "This app's {what} is too large ({n} bytes)",
+    .Decode(d) => "This app's {what} is broken (bad CBOR: {d.debug()})",
+};

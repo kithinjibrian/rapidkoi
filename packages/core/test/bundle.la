@@ -1,0 +1,382 @@
+// Reading and writing `.rkb` bytes, and every rule a bundle must keep.
+// Pure: no files, no guest, no display.
+import core.bundles.bundle { Bundle, Manifest, read, write, asset };
+import core.bundles.controlset { Controls };
+import core.bundles.rules { BundleError, reason };
+import cbor { Value, encode };
+import testkit { t, kv, png as png_of };
+
+/** A small PNG header: 64 × 64. */
+fun png(): u8[] = png_of(64, 64);
+
+fun manifest(): Manifest = Manifest {
+    contract: 11,
+    name: "Counter",
+    version: "0.1.0",
+    description: Some("Counts, and says hello"),
+    state_version: 1,
+    icon: Some("icon.png"),
+    banners: [("home", "banner/home.png")],
+    servers: ["api.acme.com", "localhost:9000"],
+    permissions: [],
+    controls: None,
+    primary_color: None,
+    widgets: [],
+};
+
+fun good(): Bundle = Bundle {
+    manifest: manifest(),
+    module: [0, 97, 115, 109, 1, 0, 0, 0],
+    assets: [("icon.png", png_of(128, 128)), ("banner/home.png", png())],
+};
+
+/**
+ * A bundle's CBOR with the manifest given as raw pairs, so a test can break
+ * rules that `write` won't. An icon is added unless the assets already hold
+ * one, since every bundle must have one.
+ */
+fun raw(fields: (string, Value)[], assets: (string, Value)[]): u8[] {
+    let mut all = assets;
+    if !assets.any(fun(a: (string, Value)) = a.0 == "icon.png") {
+        all = [("icon.png", Value.Bytes(png_of(128, 128)))] + assets;
+    }
+    encode(
+        kv([
+            ("format", Value.int(1)),
+            ("manifest", kv(fields)),
+            ("module", Value.Bytes([0, 97, 115, 109])),
+            ("assets", kv(all)),
+        ]),
+    )
+}
+
+fun base(): (string, Value)[] = [
+    ("contract", Value.int(1)),
+    ("name", t("Counter")),
+    ("version", t("0.1.0")),
+    ("state_version", Value.int(1)),
+    ("icon", t("icon.png")),
+];
+
+/** `base()` with one field replaced or added. */
+fun with(name: string, v: Value): (string, Value)[] {
+    let mut out = base().filter(fun(p: (string, Value)) = p.0 != name);
+    out.push((name, v));
+    out
+}
+
+fun without(name: string): (string, Value)[] = base().filter(fun(p: (string, Value)) = p.0 != name);
+
+fun error_of(bytes: u8[]): string = match read(bytes) {
+    .Err(e) => reason(e),
+    .Ok(_) => "ok",
+};
+
+@test
+fun a_bundle_round_trips() {
+    let b = good();
+    let back = read(write(b).unwrap()).unwrap();
+    assert_eq(back.manifest == b.manifest, true);
+    assert_eq(back.module, b.module);
+    assert_eq(asset(back, "icon.png"), Some(png_of(128, 128)));
+    assert_eq(asset(back, "nope.png"), None);
+}
+
+@test
+fun a_minimal_bundle_reads() {
+    let b = read(raw(base(), [])).unwrap();
+    assert_eq(b.manifest.description, None);
+    assert_eq(b.manifest.icon, Some("icon.png"));
+    assert_eq(b.manifest.banners.len, 0);
+    // A bundle that lists no servers reaches nothing beyond its own host.
+    assert_eq(b.manifest.servers.len, 0);
+}
+
+@test
+fun servers_are_checked() {
+    let list = fun(names: string[]) = Value.Array(names.map(fun(n: string) = t(n)));
+    assert_eq(error_of(raw(with("servers", list(["api.acme.com"])), [])), "ok");
+    assert_eq(
+        error_of(raw(with("servers", list(["174.138.43.152"])), [])),
+        "This bundle's \"servers\" lists \"174.138.43.152\", which isn't a server name",
+    );
+    assert_eq(
+        error_of(raw(with("servers", t("api.acme.com")), [])),
+        "This bundle's \"servers\" must be a list of names",
+    );
+    assert_eq(
+        error_of(raw(with("servers", Value.Array([Value.int(1)])), [])),
+        "This bundle's \"servers\" must be a list of names",
+    );
+    let mut many: string[] = [];
+    for i of range(0, 33) {
+        many.push("s{i}.acme.com");
+    }
+    assert_eq(
+        error_of(raw(with("servers", list(many)), [])),
+        "This bundle's \"servers\" lists too many (33; at most 32)",
+    );
+    let bad = Bundle { manifest: Manifest { servers: ["intranet"], ..manifest() }, ..good() };
+    assert_eq(write(bad).is_err(), true);
+}
+
+@test
+fun unknown_keys_are_ignored() {
+    assert_eq(error_of(raw(with("future", t("thing")), [])), "ok");
+}
+
+@test
+fun the_format_is_checked() {
+    let two = encode(
+        kv([
+            ("format", Value.int(2)),
+            ("manifest", kv(base())),
+            ("module", Value.Bytes([])),
+            ("assets", kv([])),
+        ]),
+    );
+    assert_eq(error_of(two), "This bundle needs a newer version of Rapidkoi (format 2)");
+    assert_eq(
+        error_of(encode(kv([("manifest", kv(base()))]))),
+        "This bundle is missing \"format\"",
+    );
+    assert_eq(
+        error_of(encode(kv([("format", Value.int(1)), ("manifest", kv(base()))]))),
+        "This bundle is missing \"module\"",
+    );
+    assert_eq(
+        error_of(encode(kv([("format", Value.int(1)), ("module", Value.Bytes([]))]))),
+        "This bundle is missing \"manifest\"",
+    );
+}
+
+@test
+fun manifest_fields_are_checked() {
+    assert_eq(error_of(raw(without("name"), [])), "This bundle is missing \"name\"");
+    assert_eq(
+        error_of(raw(with("contract", t("1")), [])),
+        "This bundle's \"contract\" must be a whole number",
+    );
+    assert_eq(
+        error_of(raw(with("name", t("")), [])),
+        "This bundle's \"name\" must be 1 to 64 bytes",
+    );
+    assert_eq(
+        error_of(
+            raw(
+                with(
+                    "name",
+                    t("0123456789012345678901234567890123456789012345678901234567890123x"),
+                ),
+                [],
+            ),
+        ),
+        "This bundle's \"name\" must be 1 to 64 bytes",
+    );
+    assert_eq(
+        error_of(raw(with("name", t("tab\there")), [])),
+        "This bundle's \"name\" can't hold control characters",
+    );
+    assert_eq(
+        error_of(raw(with("state_version", Value.int(0)), [])),
+        "This bundle's \"state_version\" must be at least 1",
+    );
+    assert_eq(
+        error_of(raw(with("description", Value.int(5)), [])),
+        "This bundle's \"description\" must be text",
+    );
+}
+
+@test
+fun versions_are_plain_semver() {
+    for v of ["1.0", "1.0.0-beta", "a.b.c", "01.0.0", "1..0", ""] {
+        assert_eq(
+            error_of(raw(with("version", t(v)), [])),
+            "This bundle's \"version\" must be MAJOR.MINOR.PATCH, like 1.4.0",
+        );
+    }
+    assert_eq(error_of(raw(with("version", t("10.0.12")), [])), "ok");
+}
+
+@test
+fun asset_names_are_checked() {
+    for name of ["../x.png", "/x.png", "x.png/", "a//b.png", "X.png", "a b.png", ""] {
+        assert_eq(
+            error_of(raw(base(), [(name, Value.Bytes(png()))])),
+            "This bundle has an asset with a bad name: \"{name}\"",
+        );
+    }
+    let long: u8[] = [97; 129];
+    let long_name = string_from_utf8(long).unwrap();
+    assert_eq(
+        error_of(raw(base(), [(long_name, Value.Bytes(png()))])),
+        "This bundle has an asset with a bad name: \"{long_name}\"",
+    );
+    assert_eq(error_of(raw(base(), [("img/ok-1_2.png", Value.Bytes(png()))])), "ok");
+}
+
+@test
+fun assets_must_be_pictures_and_referenced_ones_must_exist() {
+    assert_eq(
+        error_of(raw(base(), [("a.png", Value.Bytes([1, 2, 3]))])),
+        "This bundle's asset \"a.png\" isn't a PNG, JPEG or SVG picture",
+    );
+    assert_eq(
+        error_of(raw(with("icon", t("logo.png")), [])),
+        "This bundle's \"icon\" names an asset it doesn't have: \"logo.png\"",
+    );
+    assert_eq(
+        error_of(raw(with("banners", kv([("home", t("b.png"))])), [])),
+        "This bundle's \"banners\" names an asset it doesn't have: \"b.png\"",
+    );
+    assert_eq(
+        error_of(raw(base(), [("a.png", t("not bytes"))])),
+        "This bundle's asset \"a.png\" must be bytes",
+    );
+}
+
+@test
+fun permissions_are_names() {
+    // Whether a name is known, and who may hold it, is `bundles.loader`'s call.
+    let list = fun(names: string[]) = Value.Array(names.map(fun(n: string) = t(n)));
+    assert_eq(error_of(raw(with("permissions", list(["read_pins", "camera"])), [])), "ok");
+    assert_eq(error_of(raw(with("permissions", Value.Array([])), [])), "ok");
+    assert_eq(
+        error_of(raw(with("permissions", t("read_pins")), [])),
+        "This bundle's \"permissions\" must be a list of names",
+    );
+    assert_eq(
+        error_of(raw(with("permissions", list(["Read-Pins"])), [])),
+        "This bundle's \"permissions\" lists \"Read-Pins\", which isn't a permission name",
+    );
+    assert_eq(
+        error_of(raw(with("permissions", list(["read_pins", "read_pins"])), [])),
+        "This bundle's \"permissions\" lists \"read_pins\" twice",
+    );
+    let mut many: string[] = [];
+    for i of range(0, 17) {
+        many.push("p{i}");
+    }
+    assert_eq(
+        error_of(raw(with("permissions", list(many)), [])),
+        "This bundle's \"permissions\" lists too many (17; at most 16)",
+    );
+    let declared = Bundle {
+        manifest: Manifest { permissions: ["read_pins"], ..manifest() },
+        ..good(),
+    };
+    assert_eq(read(write(declared).unwrap()).unwrap().manifest.permissions, ["read_pins"]);
+    let bad = Bundle { manifest: Manifest { permissions: [""], ..manifest() }, ..good() };
+    assert_eq(write(bad).is_err(), true);
+}
+
+@test
+fun prerendered_must_be_empty() {
+    assert_eq(
+        error_of(raw(with("prerendered", Value.Array([t("x")])), [])),
+        "This bundle asks for \"prerendered\", which this version of Rapidkoi can't grant yet",
+    );
+}
+
+@test
+fun sizes_and_counts_are_limited() {
+    let mut many: (string, Value)[] = [];
+    // 256 here, plus the icon that `raw` adds, is one too many.
+    for i in 0..256 {
+        many.push(("a{i}.png", Value.Bytes(png())));
+    }
+    assert_eq(error_of(raw(base(), many)), "This bundle has too many assets (257; at most 256)");
+    let mut big: u8[] = [0; 4 * 1024 * 1024 + 1];
+    let header = png();
+    for i in 0..header.len {
+        big[i] = header[i];
+    }
+    assert_eq(
+        error_of(raw(base(), [("big.png", Value.Bytes(big))])),
+        "This bundle's asset \"big.png\" is too large (4194305 bytes)",
+    );
+    let whole: u8[] = [0; 32 * 1024 * 1024 + 1];
+    assert_eq(error_of(whole), "This bundle is too large (33554433 bytes)");
+}
+
+@test
+fun hostile_bytes_are_errors() {
+    assert_eq(error_of([]).starts_with("This file isn't a Rapidkoi bundle"), true);
+    assert_eq(
+        error_of([0x9b, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]).starts_with(
+            "This file isn't a Rapidkoi bundle",
+        ),
+        true,
+    );
+    assert_eq(
+        error_of(encode(Value.Array([]))),
+        "This file isn't a Rapidkoi bundle (it isn't a map)",
+    );
+}
+
+@test
+fun write_refuses_what_read_refuses() {
+    let bad_name = Bundle { assets: [("../x.png", png())], ..good() };
+    assert_eq(
+        write(bad_name).map_err(reason),
+        Err("This bundle has an asset with a bad name: \"../x.png\""),
+    );
+    let not_png = Bundle { assets: [("icon.png", [1, 2])], ..good() };
+    assert_eq(
+        write(not_png).map_err(reason),
+        Err("This bundle's asset \"icon.png\" isn't a PNG, JPEG or SVG picture"),
+    );
+    let bad_version = Bundle { manifest: Manifest { version: "1", ..manifest() }, ..good() };
+    assert_eq(write(bad_version).is_err(), true);
+}
+
+@test
+fun controls_name_known_icons_and_rows() {
+    // A built-in app's frame: who may use controls is `bundles.loader`'s call.
+    let list = fun(names: string[]) = Value.Array(names.map(fun(n: string) = t(n)));
+    let controls = fun(address: string[], settings: string[]) = kv([
+        ("address", list(address)),
+        ("settings", list(settings)),
+    ]);
+    assert_eq(
+        error_of(
+            raw(
+                with("controls", controls(["settings", "share"], ["app_settings.permissions"])),
+                [],
+            ),
+        ),
+        "ok",
+    );
+    assert_eq(error_of(raw(with("controls", controls([], ["app_settings", "forget"])), [])), "ok");
+    assert_eq(
+        error_of(raw(with("controls", controls(["shield"], [])), [])),
+        "This bundle's \"controls\" names \"shield\", which isn't an address icon",
+    );
+    assert_eq(
+        error_of(raw(with("controls", controls([], ["app_settings.colours"])), [])),
+        "This bundle's \"controls\" names \"app_settings.colours\", which isn't a settings row",
+    );
+    assert_eq(
+        error_of(raw(with("controls", controls(["share", "share"], [])), [])),
+        "This bundle's \"controls\" names \"share\" twice",
+    );
+    assert_eq(
+        error_of(raw(with("controls", t("settings")), [])),
+        "This bundle's \"controls\" must map address and settings to lists of names",
+    );
+    let declared = Bundle {
+        manifest: Manifest {
+            controls: Some(Controls {
+                address: ["settings"],
+                settings: ["app_settings.permissions"],
+            }),
+            ..manifest(),
+        },
+        ..good(),
+    };
+    assert_eq(
+        read(write(declared).unwrap()).unwrap().manifest.controls,
+        declared.manifest.controls,
+    );
+    assert_eq(read(write(good()).unwrap()).unwrap().manifest.controls, None);
+}

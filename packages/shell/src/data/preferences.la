@@ -1,0 +1,102 @@
+/**
+ * The person's choices: light or dark, more contrast, text size, and what
+ * Rapidkoi opens with. Writes and reads the `preferences` file, read as
+ * hostile input; says what every app may read of them (four coarse
+ * values, never colours); and checks a change Rapidkoi's Settings app asks
+ * for.
+ *
+ * Doesn't decide what the choices look like: that's `ui.schemes`.
+ */
+import cbor { Value, Entry, encode };
+import ui.schemes { Prefs, DEFAULT_PREFS, MIN_TEXT_SIZE, MAX_TEXT_SIZE };
+import core.data.remembered { Unreadable, root };
+
+/** The file's cap in bytes: it holds only a few small fields. */
+const MAX_PREFS_FILE: i64 = 4096;
+
+/** Encodes the preferences file. */
+fun prefs_file(p: Prefs): u8[] = encode(
+    Value.Map([
+        entry("format", Value.int(1)),
+        entry("kind", Value.Text("rapidkoi preferences")),
+        entry("light", Value.Bool(p.light)),
+        entry("more_contrast", Value.Bool(p.more_contrast)),
+        entry("text_size", Value.int(p.text_size)),
+        entry("restore", Value.Bool(p.restore)),
+    ]),
+);
+
+/**
+ * Reads the preferences file. A field missing or of the wrong kind is its
+ * default, so one bad value never costs the others.
+ *
+ * @returns the choices; `Err(Broken)` for a file that isn't Rapidkoi's
+ *     preferences, `Err(Newer)` for a newer Rapidkoi's
+ */
+fun read_prefs(bytes: u8[]): Result<Prefs, Unreadable> {
+    let v = root(bytes, "preferences", 2, 32, MAX_PREFS_FILE)?;
+    let flag = fun(field: string, otherwise: bool): bool = match v.get(field) {
+        .Some(.Bool(b)) => b,
+        _ => otherwise,
+    };
+    let size = match v.get("text_size").and_then(fun(n: Value) = n.as_i64()) {
+        .Some(n) if valid_size(n) => n,
+        _ => DEFAULT_PREFS.text_size,
+    };
+    Ok(Prefs {
+        light: flag("light", DEFAULT_PREFS.light),
+        more_contrast: flag("more_contrast", DEFAULT_PREFS.more_contrast),
+        text_size: size,
+        // Files saved before this choice existed don't have it, and get the
+        // default: a new tab, as Rapidkoi always opened then.
+        restore: flag("restore", DEFAULT_PREFS.restore),
+    })
+}
+
+/**
+ * What an app reads with the `preferences` ask, which every app may make:
+ * the theme, more contrast, the text size and what Rapidkoi opens with,
+ * nothing else.
+ */
+fun prefs_value(p: Prefs): Value = Value.Map([
+    entry("theme", Value.Text(if p.light { "light" } else { "dark" })),
+    entry("more_contrast", Value.Bool(p.more_contrast)),
+    entry("text_size", Value.int(p.text_size)),
+    entry("start", Value.Text(if p.restore { "restore" } else { "new_tab" })),
+]);
+
+/**
+ * Applies one change the Settings app asked for with `set_preference`.
+ *
+ * @param name `theme`, `more_contrast`, `text_size` or `start`
+ * @param v its new value: `"dark"` or `"light"`, true or false, 80–200 in
+ *     steps of 5, `"new_tab"` or `"restore"`
+ * @returns the new choices; `Err` with the sentence that stops the app,
+ *     for an unknown name or a value it doesn't take
+ */
+fun apply(p: Prefs, name: string, v: Value): Result<Prefs, string> = match name {
+    "theme" => match v.as_text() {
+        .Some("dark") => Ok(Prefs { light: false, ..p }),
+        .Some("light") => Ok(Prefs { light: true, ..p }),
+        _ => Err("theme must be dark or light"),
+    },
+    "more_contrast" => match v {
+        .Bool(b) => Ok(Prefs { more_contrast: b, ..p }),
+        _ => Err("more_contrast must be true or false"),
+    },
+    "text_size" => match v.as_i64() {
+        .Some(n) if valid_size(n) => Ok(Prefs { text_size: n, ..p }),
+        _ => Err("text_size must be 80 to 200, in steps of 5"),
+    },
+    "start" => match v.as_text() {
+        .Some("new_tab") => Ok(Prefs { restore: false, ..p }),
+        .Some("restore") => Ok(Prefs { restore: true, ..p }),
+        _ => Err("start must be new_tab or restore"),
+    },
+    _ => Err("there's no preference called {name}"),
+};
+
+/** 80 to 200, in steps of 5, so the Settings slider's stops at 125 and 175 are allowed. */
+fun valid_size(n: i64): bool = n >= MIN_TEXT_SIZE && n <= MAX_TEXT_SIZE && n % 5 == 0;
+
+fun entry(key: string, v: Value): Entry = Entry { key: Value.Text(key), value: v };

@@ -1,0 +1,264 @@
+/**
+ * A guest's results, pure: reads what its `handle` returned (its state of
+ * named fields, what it asks for, its address's fields and their kinds),
+ * checked against every limit in `guest.limits`, and encodes the answer to
+ * a fetch.
+ *
+ * Never calls a guest or GTK. Reading a screen is `guest.tree`; the types
+ * are `guest.nodes` and `guest.effectkinds`.
+ */
+import cbor { Value, Entry, Limits, decode, encode };
+import guest.limits {
+    MAX_UPDATE,
+    MAX_STATE,
+    MAX_EFFECTS,
+    MAX_CHALLENGE,
+    MAX_URL,
+    MAX_HEADERS,
+    MAX_STATE_DEPTH,
+};
+import net.network { Request, Reply };
+import guest.nodes { ButtonLook, Node, Described, ContractError };
+import guest.effectkinds { Effect, Update, LinkChange, Query };
+import guest.links { read_link, read_kinds };
+import guest.sqlasks { sql_of, batch_of };
+import guest.blobasks { blob_get_of, blob_list_of, key_of as blob_key_of };
+import guest.fileasks { file_open_of, file_save_of, file_save_as_of };
+import guest.notifyasks { notice_ask_of };
+import guest.widgetasks { widget_ask_of };
+import guest.appasks { app_ask_of };
+import guest.settingsasks { settings_ask_of };
+
+/**
+ * Decodes a `handle` result and takes out its state, checking its shape: a
+ * map with an array `effects` and a `state` that's a map with text keys,
+ * kept as its CBOR. The state is the app's own data, so it is bounded only
+ * by its size; every item is at least a byte, so the size bounds the item
+ * count too.
+ */
+fun read_state(bytes: u8[]): Result<(Value, u8[]), ContractError> {
+    if bytes.len > MAX_UPDATE {
+        return Err(ContractError.TooLong("the update result", bytes.len));
+    }
+    let bounds = Limits {
+        max_depth: MAX_STATE_DEPTH,
+        max_items: MAX_UPDATE,
+        max_bytes: MAX_UPDATE,
+        max_string: MAX_STATE,
+    };
+    let value = decode(bytes, bounds).map_err(ContractError.Decode)?;
+    if value.as_map().is_none() {
+        return Err(nodes.invalid("update", "the result must be a map"));
+    }
+    let state = match value.get("state") {
+        .Some(.Map(entries)) => {
+            if !entries.all(fun(e: Entry) = e.key.as_text().is_some()) {
+                return Err(nodes.invalid("update", "\"state\"'s field names must be text"));
+            }
+            encode(Value.Map(entries))
+        }
+        .Some(_) => {
+            return Err(nodes.invalid("update", "\"state\" must be a map of named fields"));
+        }
+        .None => {
+            return Err(nodes.invalid("update", "\"state\" is missing"));
+        }
+    };
+    match value.get("effects") {
+        .Some(.Array(_)) => Ok((value, state)),
+        .Some(_) => Err(nodes.invalid("update", "\"effects\" must be an array")),
+        .None => Err(nodes.invalid("update", "\"effects\" is missing")),
+    }
+}
+
+/**
+ * Reads what the guest's `handle` returned: its state, what it asks for,
+ * and its address's fields and their kinds. Each ask's shape is checked
+ * here (at most `MAX_EFFECTS` of them, each with a `msg`); whether the app
+ * may make it is `guest.needs`' question.
+ *
+ * @returns the update; `Err(TooLong)` when the result is over `MAX_UPDATE`
+ *     bytes, `Err(Decode)` when it isn't CBOR within the limits, and
+ *     `Err(Invalid)` for anything wrong with its shape or an unknown ask
+ */
+public fun read_update(bytes: u8[]): Result<Update, ContractError> {
+    let (value, state) = read_state(bytes)?;
+    let link = read_link(value.get("link"))?;
+    let kinds = read_kinds(value.get("kinds"))?;
+    let items = match value.get("effects") {
+        .Some(.Array(xs)) => xs,
+        _ => [],
+    };
+    if items.len > MAX_EFFECTS {
+        return Err(nodes.invalid("update", "at most 8 effects at once"));
+    }
+    let mut effects: Effect[] = [];
+    for e of items {
+        let msg = e.get("msg").ok_or(nodes.invalid("update", "an effect needs a msg"))?;
+        let kind = e.get("kind").map(fun(k: Value) = k.as_text().unwrap_or("")).unwrap_or("");
+        if kind == "identity" {
+            effects.push(Effect.Identity(msg));
+        } else if kind == "pins" {
+            effects.push(Effect.Pins(msg));
+        } else if kind == "left_off" {
+            effects.push(Effect.LeftOff(msg));
+        } else if kind == "continue" {
+            effects.push(Effect.Continue(msg));
+        } else if kind == "recent" {
+            effects.push(Effect.Recent(msg));
+        } else if kind == "session" {
+            effects.push(Effect.Session(msg));
+        } else if kind == "restore_session" {
+            effects.push(Effect.RestoreSession(msg));
+        } else if kind == "sql" {
+            effects.push(Effect.Sql(msg, sql_of(e)?));
+        } else if kind == "sql_batch" {
+            effects.push(Effect.SqlBatch(msg, batch_of(e)?));
+        } else if kind == "blob_get" {
+            effects.push(Effect.BlobGet(msg, blob_get_of(e)?));
+        } else if kind == "blob_list" {
+            effects.push(Effect.BlobList(msg, blob_list_of(e)?));
+        } else if kind == "file_open" {
+            effects.push(Effect.FileOpen(msg, file_open_of(e)?));
+        } else if kind == "file_save" {
+            let (handle, key) = file_save_of(e)?;
+            effects.push(Effect.FileSave(msg, handle, key));
+        } else if kind == "file_save_as" {
+            effects.push(Effect.FileSaveAs(msg, file_save_as_of(e)?));
+        } else if kind == "preferences" {
+            effects.push(Effect.Preferences(msg));
+        } else if kind == "now" {
+            effects.push(Effect.Now(msg));
+        } else if kind == "set_preference" {
+            // Only the name is checked here. Whether the value fits is
+            // `preferences.apply`'s question, once the ask is allowed.
+            match (e.get("name"), e.get("value")) {
+                (.Some(.Text(n)), .Some(v)) if n.len <= 32 => effects.push(
+                    Effect.SetPreference(msg, n, v),
+                ),
+                _ => {
+                    return Err(
+                        nodes.invalid("update", "a set_preference needs a name and a value"),
+                    );
+                }
+            }
+        } else if kind == "open_pin" {
+            match e.get("index").map(fun(i: Value) = i.as_i64()) {
+                .Some(.Some(i)) if i >= 0 => effects.push(Effect.OpenPin(msg, i)),
+                _ => {
+                    return Err(nodes.invalid("update", "an open_pin needs an index of 0 or more"));
+                }
+            }
+        } else if kind == "open_recent" {
+            match e.get("index").map(fun(i: Value) = i.as_i64()) {
+                .Some(.Some(i)) if i >= 0 => effects.push(Effect.OpenRecent(msg, i)),
+                _ => {
+                    return Err(
+                        nodes.invalid("update", "an open_recent needs an index of 0 or more"),
+                    );
+                }
+            }
+        } else if kind == "fetch" {
+            let (r, blob) = fetch_of(e)?;
+            effects.push(Effect.Fetch(msg, r, blob));
+        } else if kind == "sign" {
+            match e.get("challenge") {
+                .Some(.Bytes(c)) if c.len >= 1 && c.len <= MAX_CHALLENGE => effects.push(
+                    Effect.Sign(msg, c),
+                ),
+                _ => {
+                    return Err(
+                        nodes.invalid(
+                            "update",
+                            "a sign effect needs a challenge of 1 to 1024 bytes",
+                        ),
+                    );
+                }
+            }
+        } else if let .Some(ask) = notice_ask_of(kind, msg, e)? {
+            effects.push(ask);
+        } else if let .Some(ask) = widget_ask_of(kind, msg, e)? {
+            effects.push(ask);
+        } else if let .Some(ask) = app_ask_of(kind, msg, e)? {
+            effects.push(ask);
+        } else if let .Some(ask) = settings_ask_of(kind, msg, e)? {
+            effects.push(ask);
+        } else {
+            return Err(nodes.invalid("update", "unknown effect \"{kind}\""));
+        }
+    }
+    Ok(Update { state: state, effects: effects, link: link, kinds: kinds })
+}
+
+/**
+ * Reads a fetch ask's shape: a method and a URL as text, headers as a map
+ * of text to text, and a body as bytes or a stored blob's key
+ * (`body_blob`), each bounded so a hostile app can't make it grow. Whether
+ * it may be sent is `network.check_request`'s question.
+ */
+fun fetch_of(e: Value): Result<(Request, Option<string>), ContractError> {
+    let shape = fun(p: string) = nodes.invalid("update", p);
+    let (method, url) = match (e.get("method"), e.get("url")) {
+        (.Some(.Text(m)), .Some(.Text(u))) => (m, u),
+        _ => {
+            return Err(shape("a fetch needs a method and a url"));
+        }
+    };
+    if url.len > MAX_URL {
+        return Err(shape("a fetch's url is at most {MAX_URL} bytes"));
+    }
+    let mut headers: (string, string)[] = [];
+    if let .Some(given) = e.get("headers") {
+        let entries = given.as_map().ok_or(shape("a fetch's headers must map text to text"))?;
+        for h of entries {
+            match (h.key, h.value) {
+                (.Text(name), .Text(value)) => headers.push((name, value)),
+                _ => {
+                    return Err(shape("a fetch's headers must map text to text"));
+                }
+            }
+        }
+    }
+    let wide = headers.any(fun(h: (string, string)) = h.0.len > MAX_URL || h.1.len > MAX_URL);
+    if headers.len > MAX_HEADERS || wide {
+        return Err(
+            shape("a fetch has at most {MAX_HEADERS} headers, each at most {MAX_URL} bytes"),
+        );
+    }
+    let body = match e.get("body") {
+        .Some(.Bytes(b)) => b,
+        .Some(_) => {
+            return Err(shape("a fetch's body must be bytes"));
+        }
+        .None => [],
+    };
+    let blob = match e.get("body_blob") {
+        .None | .Some(.Null) => None,
+        .Some(k) => {
+            if e.get("body").is_some() {
+                return Err(shape("a fetch takes body or body_blob, not both"));
+            }
+            Some(blob_key_of(k, "a fetch's body_blob")?)
+        }
+    };
+    Ok((Request { method: method, url: url, headers: headers, body: body }, blob))
+}
+
+/**
+ * The value a fetch is answered with: `{status, headers, body}` from the
+ * server, or `{error}` with the sentence when it wasn't sent or failed.
+ */
+public fun reply(r: Reply): Value = match r {
+    .Got(status, headers, body) => {
+        let mut named: Entry[] = [];
+        for (k, v) of headers {
+            named.push(Entry { key: Value.Text(k), value: Value.Text(v) });
+        }
+        Value.Map([
+            Entry { key: Value.Text("status"), value: Value.int(status) },
+            Entry { key: Value.Text("headers"), value: Value.Map(named) },
+            Entry { key: Value.Text("body"), value: Value.Bytes(body) },
+        ])
+    }
+    .Failed(why) => Value.Map([Entry { key: Value.Text("error"), value: Value.Text(why) }]),
+};

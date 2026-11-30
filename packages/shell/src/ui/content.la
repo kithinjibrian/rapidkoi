@@ -1,0 +1,235 @@
+/**
+ * The content area's page: the current app as it stands (running, loading,
+ * stopped, refused, or Rapidkoi's question about a changed key), and the
+ * new-tab app on an empty tab. It fills in the person's name, times and
+ * pictures as it draws.
+ *
+ * Pure, and it never calls a guest: the screen it draws is the one the app
+ * last handed back. Turning a node into widgets is `ui.render`.
+ */
+import kivuli { View, Styling, Font, Size, column, lazy };
+import std.crypto { sha256 };
+import core.trust.keys { hex };
+import ui.schemes { Theme };
+import window.actions { Msg };
+import window.tabs { AppPage };
+import window.downloaded { Kept };
+import core.guest.nodes { Node, Picture, Shown };
+import core.guest.pictures { asset_of, icon_of };
+import ui.appicons { icon_for };
+import core.guest.placeholders { fill };
+import window.zones { moments };
+import core.people.people { name_in, looks_of, setting_of };
+import core.bundles.permissions { Permission, Setting };
+import people.access { key_of };
+import ui.paint { Own };
+import window.window { Model };
+import ui.render { screen_as, screen_with, stopped, refused, loading };
+import ui.widgets;
+import ui.frame { unapproved };
+import ui.asking { which_view };
+
+/** Draws the app in tab `id`, its messages tagged with the tab so they reach only it. */
+fun app_view(id: i64, a: AppPage, m: Model): View<Msg> {
+    // An address that serves several apps asks which one to open first.
+    if m.choosing.map(fun(c: (i64, string)) = c.0 == id).unwrap_or(false) {
+        return which_view(m);
+    }
+    let now = m.now;
+    let shown = match a.screen {
+        // The text parts are filled in while drawing, so the app can show
+        // your name and times in your zone without ever learning them.
+        .Running(_, state, d) => {
+            let (first, last) = match a.trust {
+                .Some(t) => name_in(m.people, t.host, t.origin),
+                .None => (m.people.first, m.people.last),
+            };
+            let own = own_of(a, m);
+            // kivuli's `lazy` rebuilds and compares the screen only when its
+            // key changes, so a popover, a notice or the dock opening leaves
+            // it alone.
+            lazy(
+                screen_key(id, state, m.theme, own, first, last, a.pictures) + timing(d.root, m),
+                fun() = screen_as(
+                    fill(pictured(d.root, a, m), first, last, m.offsets, m.now),
+                    m.theme,
+                    own,
+                ),
+            )
+        }
+        .Stopped(why, can_restart) => stopped(why, can_restart, m.theme),
+        .Refused(why) => refused(why, m.theme),
+        .Loading(p) => loading(a.name, if now > p.started { now - p.started } else { 0 }, m.theme),
+        // This is Rapidkoi's own question, not the app's, so its messages
+        // are the window's and aren't tagged with the tab.
+        .Unapproved(c, kept) => {
+            return unapproved(c, kept.len > 0, m.theme);
+        }
+    };
+    sized(shown, m).map(fun(inner: render.Msg) = Msg.Tab(id, inner))
+}
+
+/**
+ * Everything an app's screen depends on, as one key for kivuli's `lazy`:
+ * its tab, its state (the screen is drawn from it), the theme and text
+ * size, the person's switches for its looks, the name filled in for them,
+ * and each picture's progress (but not when it was last on screen).
+ * Anything else changing, such as a popover, a notice or the dock, leaves
+ * the key as it was, so the screen is neither rebuilt nor compared.
+ */
+fun screen_key(
+    id: i64,
+    state: u8[],
+    t: Theme,
+    own: Own,
+    first: string,
+    last: string,
+    kept: (string, Kept)[],
+): string {
+    let shown = kept.map(fun(p: (string, Kept)) = match p.1 {
+        .Coming => "{p.0}:coming",
+        .Here(bytes, size, _) => "{p.0}:here:{bytes.len}:{size}",
+        .Gone => "{p.0}:gone",
+    });
+    "{id}|{hex(sha256(state))}|{t.name}|{t.scale}|{own.colours}|{own.text_size}|{first}|{last}|{shown.join(",")}"
+}
+
+/**
+ * The part of a screen's key that its times depend on: the current minute
+ * and each moment's zone offset, so "5 minutes ago" moves on. It is "" when
+ * the screen shows no times.
+ */
+fun timing(root: Node, m: Model): string {
+    let at = moments(root);
+    if at.len == 0 {
+        return "";
+    }
+    let each = at.map(
+        fun(ms: i64) = "{ms}:{m.offsets.get(ms).map(fun(o: i64) = "{o}").unwrap_or("-")}",
+    );
+    "|{m.now / 60_000}|{each.join(",")}"
+}
+
+/** The person's switches for an app's looks, as set in its ⚙ card. */
+fun own_of(a: AppPage, m: Model): Own {
+    let (colours, text_size) = looks_of(m.people, key_of(a));
+    Own { colours: colours, text_size: text_size }
+}
+
+/**
+ * The page at the person's text size. The body size is set on the page, so
+ * every size relative to it (`body`, `small`, `rem`) follows.
+ */
+fun sized<M>(v: View<M>, m: Model): View<M> {
+    let base: Styling[] = [Font { size: Size.Scale(m.theme.scale), ..Font.theme() }];
+    column([v]).style(base)
+}
+
+/**
+ * Draws the new-tab app on the empty tab, or nothing when it isn't running:
+ * Rapidkoi's own page failing isn't something the person can act on.
+ */
+fun newtab_view(m: Model): View<Msg> = match m.newtab {
+    .Some(p) => match p.screen {
+        // Its messages go to it alone, as a tab's go to its app. It is
+        // Rapidkoi's own app, so it gets the name you use everywhere rather
+        // than one site's. Rapidkoi draws your widgets into its `widgets`
+        // slot.
+        .Running(_, _, d) => sized(
+            screen_with(
+                fill(pictured(d.root, p, m), m.people.first, m.people.last, m.offsets, m.now),
+                m.theme,
+                own_of(p, m),
+                fun(_: string) = shown_widgets(m, p),
+                fun(_: i64, v: View<render.Msg>) = v,
+            ),
+            m,
+        ).map(fun(inner: render.Msg) = Msg.FromNewTab(inner)),
+        _ => column([]),
+    },
+    .None => column([]),
+};
+
+/**
+ * Your widgets for the new tab's slot. When you block "Showing your
+ * widgets" in the new tab's ⚙, the slot stays empty.
+ */
+fun shown_widgets(m: Model, p: AppPage): View<render.Msg> = match setting_of(
+    m.people,
+    key_of(p),
+    Permission.ShowWidgets,
+) {
+    .Blocked => column([]),
+    _ => widgets.row_view(m),
+};
+
+/** A page's screen with its pictures as the page has them, and apps' icons as Rapidkoi holds them. */
+fun pictured(root: Node, a: AppPage, m: Model): Node = with_shown(
+    root,
+    a.program.map(fun(g) = g.assets).unwrap_or([]),
+    a.pictures,
+    fun(place: string): u8[] = icon_for(m, place),
+);
+
+/**
+ * A screen with each picture as the page has it: a bundle's from its
+ * assets, a server's from what has been downloaded, and an app's icon from
+ * `icon`. A picture missing from the bundle, or one whose download failed,
+ * is drawn broken; one still downloading waits.
+ */
+fun with_shown(
+    n: Node,
+    assets: (string, u8[])[],
+    kept: (string, Kept)[],
+    icon: fun(string): u8[],
+): Node = match n {
+    .Pictured(p, look) => Node.Pictured(
+        Picture { shown: shown_of(p.source, assets, kept, icon), ..p },
+        look,
+    ),
+    .Boxed(look, facts, press, context, kids) => Node.Boxed(
+        look,
+        facts,
+        press,
+        context,
+        kids.map(fun(k: Node) = with_shown(k, assets, kept, icon)),
+    ),
+    _ => n,
+};
+
+fun shown_of(
+    source: string,
+    assets: (string, u8[])[],
+    kept: (string, Kept)[],
+    icon: fun(string): u8[],
+): Shown {
+    // Rapidkoi already holds every app's icon, so it is shown at once and
+    // never fetched.
+    if let .Some(place) = icon_of(source) {
+        return Shown.Ready(icon(place));
+    }
+    match asset_of(source) {
+        .Some(name) => {
+            for (n, bytes) of assets {
+                if n == name {
+                    return Shown.Ready(bytes);
+                }
+            }
+            // The download pass stops an app that names a missing asset;
+            // until it does, the picture is drawn broken.
+            Shown.Broken
+        }
+        .None => {
+            for (s, k) of kept {
+                if s == source {
+                    return match k {
+                        .Here(bytes, _, _) => Shown.Ready(bytes),
+                        .Coming => Shown.Waiting,
+                        .Gone => Shown.Broken,
+                    };
+                }
+            }
+            Shown.Waiting
+        }
+    }
+}

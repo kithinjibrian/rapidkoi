@@ -23,13 +23,13 @@ Where things are recorded: **DECISIONS.md** (every decision and its why: core de
 ## TESTING
 
 - **Test first.** For every new function, a failing `@test` first, then the least code that passes it. Every function used outside its module gets a happy-path test and one per error it can return.
-- Tests live in `test/`, flat, named for the module (`src/ui/layout.la` → `test/layout.la`, DECISION-033). No test code in `src/`.
+- Tests live in each package's `test/`, flat, named for the module (`packages/shell/src/ui/layout.la` → `packages/shell/test/layout.la`, DECISION-033). No test code in any `src/`.
 - `update` and `view` are pure: test them without a display, through `kivuli.testing` (press buttons, type into inputs, read texts).
 - Anything that opens a GTK window is `@test(integration)` taking `env: Env` and starts with `if !has_display(env) { skip("no display"); }`.
-- A test touches only what it's given (Lugha v18): a fresh `dir: Dir`, a `Clock` stopped at 2000-01-01, seeded `Entropy`, a loopback `Net`. `test/support.la` builds the window's `World` from them (`world_in`), or `stand_in()` for the window alone; `TestFs` keeps every path inside the test's folder. A test needing real time (a server sleeping past a timeout) is `@test(integration)`, saying why.
-- The shell's tests never need Rust: stand-in apps are WebAssembly text in `test/support.la` (`counting()` for a real-looking one).
+- A test touches only what it's given (Lugha v18): a fresh `dir: Dir`, a `Clock` stopped at 2000-01-01, seeded `Entropy`, a loopback `Net`. The shell's `test/support.la` builds the window's `World` from them (`world_in`), or `stand_in()` for the window alone; `testkit`'s `TestFs` keeps every path inside the test's folder. A test needing real time (a server sleeping past a timeout) is `@test(integration)`, saying why.
+- The tests never need Rust: stand-in apps are WebAssembly text in `packages/testkit` (`counting()` for a real-looking one), with the CBOR builders, fake capabilities and TLS fixtures every package's tests share. Each package's `test/support.la` holds only what's built on its own types.
 - **Run the headless tests yourself** while working (the files covering the change), and the full suite before saying a task is done. The owner checks anything visual: never claim something looks or works on screen because it compiled.
-- A task is done when `lughac fmt --check src test` is clean, `lughac test --integration test/` passes (skips only for "no display"), and `lughac build -O 2 src/main.la -o main` succeeds.
+- A task is done when `./scripts/check.sh` passes: every package's `lughac fmt --check`, `lughac test --integration` (skips only for "no display"), and the builds of `./rapidkoi-tools` and `./main`.
 
 ## SECURITY — NON-NEGOTIABLE
 
@@ -39,7 +39,7 @@ Never build these without the owner's explicit review: authentication, sessions,
 - Never build SQL, shell commands or file paths from untrusted input: values go in as parameters.
 - Validate all external input (files, args, env, network). Never show a raw internal error: map it to a sentence in the view.
 - A new dependency, `extern` or `[link]` library needs its reason in the PRP. An `extern` matches its C prototype exactly: check the header.
-- **Guests are untrusted.** Everything a bundle sends (trees, messages, lengths, pointers) is hostile: bounds-check every pointer and length (a bad one is a decode error, never a crash); cap tree size, depth, string length, fuel, time and memory (`src/guest/limits.la`), and a cap hit stops that app with a sentence; a guest never gets a GTK handle, a file path, or anything the shell didn't decide to give it.
+- **Guests are untrusted.** Everything a bundle sends (trees, messages, lengths, pointers) is hostile: bounds-check every pointer and length (a bad one is a decode error, never a crash); cap tree size, depth, string length, fuel, time and memory (`packages/core/src/guest/limits.la`), and a cap hit stops that app with a sentence; a guest never gets a GTK handle, a file path, or anything the shell didn't decide to give it.
 
 ## OUTWARD-FACING ACTIONS
 
@@ -47,33 +47,35 @@ Ask before anything that leaves this machine: creating repositories, adding remo
 
 ## PROTECTED FILES
 
-Never read, modify or delete: `.env` and `.env.*`; `lugha.lock` (written only by `lughac build`/`update`); built outputs (the paths in `.gitignore`). Sibling repositories are read for reference and never written from here: `../lugha/`, `../kivuli/`, `../lugha-gtk/`, `../lugha-wasmtime/`, `../lugha-cbor/`, `../lugha-sqlite/`, `../lugha-imagesize/`, `../rapidkoi-rust/`. Keep `.llmignore` and `.claude/settings.json` in step with this list. Never build or install `lughac` yourself: when a newer one is needed, ask the owner.
+Never read, modify or delete: `.env` and `.env.*`; each package's `lugha.lock` (written only by `lughac build`/`update`); built outputs (the paths in `.gitignore`). Sibling repositories are read for reference and never written from here: `../lugha/`, `../kivuli/`, `../lugha-gtk/`, `../lugha-wasmtime/`, `../lugha-cbor/`, `../lugha-sqlite/`, `../lugha-imagesize/`, `../rapidkoi-rust/`. Keep `.llmignore` and `.claude/settings.json` in step with this list. Never build or install `lughac` yourself: when a newer one is needed, ask the owner.
 
 ---
 
 ## COMMANDS
 
 ```bash
-lughac check src/main.la              # type-check
-lughac build -O 2 src/main.la -o main # build ./main (needs gtk4 via pkg-config); -O 2 for smaller stack frames (DECISION-059)
-lughac test --integration test/       # every @test, integration ones too (or name files: lughac test test/tabs.la)
-lughac fmt --check src test           # formatting; drop --check to rewrite
-lughac update src/main.la             # re-resolve git packages (rewrites lugha.lock)
+./scripts/check.sh                    # every package: fmt --check, tests, both builds (--no-build to skip the builds)
+lughac check packages/shell/src/main.la                   # type-check the app (packages/tools/src/main.la: the tools)
+lughac build -O 2 packages/shell/src/main.la -o main      # build ./main (needs gtk4 via pkg-config); -O 2 for smaller stack frames (DECISION-059, DECISION-109)
+lughac build packages/tools/src/main.la -o rapidkoi-tools # build ./rapidkoi-tools (no GTK)
+lughac test --integration packages/core/test/             # a package's tests (or name files: lughac test packages/shell/test/tabs.la)
+lughac fmt --check packages                               # formatting; drop --check to rewrite
+lughac update packages/shell/src/main.la                  # re-resolve a package's git packages (rewrites its lugha.lock)
 lughac explain E0312                  # an error code
 lughac skill                          # how to write Lugha; the reference is ../lugha/docs/specs/Language v18 Specification.md: check it before using any feature
 
-# Rapidkoi's own apps (guest/rust/: newtab, settings, allapps), on rapidkoi-rust by tag: cargo, never lughac
-cargo test --manifest-path guest/rust/Cargo.toml
-./scripts/newtab.sh && ./scripts/settings.sh && ./scripts/allapps.sh   # build and repack into assets/apps/ (after building ./main), then rebuild ./main
+# Rapidkoi's own apps (apps/: newtab, settings, allapps), on rapidkoi-rust by tag: cargo, never lughac
+cargo test --manifest-path apps/Cargo.toml
+./scripts/newtab.sh && ./scripts/settings.sh && ./scripts/allapps.sh   # build and repack into packages/shell/assets/apps/ (after building ./rapidkoi-tools), then rebuild ./main
 
 # Running apps (opening a window is the owner's)
 ./main app.wasm | ./main app.rkb | ./main rapidkoi://localhost:8000
-./main pack app.wasm --name App --version 0.1.0 --description "…" --icon icon.png -o app.rkb
-./main serve app.rkb --port 8000      # 127.0.0.1 only
+./rapidkoi-tools pack app.wasm --name App --version 0.1.0 --description "…" --icon icon.png -o app.rkb
+./rapidkoi-tools serve app.rkb --port 8000      # 127.0.0.1 only
 # Signed apps, from the folder whose rapidkoi.toml describes the app (e.g. ../rapidkoi-rust/examples/counter/)
-./main keygen      # once; the key goes outside the project, mode 0600
-./main publish     # writes site/.well-known/rapidkoi/; --withdraw VERSION --reason TEXT
-./main serve site/
+./rapidkoi-tools keygen      # once; the key goes outside the project, mode 0600
+./rapidkoi-tools publish     # writes site/.well-known/rapidkoi/; --withdraw VERSION --reason TEXT
+./rapidkoi-tools serve site/
 ```
 
 Needs: `lughac` (the owner installs it from `../lugha`), `libgtk-4-dev`, `libsqlite3-dev`, `pkgconf`, `cc`; Rust with `wasm32-unknown-unknown` for the built-ins.
@@ -94,18 +96,25 @@ Needs: `lughac` (the owner installs it from `../lugha`), `libgtk-4-dev`, `libsql
 1. **The app is one kivuli program:** a `Model`, a `Msg` enum, a pure `update` and a pure `view`. State changed anywhere else doesn't render.
 2. **Never touch a GTK widget or import `gtk`.** kivuli owns the widgets.
 3. **`view` does no I/O, and `update` does no file, process or network I/O**: that goes through `Cmd` (`Cmd.task`) or a module returning `Result` called from one. Fetches, apps' requests and apps' database calls are checked, then run in tasks, and answered when the result arrives. The exceptions, in `update`: calling running guests (bounded by fuel), opening a local app file the person chose (≤ 32 MB), Rapidkoi's own small files in its data folder (`data/saving.la`, `data/states.la`), Forget removing a database and an app's kept copy (PRP-043, PRP-052), and reading the system's time zone offset (`Clock.local_offset`, in `window/zones.la` only; the C library caches it, PRP-053).
-4. **`src/main.la` is wiring only**: everything worth testing lives in a module.
-5. **Follow the build path in order** (shell → links → a real app → storage and sync → live sessions → history). Steps 1–3 and storage are done; sync is parked by the owner. Never build part of a later step early.
+4. **Each `main.la` is wiring only** (`packages/shell/src/main.la`, `packages/tools/src/main.la`): everything worth testing lives in a module.
+5. **`core` never imports kivuli, GTK, the shell or the tools**: its `lugha.toml` doesn't list them, so it can't. It's what every platform's app builds on.
+6. **Follow the build path in order** (shell → links → a real app → storage and sync → live sessions → history). Steps 1–3 and storage are done; sync is parked by the owner. Never build part of a later step early.
 
-**Layout:** `src/main.la` (wiring), `src/shell.la` (boot, update, view: composition), and folders: `boot/` (Rapidkoi's start as its stages, and Settle, the passes after start and every message: PRP-068), `window/` (the model and its changes), `ui/` (pure views, the theme, tokens), `guest/` (running guests and the contract), `bundles/`, `trust/` (keys, signed sites), `net/`, `data/` (the data folder, storage), `people/` (identity, accounts), `commands/` (`pack`, `publish`, `serve`). Imports name the folder (`import ui.layout;` binds `layout`) and run one way: guest.nodes ← props ← contract ← ui.tokens ← themes ← render ← window.tabs ← actions ← ui.frame ← suggestions ← window.window ← ui.content, addressbox ← layout ← shell ← main. Rapidkoi's built-in apps are `assets/apps/*.rkb` (committed; repack, then rebuild `./main`); icons are `assets/icons/` (built in with `include_str`).
+**Layout** (PRP-078): four packages in `packages/`, each with its own `lugha.toml`, `lugha.lock`, `src/` and `test/`, depending on each other by path, in one direction: testkit, core ← tools ← shell.
+- `core` (GTK-free): `guest/` (running guests and the contract), `bundles/`, `trust/` (keys, signed sites), `net/` (addresses, dialing, fetching, keeping), `data/` (the data folder, storage), `people/` (identity, people); the backup word list in `assets/words/`.
+- `shell` (package `rapidkoi`, `./main`): `main.la` (wiring), `shell.la` (boot, update, view: composition), `boot/` (Rapidkoi's start as its stages, and Settle: PRP-068), `window/` (the model and its changes), `ui/` (pure views, the theme, tokens), and the modules that drive the window, in `data/`, `guest/`, `net/` and `people/` (saving, the answers to apps' asks, loads, queries, access, account). Built-in apps are `assets/apps/*.rkb` (committed; repack, then rebuild `./main`); icons are `assets/icons/` (built in with `include_str`).
+- `tools` (`./rapidkoi-tools`): `main.la` and `commands/` (`pack`, `publish`, `serve`, `desk`).
+- `testkit`: what the packages' tests share (stand-in apps, fake capabilities, TLS fixtures in `fixtures/`). Only tests import it.
+
+Within a package, imports name the folder (`import ui.layout;` binds `layout`); another package's module is named with its package (`import core.guest.nodes { Node };`). In the shell they run one way: core ← ui.tokens ← themes ← render ← window.tabs ← actions ← ui.frame ← suggestions ← window.window ← ui.content, addressbox ← layout ← shell ← main. Rapidkoi's own Rust apps are `apps/`, outside the packages.
 
 **Errors:** expected failures return `Result<T, E>` with the module's own error enum; programmer errors `panic`. Never `Option` for an error, never a bare `string` error, never `unwrap`/`expect` on anything external (`expect("…")` only for true invariants). `update` turns every `Err` into model state the view shows; it never panics on one.
 
 ## DESIGN AND CODE STYLE
 
-- **Read `docs/DESIGN.md` before writing any view.** Every spacing, size and text size in Rapidkoi's own screens is a token from it; every colour comes from `src/ui/themes.la` (the desktop theme is ignored, DECISION-031). Never a hardcoded colour, never a bare number in `Spacing`, `Sizing`, `Font` or `Border`.
-- Apps style their own content (contract 7): their values are checked by `src/guest/styles.la`, and Rapidkoi's names they use are resolved by `src/ui/paint.la`. The frame, address and dialogs stay Rapidkoi's.
-- **Read `docs/CODE_STYLE.md` before writing code.** Rapidkoi is a program, so nothing is `public` (an item with no keyword is visible to the whole package, tests included). Every item used outside its module has a `/** … */` comment; every non-obvious decision inside a function has a `//` comment saying why. Code reads like the code around it.
+- **Read `docs/DESIGN.md` before writing any view.** Every spacing, size and text size in Rapidkoi's own screens is a token from it; every colour comes from `packages/shell/src/ui/themes.la` (the desktop theme is ignored, DECISION-031). Never a hardcoded colour, never a bare number in `Spacing`, `Sizing`, `Font` or `Border`.
+- Apps style their own content (contract 7): their values are checked by `packages/core/src/guest/styles.la`, and Rapidkoi's names they use are resolved by `packages/shell/src/ui/paint.la`. The frame, address and dialogs stay Rapidkoi's.
+- **Read `docs/CODE_STYLE.md` before writing code.** The shell is a program, so nothing in it is `public` (an item with no keyword is visible to its whole package, tests included). In `core`, `tools` and `testkit`, an item another package uses is `public`, with every field of a `public` struct; the rest stays package-visible. Every item used outside its module has a `/** … */` comment; every non-obvious decision inside a function has a `//` comment saying why. Code reads like the code around it.
 
 ## ANTI-PATTERNS
 

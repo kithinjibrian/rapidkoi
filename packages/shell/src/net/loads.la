@@ -1,0 +1,425 @@
+/**
+ * Loading an app in the background: `begin` and its variants put a
+ * loading page in a tab and return the task that fetches and checks the
+ * app away from the window; `arrive` takes its result. A result for a
+ * closed tab or an older load is ignored; one checked against a snapshot
+ * of trust that has since changed loads again, once. Trust is recorded and
+ * the app compiled only on arrival. `resumed` starts a signed app from its
+ * saved state, however it was opened.
+ *
+ * A signed app opens from its kept copy first, as `net.keeping` decides.
+ * Checking that copy against its site afterwards, and taking that check's
+ * result, is `net.checks`.
+ */
+import kivuli { Cmd };
+import std.crypto { equal };
+import window.tabs {
+    AppPage,
+    Cached,
+    Pending,
+    loading,
+    refused,
+    close_page,
+    failed_page,
+    state_of,
+    Screen,
+};
+import window.restarts { with_saved };
+import window.upgrades { landed, adopted };
+import window.window { Model, Notice, with_tab, app };
+import window.notices {
+    for_tab,
+    tab_loaded,
+    opened_offline,
+    link_moved_on,
+    started_over,
+    state_set_aside,
+};
+import core.net.fetching { Fetched, Source };
+import core.net.keeping { Keeping, open_app };
+import net.checks { check_after, held_of };
+
+import core.bundles.loader { Refusal, current };
+import boot.appboot { Source as AppSource, loaded as loaded_app, started };
+import core.trust.verify { Change, known_for, moves };
+import core.trust.publishers { apps_at, known_of };
+import core.data.states { saved_state_in, move_state };
+
+import core.data.store { Store };
+import core.net.address { Address, parse, shown };
+import window.actions { Msg };
+import core.guest.limits { FETCH_TIMEOUT_MS };
+
+/**
+ * Puts a loading page in tab `id` (which must exist) and returns the task
+ * that fetches it. The task captures only plain data: the address and a
+ * snapshot of the trust for its host. An address that doesn't parse shows
+ * as a failed page, with no task.
+ *
+ * @param again whether this is the one retry after a changed snapshot
+ * @param saved on ⟳, the state to continue with, and its version
+ * @param kept on ⟳, the page this replaces, kept until the new one is ready
+ */
+fun begin(
+    m: Model,
+    id: i64,
+    path: string,
+    again: bool,
+    saved: Option<(u8[], i64)>,
+    kept: AppPage[],
+): (Model, Cmd<Msg>) {
+    // ⟳ reloads the app it replaces. Anything else opens the only app known
+    // at the address, when exactly one is.
+    let origin = match kept.len {
+        0 => the_app(m, path),
+        _ => kept[0].trust.map(fun(t) = t.origin),
+    };
+    begin_at(m, id, path, again, saved, kept, None, [], origin, false)
+}
+
+/**
+ * Begins loading one app at an address, by its first key: the one picked
+ * from "Which app?", a separate app just named, a pin or Continue. A site
+ * that moved on opens it as the person's version without asking.
+ */
+fun begin_app(m: Model, id: i64, path: string, origin: u8[]): (Model, Cmd<Msg>) = begin_at(
+    m,
+    id,
+    path,
+    false,
+    None,
+    [],
+    None,
+    [],
+    Some(origin),
+    false,
+);
+
+/**
+ * The page under the name the person gave its app, when it is a separate
+ * app or one of several at its address and they gave it one. Any other
+ * app keeps its own name.
+ */
+fun named(m: Model, p: AppPage): AppPage {
+    let t = match p.trust {
+        .Some(t) if t.separate || apps_at(known_for(m.ring, t.host), t.host).len > 1 => t,
+        _ => {
+            return p;
+        }
+    };
+    for i of known_of(known_for(m.ring, t.host), t.host, t.origin) {
+        if let .Some(n) = i.name {
+            return AppPage { name: n, ..p };
+        }
+    }
+    p
+}
+
+/** The only app known at `path`'s host, by its first key; `None` for none or several. */
+fun the_app(m: Model, path: string): Option<u8[]> {
+    let host = shown(parse(path).ok()?);
+    let apps = apps_at(known_for(m.ring, host), host);
+    if apps.len == 1 { Some(apps[0].origin) } else { None }
+}
+
+/**
+ * Begins loading a link: as `begin`, at the version it names while its
+ * site lists it, with its fields set in the app's first state.
+ */
+fun begin_link(
+    m: Model,
+    id: i64,
+    path: string,
+    version: Option<string>,
+    link: (string, string)[],
+): (Model, Cmd<Msg>) = begin_at(
+    m,
+    id,
+    path,
+    false,
+    None,
+    [],
+    version,
+    link,
+    the_app(m, path),
+    // A link was typed or followed rather than picked, so a site that moved
+    // on asks which version to open.
+    true,
+);
+
+/**
+ * Starts loading a recent place: its app, by first key, at its link's
+ * version and fields. It never asks which app, because the place names it.
+ */
+fun begin_place(
+    m: Model,
+    id: i64,
+    path: string,
+    version: Option<string>,
+    link: (string, string)[],
+    origin: u8[],
+): (Model, Cmd<Msg>) = begin_at(m, id, path, false, None, [], version, link, Some(origin), false);
+
+/** `begin`, with a link's version and fields, which app it opens, and whether a moved-on site asks. */
+fun begin_at(
+    m: Model,
+    id: i64,
+    path: string,
+    again: bool,
+    saved: Option<(u8[], i64)>,
+    kept: AppPage[],
+    version: Option<string>,
+    link: (string, string)[],
+    origin: Option<u8[]>,
+    ask: bool,
+): (Model, Cmd<Msg>) {
+    // Something new loads in this tab, so the notice about what was there goes.
+    let m = tab_loaded(m, id);
+    let parsed = match parse(path) {
+        .Ok(a) => a,
+        // Callers parse first; an address that doesn't parse is shown as a failed page.
+        .Err(e) => {
+            return (
+                with_tab(m, id, fun(_: AppPage) = failed_page(path, address.reason(e))),
+                Cmd.none(),
+            );
+        }
+    };
+    // The link's version goes with the address to the task; its fields wait for the app.
+    let a = Address { version: version, ..parsed };
+    let number = m.loads + 1;
+    let now = m.world.clock.now_ms();
+    let page = loading(path, number, Pending {
+        started: now,
+        again: again,
+        saved: saved,
+        kept: kept,
+        resume: false,
+        version: version,
+        link: link,
+        origin: origin,
+        ask: ask,
+    });
+    let known = known_for(m.ring, shown(a));
+    // The task gets the network as plain data. It is always the system's
+    // roots alone, except in tests (`window.with_network`).
+    let net = m.network;
+    // Kept apps open from their copy first, which is quick and works
+    // offline. ⟳ (a page kept while it reloads) asks the site first, since
+    // the person asked for it to be fetched again.
+    let keep = m.store.map(
+        fun(s: Store) = Keeping {
+            store: s,
+            held: held_of(m),
+            cache_first: kept.len == 0,
+            origin: origin,
+        },
+    );
+    let task = Cmd.task<Fetched>(
+        fun(): Fetched = open_app(a, known, net, FETCH_TIMEOUT_MS, keep),
+        fun(f: Fetched) = Msg.Fetched(id, number, f),
+    );
+    // The loading page keeps what belongs to the window rather than the
+    // app: its instance, its label, `seen` and the fields its address named.
+    let waiting = fun(old: AppPage) = AppPage {
+        instance: old.instance,
+        label: old.label,
+        seen: old.seen,
+        link: old.link,
+        ..page,
+    };
+    (Model { loads: number, now: now, ..with_tab(m, id, waiting) }, task)
+}
+
+/**
+ * Begins loading a window restored from the last session: as `begin`,
+ * marked so its saved state is picked up when it arrives.
+ */
+fun begin_restoring(m: Model, id: i64, path: string, origin: Option<u8[]>): (Model, Cmd<Msg>) {
+    // The app it was, when the session recorded it; else the only one known at its address.
+    let (began, task) = match origin {
+        .Some(o) => begin_app(m, id, path, o),
+        .None => begin(m, id, path, false, None, []),
+    };
+    (restoring(began, id), task)
+}
+
+/** Tab `id`'s load, marked as restoring. */
+fun restoring(m: Model, id: i64): Model = with_tab(m, id, fun(p: AppPage) = match p.screen {
+    .Loading(x) => AppPage { screen: Screen.Loading(Pending { resume: true, ..x }), ..p },
+    _ => p,
+});
+
+/**
+ * Takes a background load's result: ignored when stale; loaded again once
+ * when trust changed meanwhile, and a failed page the second time;
+ * otherwise the app (trust recorded, then compiled, then its saved state
+ * resumed) or the reason it isn't. Also returns the check against the site
+ * that follows an open from the kept copy.
+ */
+fun arrive(m: Model, id: i64, number: i64, f: Fetched): (Model, Cmd<Msg>) {
+    let p = match app(m, id) {
+        .Some(p) if p.load == number => p,
+        // Closed, or ⟳ started another load since: drop it.
+        _ => {
+            return (m, Cmd.none());
+        }
+    };
+    let pending = match p.screen {
+        .Loading(x) => x,
+        _ => {
+            return (m, Cmd.none());
+        }
+    };
+    if !current(m.ring, f) {
+        if !pending.again {
+            let (again, task) = begin_at(
+                m,
+                id,
+                p.path,
+                true,
+                pending.saved,
+                pending.kept,
+                pending.version,
+                pending.link,
+                pending.origin,
+                pending.ask,
+            );
+            return (if pending.resume { restoring(again, id) } else { again }, task);
+        }
+        let host = p.name;
+        close_page(p);
+        let gave_up = failed_page(p.path, "Trust for {host} changed while it loaded; try again");
+        return (with_tab(m, id, fun(_: AppPage) = gave_up), Cmd.none());
+    }
+    let source = match f {
+        .Signed(_, _, _, src) if m.store.is_some() => Some(src),
+        _ => None,
+    };
+    // Checked, then compiled through the modules kept for the run, so the
+    // same version opened again compiles nothing.
+    let held = Ref.new(m.modules);
+    let (page, notice) = match loaded_app(held, m.engine, m.now, m.ring, AppSource.Fetched(f)) {
+        .Ok(l) => {
+            // The instance it was loading for, with that instance's state.
+            // A new window of an app already open runs the version already
+            // open, so the app's windows never run different versions.
+            let loaded = AppPage {
+                instance: p.instance,
+                label: p.label,
+                seen: p.seen,
+                cached: source.map(
+                    fun(src: Source) = Cached {
+                        checked: src.checked,
+                        reached: !src.offline,
+                        size: src.size,
+                        newer: None,
+                        moved: src.moved,
+                    },
+                ),
+                ..started(m.engine, l, p.path, pending.link),
+            };
+            let fresh = named(
+                m,
+                if pending.kept.len == 0 { adopted(m, id, loaded, pending.link) } else { loaded },
+            );
+            let offline = source.map(fun(src: Source) = src.offline).unwrap_or(false);
+            // A link's version the site no longer lists opened the current
+            // one instead; offline, the kept one opened instead.
+            let instead = match (pending.version, fresh.manifest) {
+                (.Some(v), .Some(mf)) if mf.version != v && offline => Some(
+                    opened_offline(fresh.name, v, mf.version),
+                ),
+                (.Some(v), .Some(mf)) if mf.version != v => Some(
+                    link_moved_on(fresh.name, v, mf.version),
+                ),
+                // A routine update is silent: it changes nothing for the person.
+                _ => None,
+            };
+            match pending.saved {
+                // ⟳ on a running page: continue with what it had.
+                .Some((state, version)) => {
+                    let (s, over) = with_saved(fresh, state, version);
+                    (s, if over { Some(started_over(s.name)) } else { None })
+                }
+                // A window restored from the last session picks up its
+                // saved state; anything opened anew starts fresh, because
+                // state lives with its window.
+                .None => if pending.resume { resumed(m, fresh, p.link) } else { (fresh, instead) },
+            }
+        }
+        // A changed key asks first; a page being reloaded waits for the answer.
+        .Err(.Unapproved(host, c)) => (
+            AppPage {
+                screen: tabs.Screen.Unapproved(c, pending.kept),
+                ..refused(Refusal.Unapproved(host, c), p.path),
+            },
+            None,
+        ),
+        // A refused reload keeps what ran (`upgrades.landed`).
+        .Err(r) => (refused(r, p.path), None),
+    };
+    // A site that moved on, reached by its address: your version waits
+    // while Rapidkoi asks which to open.
+    let page = match (pending.ask, source.and_then(fun(src: Source) = src.moved), page.trust) {
+        (true, .Some(new), .Some(t)) => AppPage {
+            screen: Screen.Unapproved(Change { host: t.host, old: t.key, new: new }, [page]),
+            ..page,
+        },
+        _ => page,
+    };
+    // Every window of the app moves to the new version, or none does.
+    let (after, said) = landed(Model { modules: held.get(), ..m }, id, pending.kept, page, notice);
+    // What this load says is about this tab's app, so the notice is tied to the tab.
+    let told = match said {
+        .Some(n) => for_tab(after, id, n),
+        .None => after,
+    };
+    (told, check_after(m, id, page, source))
+}
+
+/**
+ * A signed app's page, started from its window's saved state when there is
+ * one: whatever route opened it, the same host, key and instance pick up
+ * the same state. Unsigned pages, and every page when there's no store,
+ * are left as they are.
+ *
+ * @param link the fields the window's address named, kept with its state
+ * @returns the page, and a notice when the saved state was dropped for a
+ *     changed state version or a broken state file was set aside
+ */
+fun resumed(m: Model, page: AppPage, link: string[]): (AppPage, Option<Notice>) = match (
+    m.store,
+    page.trust,
+) {
+    (.Some(s), .Some(t)) => match saved_state_in(
+        arrived(s, m, t.host, t.key),
+        t.host,
+        t.key,
+        page.instance,
+    ) {
+        .Read(sv) => {
+            let (p, over) = with_saved(AppPage { link: link, ..page }, sv.state, sv.state_version);
+            (p, if over { Some(started_over(p.name)) } else { None })
+        }
+        .Broken(aside, _) => (page, Some(state_set_aside(page.name, aside))),
+        _ => (page, None),
+    },
+    _ => (page, None),
+};
+
+/**
+ * Moves the saved state of an app whose key just rotated to `key`, then
+ * returns the store. Opening verified the rotation, but `saving.persist`
+ * would move the state only after this open had already read it, so the
+ * move happens here first. Moving twice does nothing.
+ */
+fun arrived(s: Store, m: Model, host: string, key: u8[]): Store {
+    for (h, old, new) of moves(m.ring) {
+        if h == host && equal(new, key) {
+            // A failed move leaves the old state in place: the app starts fresh, and nothing is lost.
+            move_state(s, h, old, new).unwrap_or(());
+        }
+    }
+    s
+}

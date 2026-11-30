@@ -1,0 +1,429 @@
+/**
+ * Site settings, the card behind ⚙, and the window-wide dialogs. Pure. The
+ * card shows the app (icon, name, version, description), then sections:
+ * Account (Public key, the Sign in switch, Name; signed apps only), App
+ * settings (Servers, Permissions and Widgets for an app declaring any, the
+ * looks switches, Show in Recent), App data (its size); and Forget this
+ * app at the bottom. A built-in app's `controls` choose which rows show.
+ *
+ * Doesn't change anything: each row sends a message, and `shell` applies
+ * it. Questions about one app, such as Forget, are drawn over its area by
+ * `ui.questions`.
+ */
+import kivuli { View, Align, Dialog, column, row, spacer, text };
+import kivuli.ui {
+    button as ui_button,
+    switch,
+    separator,
+    dialog as ui_dialog,
+    dialog_header,
+    dialog_footer,
+    input as ui_input,
+};
+import ui.asking;
+import window.actions { Msg, PanelPage, Confirm, NameScope, NamePart, Answer };
+import window.tabs { AppPage, state_of };
+import window.window { Model, page_of };
+import people.account { Account, account_of, generation_for };
+import people.access { Access, access_of, key_of };
+import core.people.people { Person, looks_of, name_in, shows_in_recent };
+import core.people.identity { public_key };
+import core.trust.keys { fingerprint };
+import core.guest.nodes { ButtonLook };
+import ui.cards { sized, choice, detail, sentence, line, identity as app_head };
+import ui.tokens { SPACE_XS, SPACE_SM, SPACE_MD, gap, padding_xy };
+import ui.themes { body, dim, title, group, button as button_look };
+import ui.schemes { Theme };
+import ui.grants;
+import ui.strip;
+import ui.widgets;
+
+/** Builds the given page of an app's site settings card, for the popover. */
+fun card(m: Model, p: AppPage, page: PanelPage): View<Msg> {
+    let t = m.theme;
+    let you = account_of(m, p);
+    let reach = access_of(m, p);
+    let shown = match page {
+        .Main => front(m, p, you, reach),
+        .Key => detail(t, "Public key", Msg.PanelBack, key_page(m, t, p, you)),
+        .Name => detail(t, "Name", Msg.PanelBack, name_page(you)),
+        .Access => detail(t, "Servers", Msg.PanelBack, servers_page(t, reach)),
+        .Permissions => detail(t, "Permissions", Msg.PanelBack, grants.page(m, t, p)),
+        .Widgets => detail(t, "Widgets", Msg.PanelBack, [
+            column(widgets.page_rows(m, p, true)).style(group(t)),
+        ]),
+    };
+    sized(shown)
+}
+
+/**
+ * Returns the window-wide dialog while one is open, for the root's
+ * `.dialog(…)`: renaming an instance, naming a separate app, or About.
+ * ✕, Escape and a click outside close it as Cancel does.
+ */
+fun dialog(m: Model): Option<Dialog<Msg>> {
+    if m.renaming.is_some() {
+        return Some(ui_dialog(Msg.Cancel, [dialog_view(m)]));
+    }
+    if m.naming.is_some() {
+        return Some(ui_dialog(Msg.CancelSeparate, [asking.naming_view(m)]));
+    }
+    // About only shows facts, so closing it is all it does.
+    if m.about {
+        return Some(ui_dialog(Msg.About(false), [dialog_view(m)]));
+    }
+    // Forget and an app's approval are asked over the app's area by
+    // `ui.questions`, so the other tabs keep working.
+    None
+}
+
+/** Rapidkoi's version, shown in About. */
+const RAPIDKOI_VERSION: string = "0.1.0";
+
+/**
+ * Returns what a dialog or question card shows for whatever is being
+ * asked: replacing a widget, renaming, an app's approval, About, or
+ * Forget's question with Cancel and Forget. Empty when nothing is asked.
+ */
+fun dialog_view(m: Model): View<Msg> {
+    if m.replacing.is_some() {
+        return widgets.replace_view(m);
+    }
+    if m.renaming.is_some() {
+        return strip.rename_view(m);
+    }
+    if let .Some(q) = grants.question(m) {
+        return q;
+    }
+    if m.about {
+        let t = m.theme;
+        return column([
+            text("Rapidkoi").style(title(t)).align(Align.Start),
+            text(RAPIDKOI_VERSION).style(dim(t)).align(Align.Start),
+        ]).style([gap(SPACE_SM)]);
+    }
+    let t = m.theme;
+    let name = match page_of(m) {
+        .App(p) => p.name,
+        .Home => "this app",
+    };
+    let (title, says, label, msg) = match m.confirm {
+        .Some(.Forget(_)) => (
+            "Forget {name}?",
+            "Its windows, pin, data and settings here will be removed. Next time you open it, it won't know you.",
+            "Forget",
+            Msg.Forget,
+        ),
+        // Forget from App info names App info's app, which may not be open.
+        .Some(.ForgetInfo) => (
+            "Forget {m.info.map(fun(i) = i.page.name).unwrap_or("this app")}?",
+            "Its windows, pin, data and settings here will be removed. Next time you open it, it won't know you.",
+            "Forget",
+            Msg.Forget,
+        ),
+        .None => {
+            let none: View<Msg>[] = [];
+            return column(none);
+        }
+    };
+    column([
+        dialog_header(title, says),
+        dialog_footer([
+            ui_button("Cancel", Msg.Cancel).style(button_look(t, ButtonLook.Normal)).shortcut(
+                "Escape",
+            ),
+            ui_button(label, msg).style(button_look(t, ButtonLook.Danger)),
+        ]),
+    ])
+}
+
+/** The card's main page: the app, its sections, and Forget; a built-in app's `controls` choose. */
+fun front(m: Model, p: AppPage, you: Account, reach: Access): View<Msg> {
+    let t = m.theme;
+    let shows = fun(row: string): bool = grants.shows_row(p, row);
+    let mut parts: View<Msg>[] = [app_head(t, p, p.manifest.map(fun(x) = x.version))];
+    if let .Some(d) = p.manifest.and_then(fun(x) = x.description) {
+        parts.push(sentence(t, d));
+    }
+    parts.push(separator());
+    // An unsigned app can't have an account, so it gets no section rather
+    // than one that does nothing.
+    if let .Some(x) = you.person {
+        let mut rows: View<Msg>[] = [];
+        if shows("account.public_key") {
+            rows.push(
+                choice(
+                    t,
+                    "Public key",
+                    Some(
+                        if x.signs_in {
+                            you.label.unwrap_or("Not signed in yet")
+                        } else {
+                            "Not shared"
+                        },
+                    ),
+                    Msg.PanelGo(PanelPage.Key),
+                ),
+            );
+        }
+        if shows("account.identity") {
+            rows.push(switch_row(t, "Sign in", "sign_in", x.signs_in, Msg.SetSignIn));
+            rows.push(choice(t, "Name", Some(name_shown(m, you)), Msg.PanelGo(PanelPage.Name)));
+        }
+        if rows.len > 0 {
+            parts.push(section(t, "Account", rows));
+        }
+    }
+    let mut app_rows: View<Msg>[] = [];
+    if shows("app_settings.servers") {
+        app_rows.push(
+            choice(t, "Servers", Some(servers_summary(reach)), Msg.PanelGo(PanelPage.Access)),
+        );
+    }
+    if let .Some(said) = grants.summary(m, p) {
+        if shows("app_settings.permissions") {
+            app_rows.push(choice(t, "Permissions", Some(said), Msg.PanelGo(PanelPage.Permissions)));
+        }
+    }
+    if let .Some(said) = widgets.summary(m, p) {
+        if shows("app_settings.widgets") {
+            app_rows.push(choice(t, "Widgets", Some(said), Msg.PanelGo(PanelPage.Widgets)));
+        }
+    }
+    for r of looks_rows(m, p) {
+        app_rows.push(r);
+    }
+    if app_rows.len > 0 {
+        parts.push(section(t, "App settings", app_rows));
+    }
+    if shows("app_data.state") {
+        parts.push(section(t, "App data", [fact_row(t, "Data", kept(p))]));
+    }
+    if shows("forget") {
+        parts.push(
+            ui_button("Forget this app…", Msg.Ask(Confirm.Forget(m.current.unwrap_or(-1)))).style(
+                button_look(t, ButtonLook.Danger),
+            ),
+        );
+    }
+    column(parts).style([gap(SPACE_SM)])
+}
+
+/**
+ * The switches for an app's looks and for Show in Recent, as its
+ * `controls` allow. Both the ⚙ card and App info show them.
+ */
+fun looks_rows(m: Model, p: AppPage): View<Msg>[] {
+    let t = m.theme;
+    let key = key_of(p);
+    let mut rows: View<Msg>[] = [];
+    // These let the person's own colours and text size win over the app's.
+    if grants.shows_row(p, "app_settings.looks") {
+        let (colours, text_size) = looks_of(m.people, key);
+        rows.push(
+            switch_row(
+                t,
+                "Use my colours",
+                "use_my_colours",
+                colours,
+                fun(on: bool) = Msg.OwnLooks(key, on, text_size),
+            ),
+        );
+        rows.push(
+            switch_row(
+                t,
+                "Use my text size",
+                "use_my_text_size",
+                text_size,
+                fun(on: bool) = Msg.OwnLooks(key, colours, on),
+            ),
+        );
+    }
+    // The new tab is where Recent is shown, so it has no switch to hide itself from it.
+    if grants.shows_row(p, "app_settings.recent") && p.path != "builtin:newtab" {
+        rows.push(
+            switch_row(
+                t,
+                "Show in Recent",
+                "show_in_recent",
+                shows_in_recent(m.people, key),
+                fun(on: bool) = Msg.ShowInRecent(key, on),
+            ),
+        );
+    }
+    rows
+}
+
+/** A row with a switch at its end, found by `name`. */
+fun switch_row(
+    t: Theme,
+    label: string,
+    name: string,
+    on: bool,
+    toggle: fun(bool): Msg,
+): View<Msg> = row([
+    text(label).style(body(t)).align(Align.Center),
+    spacer(),
+    switch(on, toggle).name(name).align(Align.Center),
+]).style([gap(SPACE_SM), padding_xy(SPACE_SM, SPACE_MD)]);
+
+/** A section: a dim heading over its rows in one rounded group. */
+fun section(t: Theme, title: string, rows: View<Msg>[]): View<Msg> = column([
+    text(title).style(dim(t)),
+    column(rows).style(group(t)),
+]).style([gap(SPACE_XS)]);
+
+/** Public key: who you are to the app, read-only. */
+fun key_page(m: Model, t: Theme, p: AppPage, you: Account): View<Msg>[] {
+    let mut parts: View<Msg>[] = [];
+    // With Sign in off the app gets no key, so none is shown.
+    if you.person.map(fun(x: Person) = !x.signs_in).unwrap_or(false) {
+        return [line(t, "You are", "Not shared")];
+    }
+    match you.label {
+        .Some(l) => parts.push(line(t, "You are", l)),
+        .None => parts.push(line(t, "You are", "Not signed in yet: {p.name} hasn't asked")),
+    }
+    // The key itself needs the master secret, already read once the app asked.
+    let key = match (p.trust, m.master) {
+        (.Some(tr), .Some(secret)) => generation_for(m.people, secret, tr.host, tr.origin).and_then(
+            fun(g: i64) = public_key(secret, tr.host, tr.origin, g),
+        ).ok(),
+        _ => None,
+    };
+    if let .Some(k) = key {
+        parts.push(line(t, "Key", fingerprint(k)));
+    }
+    parts
+}
+
+/** The Name page: your name in this app only. The name every app sees is set in Rapidkoi's Settings. */
+fun name_page(you: Account): View<Msg>[] = match you.person {
+    .Some(x) => [
+        ui_input(
+            x.first,
+            fun(s: string) = Msg.SetName(NameScope.ThisApp, NamePart.First, s),
+        ).placeholder("First name"),
+        ui_input(
+            x.last,
+            fun(s: string) = Msg.SetName(NameScope.ThisApp, NamePart.Last, s),
+        ).placeholder("Last name"),
+    ],
+    // The row isn't offered for an unsigned app.
+    .None => [],
+};
+
+/** The name this app sees: its own, else the one for every app, else "Not set"; cut to fit the row. */
+fun name_shown(m: Model, you: Account): string {
+    let (first, last) = match you.person {
+        .Some(x) => name_in(m.people, x.host, x.origin),
+        .None => ("", ""),
+    };
+    let both = "{first} {last}".trim();
+    if both == "" {
+        return "Not set";
+    }
+    // Each part may be 64 characters, and past NAME_FITS the row would push
+    // the card wider.
+    let mut out = "";
+    let mut count = 0;
+    for c of both.chars() {
+        if count < NAME_FITS {
+            out = out + "{c}";
+        }
+        count += 1;
+    }
+    if count > NAME_FITS { "{out}…" } else { out }
+}
+
+/** The most characters of a name the Name row shows before "…". */
+const NAME_FITS: i64 = 24;
+
+/** A row stating a fact, as the switch rows are laid out. */
+fun fact_row(t: Theme, label: string, value: string): View<Msg> = row([
+    text(label).style(body(t)).align(Align.Center),
+    spacer(),
+    text(value).style(dim(t)).align(Align.Center),
+]).style([gap(SPACE_SM), padding_xy(SPACE_SM, SPACE_MD)]);
+
+/** Servers: its own first, then the declared ones; switches on a signed app. */
+fun servers_page(t: Theme, a: Access): View<Msg>[] {
+    let all = listed(a);
+    if all.len == 0 {
+        return [text("None").style(dim(t))];
+    }
+    let mut parts: View<Msg>[] = [];
+    for s of all {
+        let mut words: View<Msg>[] = [text(s).style(body(t))];
+        if a.own == Some(s) {
+            words.push(text("Its own server").style(dim(t)));
+        }
+        if a.fresh.any(fun(f: string) = f == s) {
+            words.push(text("New").style(dim(t)));
+        }
+        let mut line_parts: View<Msg>[] = [column(words).align(Align.Center), spacer()];
+        if a.switches {
+            let on = !a.off.any(fun(o: string) = o == s);
+            line_parts.push(
+                switch(on, fun(_: bool) = Msg.ToggleServer(s)).name(s).align(Align.Center),
+            );
+        }
+        parts.push(row(line_parts));
+    }
+    if !a.switches {
+        // This states why there are no switches, as a fact rather than an
+        // explanation.
+        parts.push(text("Unsigned: this computer only").style(dim(t)));
+    }
+    parts
+}
+
+/** Its own server first, then the declared ones. */
+fun listed(a: Access): string[] {
+    let mut all: string[] = [];
+    if let .Some(o) = a.own {
+        all.push(o);
+    }
+    for s of a.servers {
+        if a.own != Some(s) {
+            all.push(s);
+        }
+    }
+    all
+}
+
+/** "None", "1 server", "3 servers, 1 off". */
+fun servers_summary(a: Access): string {
+    let all = listed(a);
+    if all.len == 0 {
+        return "None";
+    }
+    let noun = if all.len == 1 { "server" } else { "servers" };
+    let off = all.filter(fun(s: string) = a.off.any(fun(o: string) = o == s)).len;
+    if off == 0 { "{all.len} {noun}" } else { "{all.len} {noun}, {off} off" }
+}
+
+/** What the app keeps here, in words: its state and its database, once its size is known. */
+fun kept(p: AppPage): string = size(saved(p) + p.data_size.unwrap_or(0));
+
+/** How many bytes the app saved: its state, 0 for none or an empty one (`{}`, one CBOR byte). */
+fun saved(p: AppPage): i64 = match state_of(p) {
+    .Some(bytes) if bytes != [0xa0] => bytes.len,
+    _ => 0,
+};
+
+/** A size in plain words: "Nothing saved", "900 B", "12 KB", "3.4 MB". */
+fun size(n: i64): string {
+    if n <= 0 {
+        return "Nothing saved";
+    }
+    if n < 1024 {
+        return "{n} B";
+    }
+    if n < 1024 * 1024 {
+        return "{n / 1024} KB";
+    }
+    // One decimal for megabytes, rounded to the nearest tenth: 3.4 MB.
+    let tenths = (n * 10 + 512 * 1024) / (1024 * 1024);
+    "{tenths / 10}.{tenths % 10} MB"
+}

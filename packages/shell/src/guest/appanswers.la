@@ -1,0 +1,145 @@
+/**
+ * Answers All apps' asks. `apps` lists the person's apps A–Z, with Settings
+ * always among them, and `pin_app` and `unpin_app` change the pins.
+ * `open_app`, `app_info` and `forget_app` become the window's own messages,
+ * so App info and Forget are Rapidkoi's own screens, where the person
+ * decides. Each app is described as the new tab describes places: a name, a
+ * host or a file's name, and an icon for Rapidkoi to draw, never a folder,
+ * a state or a key. An ask that isn't allowed gets no apps and changes
+ * nothing.
+ *
+ * Doesn't decide whether the app may ask: that's `guest.needs`.
+ */
+import cbor { Value, Entry };
+import kivuli { Cmd };
+import core.guest.effectkinds { Effect };
+import guest.home { place_of, address_shown };
+import window.window { Model };
+import window.tabs { AppPage, Pin };
+import window.yourapps { App, opened, listed };
+import core.data.remembered { Face };
+import window.pins { pins_app };
+import window.settings_app;
+import window.actions { Msg };
+
+/**
+ * Returns the person's apps as All apps lists them, A–Z, with Settings
+ * among them even if it was never opened.
+ */
+fun shown_apps(m: Model): App[] {
+    let all = listed(m.apps);
+    if all.any(fun(a: App) = a.path == settings_app.SETTINGS_KEY) {
+        return all;
+    }
+    let s = settings_app.pin();
+    let settings = App {
+        path: s.path,
+        origin: None,
+        host: None,
+        face: Face { path: s.path, name: s.name, icon: s.icon, colour: None },
+        first: 0,
+        last: 0,
+    };
+    listed(opened(m.apps, settings))
+}
+
+/**
+ * Returns the `apps` answer: `{items: [...]}`, A–Z, each
+ * `{name, place, icon, from, address, publisher, signed, pinned, opened}`.
+ */
+fun apps_of(m: Model): Value = Value.Map([entry("items", Value.Array(shown_apps(m).map(fun(a: App) {
+    let place = place_of(a.path);
+    let own = a.path.starts_with("builtin:");
+    Value.Map([
+        entry("name", Value.Text(a.face.name)),
+        entry("place", Value.Text(place)),
+        // The app gets only a name for the icon: Rapidkoi draws it, and the picture is never sent.
+        entry("icon", Value.Text("icon:{place}")),
+        entry("from", Value.Text(if own { "" } else { place })),
+        entry("address", Value.Text(address_shown(a.path))),
+        entry("publisher", Value.Text(a.host.unwrap_or(""))),
+        entry("signed", Value.Bool(a.host.is_some())),
+        entry("pinned", Value.Bool(m.pinned.any(fun(p: Pin) = pins_app(p, a.path, a.origin)))),
+        entry("opened", Value.int(a.last)),
+    ])
+})))]);
+
+/**
+ * Answers one All apps ask.
+ *
+ * @param ask an `Apps`, `OpenApp`, `PinApp`, `UnpinApp`, `AppInfo` or `ForgetApp`
+ * @param grant false when its permission is blocked or wasn't allowed
+ * @returns the window, the answer (only `apps` has one), and the window's
+ *     own message for opening, App info or Forget, sent after this update
+ */
+fun answer_app(m: Model, p: AppPage, ask: Effect, grant: bool): (Model, Option<Value>, Cmd<Msg>) {
+    if !grant {
+        return match ask {
+            .Apps(_) => (m, Some(Value.Map([entry("items", Value.Array([]))])), Cmd.none()),
+            _ => (m, None, Cmd.none()),
+        };
+    }
+    match ask {
+        .Apps(_) => (m, Some(apps_of(m)), Cmd.none()),
+        .OpenApp(_, i) => (
+            m,
+            None,
+            after(at(m, i), fun(a: App) = Msg.OpenPinned(a.path, a.origin)),
+        ),
+        .AppInfo(_, i) => (m, None, after(at(m, i), fun(a: App) = Msg.AppInfo(a.path, a.origin))),
+        // Rapidkoi's own apps are part of Rapidkoi: never forgotten, whoever asks.
+        .ForgetApp(_, i) => (
+            m,
+            None,
+            after(
+                at(m, i).and_then(
+                    fun(a: App) = if a.path.starts_with("builtin:") { None } else { Some(a) },
+                ),
+                fun(a: App) = Msg.ForgetFromInfo(a.path, a.origin),
+            ),
+        ),
+        // A new pin goes at the dock's end, and an app already pinned isn't pinned twice.
+        .PinApp(_, i) => match at(m, i) {
+            .Some(a) if !m.pinned.any(fun(q: Pin) = pins_app(q, a.path, a.origin)) => {
+                let mut docked = m.pinned;
+                docked.push(Pin {
+                    name: a.face.name,
+                    path: a.path,
+                    icon: a.face.icon,
+                    origin: a.origin,
+                });
+                (Model { pinned: docked, ..m }, None, Cmd.none())
+            }
+            _ => (m, None, Cmd.none()),
+        },
+        .UnpinApp(_, i) => match at(m, i) {
+            .Some(a) => (
+                Model {
+                    pinned: m.pinned.filter(fun(q: Pin) = !pins_app(q, a.path, a.origin)),
+                    ..m,
+                },
+                None,
+                Cmd.none(),
+            ),
+            .None => (m, None, Cmd.none()),
+        },
+        _ => (m, None, Cmd.none()),
+    }
+}
+
+/** The app at `i` in All apps' list as it is now, or `None` past either end. */
+fun at(m: Model, i: i64): Option<App> {
+    let all = shown_apps(m);
+    if i >= 0 && i < all.len { Some(all[i]) } else { None }
+}
+
+/**
+ * Sends the window's own message for an app after this update, or nothing
+ * for no app.
+ */
+fun after(a: Option<App>, f: fun(App): Msg): Cmd<Msg> = match a {
+    .Some(x) => Cmd.after(0, f(x)),
+    .None => Cmd.none(),
+};
+
+fun entry(k: string, v: Value): Entry = Entry { key: Value.Text(k), value: v };

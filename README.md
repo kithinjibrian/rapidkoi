@@ -97,9 +97,9 @@ Apps are written in Rust with
 needs no approval: your domain is your identity.
 
 ```bash
-./main keygen     # once: your publishing key
-./main publish    # signs your app into a static site
-./main serve site/
+./rapidkoi-tools keygen     # once: your publishing key
+./rapidkoi-tools publish    # signs your app into a static site
+./rapidkoi-tools serve site/
 ```
 
 Put the site on any static host, and the app is at your domain.
@@ -152,11 +152,15 @@ own link.
 Rapidkoi is written in [Lugha](https://github.com/kithinjibrian/lugha) with
 [kivuli](https://github.com/kithinjibrian/kivuli), on GTK 4.
 
-You'll need `lughac`, `libgtk-4-dev`, `libsqlite3-dev`, `libgc-dev`, `pkgconf`
-and a C compiler.
+You'll need `lughac` 0.18, `libgtk-4-dev`, `libsqlite3-dev`, `pkgconf` and a
+C compiler.
+
+Rapidkoi is four packages in `packages/`: `core` (guests, bundles, trust,
+storage; no GTK), `shell` (the app), `tools` (the developer commands) and
+`testkit` (what their tests share).
 
 ```bash
-lughac build -O 2 src/main.la -o main
-lughac test test/
-./main
+./scripts/check.sh    # every package's formatting and tests, and both builds
+./main                # the app
+./rapidkoi-tools      # pack, keygen, publish and serve
 ```

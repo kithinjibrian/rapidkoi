@@ -1,0 +1,337 @@
+/**
+ * Rapidkoi's looks as kivuli style values: every colour it shows, its own
+ * parts and apps' content alike, comes through here. The desktop's GTK
+ * theme is never followed, so Rapidkoi and its apps look the same on every
+ * desktop. The frame (the header bar and the sidebar) is one flat colour,
+ * and the page sits flush inside it, curving only at its top-right corner.
+ * Apps name a button's kind, and the theme decides its look.
+ *
+ * Doesn't hold the colours themselves or choose a theme: that's
+ * `ui.schemes`.
+ */
+import kivuli {
+    Styling,
+    Font,
+    Text,
+    Background,
+    Border,
+    Side,
+    Radius,
+    Shadow,
+    Effects,
+    Paint,
+    Size,
+    Weight,
+    Width,
+    When,
+    State,
+    Palette,
+    Stop,
+    Gradient,
+    Token,
+    hex,
+};
+import core.guest.nodes { ButtonLook };
+import ui.schemes { Theme, DARK };
+import ui.tokens { TEXT_TITLE, TEXT_HEADING, PAGE_RADIUS, EDGE_WIDTH, BUTTON_RADIUS, CIRCLE };
+
+/**
+ * Returns a theme as a `kivuli.ui` palette for the root's `.palette(…)`:
+ * its colours under shadcn's token names, so `kivuli.ui`'s components draw
+ * in them. Each token gets the same colour for light and dark, because
+ * Rapidkoi ignores the desktop's scheme and the root fixes it to dark.
+ */
+fun palette(t: Theme): Palette {
+    let pairs = [
+        (Token.Background, t.page),
+        (Token.Foreground, t.text),
+        // Cards and popovers float over the page in the frame's colour.
+        (Token.Card, t.frame),
+        (Token.CardForeground, t.text),
+        (Token.Popover, t.frame),
+        (Token.PopoverForeground, t.text),
+        (Token.Primary, t.accent),
+        (Token.PrimaryForeground, t.on_accent),
+        (Token.Secondary, t.control),
+        (Token.SecondaryForeground, t.text),
+        (Token.Muted, t.control),
+        (Token.MutedForeground, t.dim),
+        // What a ghost button turns under the pointer.
+        (Token.Accent, t.control_hover),
+        (Token.AccentForeground, t.text),
+        (Token.Destructive, t.danger),
+        (Token.DestructiveForeground, t.on_danger),
+        (Token.Border, t.edge),
+        (Token.Input, t.edge),
+        (Token.Ring, t.accent),
+    ];
+    let mut p = Palette.zinc();
+    for (token, colour) of pairs {
+        p = p.with(token, hex(colour), hex(colour));
+    }
+    p
+}
+
+/** A button kind's colours: at rest, under the pointer, pressed, and its text. */
+struct ButtonPaint {
+    /** At rest. */
+    background: string,
+    /** Under the pointer. */
+    hover: string,
+    /** Being pressed. */
+    press: string,
+    /** Its label and icon. */
+    text: string,
+} with Eq
+
+/** Returns the colours a kind of button takes in a theme. */
+fun button_paint(t: Theme, kind: ButtonLook): ButtonPaint = match kind {
+    .Normal => ButtonPaint {
+        background: t.control,
+        hover: t.control_hover,
+        press: t.control_press,
+        text: t.text,
+    },
+    .Primary => ButtonPaint {
+        background: t.accent,
+        hover: t.accent_hover,
+        press: t.accent_hover,
+        text: t.on_accent,
+    },
+    .Danger => ButtonPaint {
+        background: t.danger,
+        hover: t.danger_hover,
+        press: t.danger_hover,
+        text: t.on_danger,
+    },
+    .Subtle => ButtonPaint {
+        background: t.clear,
+        hover: t.subtle_hover,
+        press: t.subtle_hover,
+        text: t.text,
+    },
+};
+
+/**
+ * Returns a look that draws nothing of its own in any state: no background,
+ * edge, shadow or focus ring. It's for a control inside something that
+ * frames it already, such as the address button inside the address box,
+ * so it shows one outline, not two.
+ */
+fun bare(t: Theme): Styling[] {
+    let clear = Background { color: paint(t.clear), ..Background.theme() };
+    let none = Border { all: Side { width: Width.Px(0), ..Side.theme() }, ..Border.theme() };
+    [
+        clear,
+        none,
+        Shadow.off(),
+        When(State.Hover, [clear]),
+        When(State.Press, [clear]),
+        When(State.Focus, [clear, none, Shadow.off()]),
+    ]
+}
+
+/**
+ * Returns a section's group in a card: its rows on the control grey, a
+ * little lighter than the card's frame colour, rounded.
+ */
+fun group(t: Theme): Styling[] = [
+    Background { color: paint(t.control), ..Background.theme() },
+    Border { radius: Radius.All(PAGE_RADIUS), ..Border.theme() },
+];
+
+/** The dim layer over an app's area while Rapidkoi asks about it: the theme's scrim, nothing else. */
+fun scrim(t: Theme): Styling[] = [
+    Background { color: paint(t.scrim), ..Background.theme() },
+    Border {
+        all: Side { width: Width.Px(0), ..Side.theme() },
+        radius: Radius.All(0),
+        ..Border.theme(),
+    },
+    Shadow.off(),
+];
+
+/** A question's card over an app's area: the page's colour, an edge, rounded. */
+fun question_card(t: Theme): Styling[] = [
+    Background { color: paint(t.page), ..Background.theme() },
+    Border { all: line(t.edge), radius: Radius.All(PAGE_RADIUS), ..Border.theme() },
+    Text { color: paint(t.text), ..Text.theme() },
+];
+
+/** Returns the page's look: the content area, its top-right corner curved where the frame wraps it. */
+fun page(t: Theme): Styling[] = [
+    Background { color: paint(t.page), ..Background.theme() },
+    Border { radius: Radius.Corners(0, PAGE_RADIUS, 0, 0), ..Border.theme() },
+    Text { color: paint(t.text), ..Text.theme() },
+];
+
+/**
+ * Returns a text field's look: the page's colour, and a thin edge that
+ * turns the accent while the field has focus.
+ */
+fun field(t: Theme): Styling[] = [
+    Background { color: paint(t.page), ..Background.theme() },
+    Text { color: paint(t.text), ..Text.theme() },
+    Border { all: line(t.edge), radius: Radius.All(BUTTON_RADIUS), ..Border.theme() },
+    Shadow.off(),
+    When(State.Focus, [Border { all: line(t.accent), ..Border.theme() }]),
+];
+
+/** Returns the address box's look: a field whose ends are half circles. */
+fun address(t: Theme): Styling[] {
+    let mut all = field(t);
+    // A radius of half the height rounds each end into a half circle.
+    // kivuli radii are pixels, so this needs the box's height fixed.
+    all.push(Border { radius: Radius.All(CIRCLE), ..Border.theme() });
+    all
+}
+
+/** Returns the suggestions card's look: the page's colour, a thin edge, rounded. */
+fun suggestions(t: Theme): Styling[] = [
+    Background { color: paint(t.page), ..Background.theme() },
+    Text { color: paint(t.text), ..Text.theme() },
+    Border { all: line(t.edge), radius: Radius.All(PAGE_RADIUS), ..Border.theme() },
+    Shadow.off(),
+];
+
+/** Returns an invisible look, for a layer that only catches clicks. */
+fun clear(t: Theme): Styling[] = flat(t.clear);
+
+/** Returns ordinary text's look. */
+fun body(t: Theme): Styling[] = [Text { color: paint(t.text), ..Text.theme() }];
+
+/** Returns secondary text's look, which is fainter. */
+fun dim(t: Theme): Styling[] = [Text { color: paint(t.dim), ..Text.theme() }];
+
+/** Returns a view's title's look: `TEXT_TITLE` points at the person's text size, bold. */
+fun title(t: Theme): Styling[] = [
+    Font { size: Size.Pt(at_scale(TEXT_TITLE, t)), weight: Weight.Bold, ..Font.theme() },
+    Text { color: paint(t.text), ..Text.theme() },
+];
+
+/** Returns a section heading's look: `TEXT_HEADING` points at the person's text size, bold. */
+fun heading(t: Theme): Styling[] = [
+    Font { size: Size.Pt(at_scale(TEXT_HEADING, t)), weight: Weight.Bold, ..Font.theme() },
+    Text { color: paint(t.text), ..Text.theme() },
+];
+
+/**
+ * Returns a button's look for its kind: its colours at rest, under the
+ * pointer and pressed, rounded, and faded while disabled.
+ */
+fun button(t: Theme, kind: ButtonLook): Styling[] {
+    let p = button_paint(t, kind);
+    [
+        Background { color: paint(p.background), ..Background.theme() },
+        Text { color: paint(p.text), ..Text.theme() },
+        Border {
+            all: Side { width: Width.Px(0), ..Side.theme() },
+            radius: Radius.All(BUTTON_RADIUS),
+            ..Border.theme(),
+        },
+        Shadow.off(),
+        When(State.Hover, [Background { color: paint(p.hover), ..Background.theme() }]),
+        When(State.Press, [Background { color: paint(p.press), ..Background.theme() }]),
+        // At half strength it's still readable, but plainly not clickable.
+        When(State.Disabled, [Effects { opacity: Some(0.5), ..Effects.theme() }]),
+    ]
+}
+
+/** Returns one of a theme's colours as kivuli paint, so other modules never hold a hex value of their own. */
+fun paint(colour: string): Paint = Paint.Color(hex(colour));
+
+/** A thin solid line in a colour. */
+fun line(colour: string): Side = Side {
+    width: Width.Px(EDGE_WIDTH),
+    color: paint(colour),
+    ..Side.theme(),
+};
+
+/** Returns a flat surface in a colour: no border line or theme shadow. */
+fun flat(colour: string): Styling[] = [
+    Background { color: paint(colour), ..Background.theme() },
+    Border { all: Side { width: Width.Px(0), ..Side.theme() }, ..Border.theme() },
+    Shadow.off(),
+];
+
+/**
+ * Returns an instance's dot colour, chosen by its stable key so renaming
+ * keeps it: the first instance ("") takes the first colour, "2" the
+ * second, and they go round.
+ */
+fun instance_colour(t: Theme, key: string): string {
+    let n = if key == "" { 1 } else { parse_i64(key).unwrap_or(1) };
+    t.instances[(n - 1) % t.instances.len]
+}
+
+/** Returns an app's dot colour at an address with several apps, chosen by its first key so it never changes. */
+fun publisher_colour(t: Theme, origin: u8[]): string {
+    let n = if origin.len > 0 { origin[0] as i64 } else { 0 };
+    t.publishers[n % t.publishers.len]
+}
+
+/**
+ * Returns an app's dot colour among the apps at its address: its own
+ * (`publisher_colour`), unless an app met before it there took that one,
+ * and then the next free one. Apps at one address never share a colour
+ * while there are colours to go round. An app not among `met`, such as
+ * one being named, is placed after them all.
+ *
+ * @param met the apps at the address, by first key, in the order they were met
+ */
+fun colour_among(t: Theme, met: u8[][], origin: u8[]): string {
+    let mut used: i64[] = [];
+    for o of met {
+        let i = free_colour(t, o, used);
+        if o == origin {
+            return t.publishers[i];
+        }
+        used.push(i);
+    }
+    t.publishers[free_colour(t, origin, used)]
+}
+
+/** The first colour from `origin`'s own, round the palette, that isn't in `taken`. */
+fun free_colour(t: Theme, origin: u8[], taken: i64[]): i64 {
+    let n = t.publishers.len;
+    let own = if origin.len > 0 { origin[0] as i64 % n } else { 0 };
+    for k of range(0, n) {
+        let i = (own + k) % n;
+        if !taken.any(fun(x: i64) = x == i) {
+            return i;
+        }
+    }
+    own
+}
+
+/**
+ * A point size at the person's text size, rounded to the nearest point.
+ * Rapidkoi's titles and headings in its pages follow it; a part that must
+ * keep its size, such as an initial in the sidebar, passes a theme at scale 1.
+ */
+fun at_scale(pt: i64, t: Theme): i64 = (pt.round<f64>() * t.scale + 0.5).saturate<i64>();
+
+/**
+ * The band at an edge where an app in development is cut off: stripes of
+ * the theme's danger red and its darker step, across the edge.
+ */
+fun overflow_stripes(t: Theme): Styling[] {
+    let mut stops: Stop[] = [];
+    // Each colour has two stops at its stripe's ends, so it begins where the
+    // last ends and there is no blend between them.
+    let count = 24;
+    for i in 0..count {
+        let colour = paint(if i % 2 == 0 { t.danger } else { t.danger_hover });
+        let from = i.round<f64>() / count.round<f64>();
+        let to = (i + 1).round<f64>() / count.round<f64>();
+        stops.push(Stop { color: colour, at: from });
+        stops.push(Stop { color: colour, at: to });
+    }
+    [Background { gradient: Gradient.Linear(45, stops), ..Background.theme() }]
+}
+
+/** The words on that band: the danger colour's own text, on it. */
+fun overflow_label(t: Theme): Styling[] = [
+    Background { color: paint(t.danger), ..Background.theme() },
+    Text { color: paint(t.on_danger), ..Text.theme() },
+];

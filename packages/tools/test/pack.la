@@ -1,0 +1,412 @@
+// The pack command: flags in, a `.rkb` out, or a clear error. Each test
+// writes only in its own folder, its paths relative to it.
+import tools.commands.pack { make as pack_make };
+import tools.commands.desk { Desk };
+import core.bundles.bundle { read, asset };
+import core.bundles.controlset { Controls };
+import testkit { TestFs, NoEntropy, png as png_of };
+
+/** Packs from `args` in the test's folder: packing needs no randomness and no home. */
+fun make(dir: Dir, args: string[]): Result<string, string> = pack_make(
+    Desk { fs: TestFs { root: dir }, entropy: NoEntropy {}, home: None },
+    args,
+);
+
+/** A scratch path for one test, in its own folder. */
+fun path(name: string): string = name;
+
+/** Writes `bytes` to a scratch file and gives its path. */
+fun file(dir: Dir, name: string, bytes: u8[]): string {
+    let p = path(name);
+    dir.write_bytes(p, bytes).unwrap();
+    p
+}
+
+fun png(): u8[] = png_of(128, 128);
+
+/** A module file of one test's own: tests run in parallel, so none share a path. */
+fun module(dir: Dir, tag: string): string = file(dir, "{tag}.wasm", [0, 97, 115, 109, 1, 0, 0, 0]);
+
+/** A square icon on disk, since packing refuses an app without one. */
+fun icon(dir: Dir, tag: string): string = file(dir, "{tag}-icon.png", png());
+
+@test
+fun packing_with_every_flag(dir: Dir) {
+    let out = path("full.rkb");
+    let icon = file(dir, "full-icon.png", png());
+    let banner = file(dir, "full-banner.png", png());
+    let extra = file(dir, "full-extra.png", png());
+    let done = make(dir, [
+        module(dir, "full"),
+        "--name",
+        "Counter",
+        "--version",
+        "1.2.3",
+        "--description",
+        "Counts",
+        "--state-version",
+        "3",
+        "--icon",
+        icon,
+        "--banner",
+        "home={banner}",
+        "--asset",
+        "img/extra.png={extra}",
+        "--server",
+        "api.acme.com",
+        "--server",
+        "localhost:9000",
+        "-o",
+        out,
+    ]);
+    assert_eq(done, Ok("packed {out}: Counter 1.2.3, 0 KB module, 3 assets"));
+    let b = read(dir.read_bytes(out).unwrap()).unwrap();
+    assert_eq(b.manifest.name, "Counter");
+    assert_eq(b.manifest.version, "1.2.3");
+    assert_eq(b.manifest.description, Some("Counts"));
+    assert_eq(b.manifest.state_version, 3);
+    assert_eq(b.manifest.icon, Some("icon.png"));
+    assert_eq(b.manifest.banners, [("home", "banner/home.png")]);
+    assert_eq(asset(b, "img/extra.png"), Some(png()));
+    assert_eq(b.manifest.servers, ["api.acme.com", "localhost:9000"]);
+    assert_eq(b.module, [0, 97, 115, 109, 1, 0, 0, 0]);
+    dir.remove_file(out).unwrap();
+}
+
+@test
+fun the_simplest_pack(dir: Dir) {
+    let out = path("min.rkb");
+    assert_eq(
+        make(dir, [
+            module(dir, "min"),
+            "--name",
+            "M",
+            "--version",
+            "0.1.0",
+            "--icon",
+            icon(dir, "the_simplest_pack"),
+            "-o",
+            out,
+        ]).is_ok(),
+        true,
+    );
+    let b = read(dir.read_bytes(out).unwrap()).unwrap();
+    assert_eq(b.manifest.state_version, 1);
+    // Its only asset is the icon, which every app has.
+    assert_eq(b.assets.len, 1);
+    dir.remove_file(out).unwrap();
+}
+
+@test
+fun permissions_are_declared_with_a_flag(dir: Dir) {
+    // The new tab's build script declares its permissions this way.
+    let out = path("perm.rkb");
+    let m = module(dir, "perm");
+    let flags = [
+        m,
+        "--name",
+        "M",
+        "--version",
+        "0.1.0",
+        "--icon",
+        icon(dir, "permissions_are_declared_with_a_flag"),
+        "--permission",
+        "read_pins",
+    ];
+    assert_eq(make(dir, flags + ["--permission", "open_apps", "-o", out]).is_ok(), true);
+    let b = read(dir.read_bytes(out).unwrap()).unwrap();
+    assert_eq(b.manifest.permissions, ["read_pins", "open_apps"]);
+    dir.remove_file(out).unwrap();
+    assert_eq(
+        make(dir, [
+            m,
+            "--name",
+            "M",
+            "--version",
+            "0.1.0",
+            "--icon",
+            icon(dir, "permissions_are_declared_with_a_flag"),
+            "--permission",
+            "Pins!",
+            "-o",
+            out,
+        ]),
+        Err("This bundle's \"permissions\" lists \"Pins!\", which isn't a permission name"),
+    );
+}
+
+@test
+fun widgets_are_declared_with_a_flag(dir: Dir) {
+    // `--widget NAME=Label` is checked before anything is written.
+    let out = path("widgets.rkb");
+    let flags = [
+        module(dir, "widgets"),
+        "--name",
+        "M",
+        "--version",
+        "0.1.0",
+        "--icon",
+        icon(dir, "widgets_are_declared_with_a_flag"),
+        "--widget",
+        "count=Note count",
+    ];
+    assert_eq(make(dir, flags + ["-o", out]).is_ok(), true);
+    let b = read(dir.read_bytes(out).unwrap()).unwrap();
+    assert_eq(b.manifest.widgets.map(fun(w) = (w.name, w.label)), [("count", "Note count")]);
+    dir.remove_file(out).unwrap();
+    assert(make(dir, flags + ["--widget", "Bad=x", "-o", out]).is_err());
+    assert_eq(
+        make(dir, flags + ["--widget", "nolabel", "-o", out]),
+        Err("--widget takes NAME=Label"),
+    );
+}
+
+@test
+fun controls_are_declared_with_a_flag(dir: Dir) {
+    // The new tab's build script chooses its ⚙ and share controls this way.
+    let out = path("ctl.rkb");
+    let m = module(dir, "ctl");
+    let flags = [
+        m,
+        "--name",
+        "M",
+        "--version",
+        "0.1.0",
+        "--icon",
+        icon(dir, "controls_are_declared_with_a_flag"),
+        "--control",
+        "address=settings",
+    ];
+    assert_eq(
+        make(dir, flags + ["--control", "settings=app_settings.permissions", "-o", out]).is_ok(),
+        true,
+    );
+    let b = read(dir.read_bytes(out).unwrap()).unwrap();
+    assert_eq(
+        b.manifest.controls,
+        Some(Controls { address: ["settings"], settings: ["app_settings.permissions"] }),
+    );
+    dir.remove_file(out).unwrap();
+    assert_eq(
+        make(dir, [
+            m,
+            "--name",
+            "M",
+            "--version",
+            "0.1.0",
+            "--icon",
+            icon(dir, "controls_are_declared_with_a_flag"),
+            "--control",
+            "header=menu",
+            "-o",
+            out,
+        ]),
+        Err("--control takes address=ICON or settings=ROW"),
+    );
+}
+
+@test
+fun pack_errors_are_plain(dir: Dir) {
+    let m = module(dir, "errors");
+    let out = path("e.rkb");
+    assert_eq(
+        make(dir, ["--name", "M", "--version", "0.1.0", "-o", out]),
+        Err("no module given: rapidkoi pack MODULE --name N --version V -o OUT.rkb"),
+    );
+    assert_eq(make(dir, [m, "--version", "0.1.0", "-o", out]), Err("--name is required"));
+    assert_eq(make(dir, [m, "--name", "M", "-o", out]), Err("--version is required"));
+    assert_eq(make(dir, [m, "--name", "M", "--version", "0.1.0"]), Err("-o is required"));
+    assert_eq(
+        make(dir, [
+            m,
+            "--name",
+            "M",
+            "--version",
+            "1.0",
+            "--icon",
+            icon(dir, "pack_errors_are_plain"),
+            "-o",
+            out,
+        ]),
+        Err("This bundle's \"version\" must be MAJOR.MINOR.PATCH, like 1.4.0"),
+    );
+    assert_eq(
+        make(dir, [
+            m,
+            "--name",
+            "M",
+            "--version",
+            "0.1.0",
+            "--icon",
+            icon(dir, "pack_errors_are_plain"),
+            "--colour",
+            "red",
+            "-o",
+            out,
+        ]),
+        Err("unknown flag --colour"),
+    );
+    assert_eq(make(dir, [m, "--name"]), Err("--name needs a value"));
+    assert_eq(
+        make(dir, [
+            m,
+            "--name",
+            "M",
+            "--version",
+            "0.1.0",
+            "--icon",
+            "no/such.png",
+            "-o",
+            out,
+        ]).map_err(fun(e: string) = e.starts_with("can't read no/such.png")),
+        Err(true),
+    );
+    let text = file(dir, "errors-not.png", [1, 2, 3]);
+    assert_eq(
+        make(dir, [m, "--name", "M", "--version", "0.1.0", "--icon", text, "-o", out]),
+        Err("This bundle's asset \"icon.png\" isn't a PNG, JPEG or SVG picture"),
+    );
+    assert_eq(
+        make(dir, [
+            m,
+            "--name",
+            "M",
+            "--version",
+            "0.1.0",
+            "--icon",
+            icon(dir, "pack_errors_are_plain"),
+            "--banner",
+            "home",
+            "-o",
+            out,
+        ]),
+        Err("--banner takes PAGE=FILE"),
+    );
+    assert_eq(
+        make(dir, [
+            m,
+            "--name",
+            "M",
+            "--version",
+            "0.1.0",
+            "--icon",
+            icon(dir, "pack_errors_are_plain"),
+            "--state-version",
+            "x",
+            "-o",
+            out,
+        ]),
+        Err("--state-version takes a whole number"),
+    );
+    assert_eq(
+        make(dir, [
+            m,
+            "--name",
+            "M",
+            "--version",
+            "0.1.0",
+            "--icon",
+            icon(dir, "pack_errors_are_plain"),
+            "--server",
+            "10.0.0.1",
+            "-o",
+            out,
+        ]),
+        Err("This bundle's \"servers\" lists \"10.0.0.1\", which isn't a server name"),
+    );
+    assert_eq(dir.exists(out), false);
+}
+
+@test
+fun pack_never_overwrites_without_force(dir: Dir) {
+    let m = module(dir, "force");
+    let out = file(dir, "there.rkb", [1]);
+    assert_eq(
+        make(dir, [
+            m,
+            "--name",
+            "M",
+            "--version",
+            "0.1.0",
+            "--icon",
+            icon(dir, "pack_never_overwrites_without_force"),
+            "-o",
+            out,
+        ]),
+        Err("{out} exists; add --force to replace it"),
+    );
+    assert_eq(
+        make(dir, [
+            m,
+            "--name",
+            "M",
+            "--version",
+            "0.1.0",
+            "--icon",
+            icon(dir, "pack_never_overwrites_without_force"),
+            "-o",
+            out,
+            "--force",
+        ]).is_ok(),
+        true,
+    );
+    dir.remove_file(out).unwrap();
+}
+
+@test
+fun an_app_without_an_icon_isn_t_packed(dir: Dir) {
+    // Refused before anything is written, saying how to add one.
+    let out = path("noicon.rkb");
+    assert_eq(
+        make(dir, [module(dir, "noicon"), "--name", "M", "--version", "0.1.0", "-o", out]),
+        Err("Give the app an icon: --icon icon.png (a square PNG of at least 128 px, or an SVG)"),
+    );
+    assert_eq(dir.exists(out), false);
+}
+
+@test
+fun an_svg_icon_keeps_its_name(dir: Dir) {
+    let out = path("svgicon.rkb");
+    let svg = file(
+        dir,
+        "icon.svg",
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\"/>".to_bytes(),
+    );
+    assert_eq(
+        make(dir, [
+            module(dir, "svgicon"),
+            "--name",
+            "M",
+            "--version",
+            "0.1.0",
+            "--icon",
+            svg,
+            "-o",
+            out,
+        ]).is_ok(),
+        true,
+    );
+    let b = read(dir.read_bytes(out).unwrap()).unwrap();
+    assert_eq(b.manifest.icon, Some("icon.svg"));
+    dir.remove_file(out).unwrap();
+}
+
+@test
+fun the_primary_colour_is_declared_with_a_flag(dir: Dir) {
+    // `--color NAME=#rrggbb` knows only the name primary.
+    let out = path("colour.rkb");
+    let m = module(dir, "colour");
+    let flags = [m, "--name", "M", "--version", "0.1.0", "--icon", icon(dir, "colour")];
+    assert_eq(make(dir, flags + ["--color", "primary=#14b8a6", "-o", out]).is_ok(), true);
+    assert_eq(read(dir.read_bytes(out).unwrap()).unwrap().manifest.primary_color, Some("#14b8a6"));
+    dir.remove_file(out).unwrap();
+    assert_eq(
+        make(dir, flags + ["--color", "accent=#14b8a6", "-o", out]),
+        Err("--color takes primary=#rrggbb"),
+    );
+    assert_eq(
+        make(dir, flags + ["--color", "primary=teal", "-o", out]),
+        Err("This app's primary colour must be #rrggbb"),
+    );
+    assert_eq(dir.exists(out), false);
+}

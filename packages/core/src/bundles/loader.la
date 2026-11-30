@@ -1,0 +1,337 @@
+/**
+ * Loading an app: from a local file the person chose (a `.rkb` bundle,
+ * signed or not, or a bare `.wasm`), from an address, or from bundle bytes
+ * already in memory. A signed site is verified first, and one that fails a
+ * check never loads. A signed file says how far its key is trusted. Every
+ * rule is checked before the module is compiled, so a refused app's module
+ * is never touched.
+ *
+ * Covers the first stages of starting an app: `checked_file`,
+ * `checked_bytes` and `checked_fetched` read and check it, and
+ * `compiled_with` compiles it. `load`, `from_bytes` and `from_fetched` chain
+ * them, compiling with nothing kept. Doesn't run the app: the rest of the
+ * pipeline is `boot.appboot`.
+ */
+import trust.publishers { known_of };
+import wasmtime { Engine, Module };
+import guest.guest { GuestError, compile, reason, OLDER };
+import bundles.bundle { Manifest, asset };
+import bundles.rules { reason as bundle_reason };
+import bundles.signing { Opened, read_any };
+import trust.verify {
+    Trust,
+    Change,
+    Keyring,
+    VerifyError,
+    known_for,
+    record,
+    standing_of,
+    reason as verify_reason,
+};
+import net.fetching { Fetched, fetch_app };
+import net.dialing { Network };
+import net.address { Address, is_address, parse, url, shown };
+import guest.limits { MAX_BUNDLE, FETCH_TIMEOUT_MS, CONTRACT_VERSION };
+import bundles.permissions { Tier, PermissionError, parse as parse_permissions, tier_of, words_of };
+import std.http { Limits };
+import data.folders { read_path };
+
+/** An app ready to start: what to call it, its manifest if it has one, and its compiled module. */
+public struct Loaded {
+    /** The manifest's name, or the file's name without `.wasm`. */
+    public name: string,
+    /** The bundle's manifest; `None` for a bare `.wasm`. */
+    public manifest: Option<Manifest>,
+    /** The icon's bytes, a PNG or an SVG, checked by the bundle rules; `None` for a bare `.wasm`. */
+    public icon: Option<u8[]>,
+    /** The compiled module. */
+    public module: Module,
+    /** Its bundle's pictures by name, checked by the bundle rules; none for a bare `.wasm`. */
+    public assets: (string, u8[])[],
+    /** Who signed it and how far that's trusted; `None` when unsigned. */
+    public trust: Option<Trust>,
+}
+
+/**
+ * Where an app's bytes came from: only bytes compiled into Rapidkoi itself
+ * may hold a built-in permission or choose Rapidkoi's own controls. The
+ * caller says which, never the manifest, which can't vouch for itself.
+ */
+public enum Origin {
+    /** Compiled into Rapidkoi itself. */
+    BuiltIn,
+    /** Any file or address. */
+    External,
+} with Eq
+
+/** Why an app wasn't loaded. */
+public enum Refusal {
+    /** It couldn't be loaded: what to call it, why. */
+    Failed(string, string),
+    /** A signed site failed a check: its host, why. No way past it. */
+    Unverified(string, string),
+    /** A signed site's key changed without approval: the person decides. */
+    Unapproved(string, Change),
+} with Eq
+
+/**
+ * Loads the app in a local file or at an address: checked as
+ * `checked_file` checks it, then compiled.
+ *
+ * @param fs reads a local file
+ * @param reach fetches an address
+ * @param ring this session's trusted keys
+ * @param path a `.rkb` bundle, a `.wasm` module, or an address
+ * @returns the app; `Err(Failed)` when the file can't be read, isn't a
+ *     bundle, breaks a rule, speaks another contract, asks for what only
+ *     Rapidkoi's own apps may have, or isn't a module, or when an address
+ *     can't be parsed or fetched; `Err(Unverified)` when a signed site fails
+ *     a check; `Err(Unapproved)` when its key changed without approval
+ */
+public fun load(
+    engine: Engine,
+    fs: Fs,
+    reach: Network,
+    ring: Keyring,
+    path: string,
+): Result<Loaded, Refusal> = compiled_with(checked_file(fs, reach, ring, path)?, plain(engine));
+
+/**
+ * Reads a local file and checks every rule, compiling nothing. A file not
+ * named `.rkb` is taken as a bare module, which has no manifest to check. An address is fetched and waited for
+ * on the calling thread, and the trust a signed site's check found is
+ * recorded.
+ *
+ * @returns what's checked; or why not, as `load`
+ */
+public fun checked_file(
+    fs: Fs,
+    reach: Network,
+    ring: Keyring,
+    path: string,
+): Result<Checked, Refusal> {
+    if is_address(path) {
+        let a = parse(path).map_err(fun(e) = Refusal.Failed(path, address.reason(e)))?;
+        let f = fetch_app(a, known_for(ring, shown(a)), reach, FETCH_TIMEOUT_MS);
+        return checked_fetched(ring, f);
+    }
+    let file = name_of(path);
+    let bytes = read_path(fs, path).map_err(
+        fun(e: string) = Refusal.Failed(file, "Couldn't read {path}: {e}"),
+    )?;
+    if !path.ends_with(".rkb") {
+        return Ok(Checked {
+            name: file,
+            manifest: None,
+            icon: None,
+            module: bytes,
+            assets: [],
+            trust: None,
+        });
+    }
+    checked_bytes(ring, file, bytes, Origin.External)
+}
+
+/** Returns a plain sentence for a refusal. */
+public fun why(r: Refusal): string = match r {
+    .Failed(_, w) => w,
+    .Unverified(_, w) => "This app couldn't be verified, so Rapidkoi didn't run it: {w}",
+    .Unapproved(_, c) => verify_reason(VerifyError.Unapproved(c)),
+};
+
+/**
+ * Fetches a bundle from a development server: at most `MAX_BUNDLE` bytes,
+ * within `FETCH_TIMEOUT_MS`. Waits for the answer on the calling thread.
+ *
+ * @returns the bundle's bytes, unchecked; or why not, as a sentence
+ *     (unreachable, timed out, too large, a status other than 200)
+ */
+public fun fetch(net: Net, a: Address): Result<u8[], string> {
+    let bounds = Limits { body: MAX_BUNDLE, timeout_ms: FETCH_TIMEOUT_MS, ..http.limits() };
+    let r = http.request_with(net, "GET", url(a), Map<string, string> {}, [], bounds).map_err(
+        fun(e: string) = "Couldn't reach rapidkoi://{shown(a)}: {e}",
+    )?;
+    if r.status != 200 {
+        return Err("The development server answered {r.status}");
+    }
+    Ok(r.body)
+}
+
+/**
+ * Turns what a background load fetched into an app: checked as
+ * `checked_fetched` checks it, then compiled, only after every check
+ * passed. Call `current` first: a result checked against trust that has
+ * since changed must be loaded again instead.
+ *
+ * @returns the app; or why not, as `load`
+ */
+fun from_fetched(
+    engine: Engine,
+    ring: Keyring,
+    f: Fetched,
+): Result<Loaded, Refusal> = compiled_with(checked_fetched(ring, f)?, plain(engine));
+
+/**
+ * Checks what a background load fetched, compiling nothing: records the
+ * trust a signed site's check found, then checks its bundle's rules. A
+ * fetch that was refused comes back as that refusal.
+ */
+public fun checked_fetched(ring: Keyring, f: Fetched): Result<Checked, Refusal> = match f {
+    .Signed(v, r, _, _) => {
+        record(ring, r);
+        vetted(v.opened, Some(v.trust), Origin.External)
+    }
+    .Unsigned(name, bytes) => checked_bytes(ring, name, bytes, Origin.External),
+    .Refused(r) => Err(r),
+};
+
+/**
+ * Says whether a fetched result can be used as it is: a signed site's was
+ * checked against a snapshot of its app's trust, which must still match
+ * the keyring. If it doesn't, because another tab recorded trust for the
+ * app meanwhile, the app must be loaded again. Anything unsigned is always
+ * current.
+ */
+public fun current(ring: Keyring, f: Fetched): bool = match f {
+    // Each app is checked against its own keys, so only the identities for
+    // this app's host and first key count: trust recorded for another app
+    // on the same host doesn't make this result stale.
+    .Signed(v, _, known, _) => {
+        let t = v.trust;
+        known_of(known_for(ring, t.host), t.host, t.origin) == known_of(known, t.host, t.origin)
+    }
+    _ => true,
+};
+
+/**
+ * Opens a bundle already in memory, as `load` opens a `.rkb` file: every
+ * rule checked, and a signed one's standing found in `ring`.
+ *
+ * @param file what to call it in a refusal
+ * @param origin where the bytes came from: `BuiltIn` only for bytes compiled into Rapidkoi itself
+ * @returns the app; or `Err(Failed)` with why not
+ */
+public fun from_bytes(
+    engine: Engine,
+    ring: Keyring,
+    file: string,
+    bytes: u8[],
+    origin: Origin,
+): Result<Loaded, Refusal> = compiled_with(
+    checked_bytes(ring, file, bytes, origin)?,
+    plain(engine),
+);
+
+/**
+ * Reads a bundle's bytes, signed or not, and checks every rule, compiling
+ * nothing. A signed one's key gets its standing from `ring`; nothing is
+ * recorded.
+ *
+ * @returns what's checked; or `Err(Failed)` with why not
+ */
+public fun checked_bytes(
+    ring: Keyring,
+    file: string,
+    bytes: u8[],
+    origin: Origin,
+): Result<Checked, Refusal> {
+    let o = read_any(bytes).map_err(fun(e) = Refusal.Failed(file, bundle_reason(e)))?;
+    let trust = o.signed.map(fun(s) = standing_of(ring, s));
+    vetted(o, trust, origin)
+}
+
+/**
+ * Whether an app's manifest speaks the contract this Rapidkoi runs: an
+ * older or newer one is refused when it loads.
+ */
+public fun runs_here(m: Manifest): bool = m.contract == CONTRACT_VERSION as i64;
+
+/** An app checked and ready to compile: what `Loaded` holds, with its module still bytes. */
+public struct Checked {
+    public name: string,
+    public manifest: Option<Manifest>,
+    public icon: Option<u8[]>,
+    /** The module's bytes, for `compiled_with` to compile. */
+    public module: u8[],
+    public assets: (string, u8[])[],
+    public trust: Option<Trust>,
+}
+
+/**
+ * Checks what Rapidkoi decides about an opened bundle, before anything is
+ * compiled: its contract version, and that only a built-in app chooses
+ * Rapidkoi's own controls or holds a built-in permission. An app from
+ * anywhere else choosing the controls could hide the shield. A permission
+ * this Rapidkoi doesn't know is refused as needing a newer Rapidkoi.
+ */
+public fun vetted(o: Opened, trust: Option<Trust>, origin: Origin): Result<Checked, Refusal> {
+    let b = o.bundle;
+    let m = b.manifest;
+    let newer = Refusal.Failed(m.name, "This app needs a newer version of Rapidkoi");
+    if m.contract < CONTRACT_VERSION as i64 {
+        return Err(Refusal.Failed(m.name, OLDER));
+    }
+    if m.contract > CONTRACT_VERSION as i64 {
+        return Err(newer);
+    }
+    if m.controls.is_some() && origin == Origin.External {
+        return Err(Refusal.Failed(m.name, "This app asks to change Rapidkoi's own controls"));
+    }
+    let held = parse_permissions(m.permissions).map_err(fun(_: PermissionError) = newer)?;
+    for p of held {
+        if tier_of(p) == Tier.BuiltIn && origin == Origin.External {
+            return Err(
+                Refusal.Failed(
+                    m.name,
+                    "This app asks for something only Rapidkoi's own apps can have: {words_of(p)}",
+                ),
+            );
+        }
+    }
+    let icon = match m.icon {
+        .Some(name) => asset(b, name),
+        .None => None,
+    };
+    Ok(Checked {
+        name: m.name,
+        manifest: Some(m),
+        icon: icon,
+        module: b.module,
+        assets: b.assets,
+        trust: trust,
+    })
+}
+
+/**
+ * Compiles what's checked into an app, its module made by `make`: through
+ * the modules kept for the run, or `plain`.
+ *
+ * @returns the app; or `Err(Failed)` when the module doesn't compile
+ */
+public fun compiled_with(
+    c: Checked,
+    make: fun(u8[]): Result<Module, GuestError>,
+): Result<Loaded, Refusal> {
+    let module = make(c.module).map_err(fun(e) = Refusal.Failed(c.name, reason(e)))?;
+    Ok(Loaded {
+        name: c.name,
+        manifest: c.manifest,
+        icon: c.icon,
+        module: module,
+        assets: c.assets,
+        trust: c.trust,
+    })
+}
+
+/** Compiles a module with nothing kept, for loading an app once. */
+fun plain(engine: Engine): fun(u8[]): Result<Module, GuestError> = fun(bytes: u8[]) = compile(
+    engine,
+    bytes,
+);
+
+/** Returns a file path's last part, without `.wasm`. */
+fun name_of(path: string): string {
+    let parts = path.split("/");
+    let file = parts[parts.len - 1];
+    if file.ends_with(".wasm") && file.len > 5 { file.slice(0, file.len - 5) } else { file }
+}

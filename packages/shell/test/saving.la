@@ -1,0 +1,552 @@
+// Remembering across restarts: a window started on a test data folder,
+// changed, then started again on the same folder. Sites are published with
+// the real commands and served over real local sockets, one port per test.
+// Each test writes only in its own folder: the data folder is `data/`, a
+// site's project `proj/` with its key beside it.
+import rapidkoi.shell { start, update };
+import rapidkoi.ui.layout { view };
+import rapidkoi.window.actions { Msg };
+import rapidkoi.window.window { page_of, Model, with_pages };
+import rapidkoi.window.world { World };
+import rapidkoi.ui.frame { marker_note, file_of };
+import core.data.store { Store, store_at, save };
+import core.data.remembered { read_trust, Face };
+import rapidkoi.data.pinfiles { read_pins };
+import rapidkoi.data.recentfile { read_recent };
+import rapidkoi.window.recent { Place };
+import rapidkoi.window.yourapps { App, opened, listed as listed_apps };
+import rapidkoi.data.saving { persist, mark };
+import rapidkoi.data.restoring { restore };
+import rapidkoi.window.notifications {
+    Notification,
+    Kind,
+    no_notifications,
+    add as notify_add,
+    listed,
+};
+import wasmtime { Engine };
+import tools.commands.publish { make_key, publish_site };
+import tools.commands.desk { Desk };
+import core.trust.keys { read_secret };
+import core.trust.index { KeyFile, key_file, rotate };
+import tools.commands.serve { handle };
+import kivuli.testing { click, texts };
+import cbor { Value, Entry, encode };
+import std.http { Request, Response };
+import std.task { sleep };
+import testkit { write_counting, write_icon, TestFs };
+import support { settle, said, stand_in, world_in };
+
+/**
+ * A test's folder: the window's world over it, the commands' desk, and the
+ * data folder `data/` in it. A stand-in `lugha.toml` is there to be opened
+ * as a local file, which isn't an app.
+ */
+struct Lab {
+    dir: Dir,
+    at: string,
+    w: World,
+    desk: Desk,
+    s: Store,
+}
+
+fun lab_of(dir: Dir, net: Net, clock: Clock, entropy: Entropy): Lab {
+    let at = dir.path().unwrap();
+    dir.make_dirs("data").unwrap();
+    dir.write_file("lugha.toml", "[package]\n").unwrap();
+    Lab {
+        dir: dir,
+        at: at,
+        w: world_in(dir, net, clock, entropy),
+        desk: Desk { fs: TestFs { root: dir }, entropy: entropy, home: None },
+        s: store_at(dir.dir("data").unwrap(), "{at}/data"),
+    }
+}
+
+/** A window on the lab's data folder, with any background load run to its end. */
+fun started(lab: Lab, argv: string[]): Model {
+    let (m, cmd) = start(argv, lab.w, Some(lab.s));
+    settle(m, cmd, update)
+}
+
+/** One message, and any background load it started, run to its end. */
+fun step(m: Model, msg: Msg): Model {
+    let (next, cmd) = update(m, msg);
+    settle(next, cmd, update)
+}
+
+fun shows(m: Model, s: string): bool = texts(view(m)).any(fun(x: string) = x == s);
+
+/** Whether the trust marker's hover text for the current app is `s`. */
+fun marks(m: Model, s: string): bool = match page_of(m) {
+    .App(p) => marker_note(p, file_of(p.path)) == s,
+    .Home => false,
+};
+
+/** The project's folder, absolute. */
+fun project(lab: Lab): string = "{lab.at}/proj";
+
+/** A signed site for `localhost:PORT`, published: an empty module, at state version 1. */
+fun site(lab: Lab, port: i64): string = site_of(lab, port, "", 1);
+
+/** A signed site serving `module` (an empty module when ""), at state version `sv`, published. */
+fun site_of(lab: Lab, port: i64, module: string, sv: i64): string {
+    lab.dir.make_dirs("proj").unwrap();
+    lab.dir.write_bytes("proj/m.wasm", [0, 97, 115, 109, 1, 0, 0, 0]).unwrap();
+    write_toml(lab, port, if module == "" { "m.wasm" } else { module }, "1.0.0", sv);
+    make_key(lab.desk, project(lab)).unwrap();
+    publish_site(lab.desk, project(lab)).unwrap();
+    project(lab)
+}
+
+/**
+ * Answers a request for the lab's published site. The site's folder is
+ * opened on each request, since a new key publishes it afresh.
+ */
+fun served(fs: Fs, site: string, port: i64, r: Request): Response = handle(
+    fs,
+    fs.dir(site).ok(),
+    "",
+    port,
+    r,
+);
+
+fun write_toml(lab: Lab, port: i64, module: string, version: string, sv: i64) {
+    write_icon(lab.dir, "proj");
+    lab.dir.write_file(
+        "proj/rapidkoi.toml",
+        "[app]\nname = \"Counter\"\nversion = \"{version}\"\nstate_version = {sv}\nhost = \"localhost:{port}\"\nmodule = \"{module}\"\nicon = \"icon.png\"\n[publish]\nkey = \"{project(lab)}.key\"\n",
+    ).unwrap();
+}
+
+/** The `counting` fixture as a module file, by absolute path because a site's toml is read from its own folder. */
+fun counter(lab: Lab, name: string): string {
+    write_counting(lab.dir, "counting-{name}.wasm");
+    "{lab.at}/counting-{name}.wasm"
+}
+
+fun add(m: Model): Model = step(m, click(view(m), "Add").unwrap());
+
+/** Removes everything in `path` in the lab's folder, and the folder. */
+fun clean(dir: Dir, path: string) {
+    if dir.is_dir(path) {
+        for name of dir.list(path).unwrap() {
+            clean(dir, "{path}/{name}");
+        }
+        dir.remove_dir(path).unwrap();
+    } else if dir.exists(path) {
+        dir.remove_file(path).unwrap();
+    }
+}
+
+/** The site moves to a new key it didn't sign for: published afresh. */
+fun swap_key(lab: Lab) {
+    clean(lab.dir, "proj/site");
+    clean(lab.dir, "proj.key");
+    make_key(lab.desk, project(lab)).unwrap();
+    publish_site(lab.desk, project(lab)).unwrap();
+}
+
+@test
+fun trust_survives_a_restart(dir: Dir, net: Net, clock: Clock, entropy: Entropy) {
+    let lab = lab_of(dir, net, clock, entropy);
+    let site_at = "{site(lab, 18751)}/site";
+    let r = scope sc {
+        let server = sc.spawn(http.serve(
+            net,
+            "127.0.0.1:18751",
+            fun(q: Request) = served(lab.desk.fs, site_at, 18751, q),
+        ));
+        sleep(100);
+        let first = started(lab, ["./main", "rapidkoi://localhost:18751"]);
+        assert_eq(marks(first, "localhost:18751 · verified (development)"), true);
+        assert_eq(read_trust(dir.read_bytes("data/trust").unwrap()).unwrap().len, 1);
+        // A new window on the same folder still knows the key, so a new key asks.
+        swap_key(lab);
+        // This open runs the kept copy, still verified under the old key. Its
+        // check finds the new key and keeps the copy as your version, so the next
+        // open asks which.
+        started(lab, ["./main", "rapidkoi://localhost:18751"]);
+        let again = started(lab, ["./main", "rapidkoi://localhost:18751"]);
+        assert_eq(shows(again, "localhost:18751 is now signed by a different key"), true);
+        // A separate app is remembered under its name, so the next open asks which.
+        let named = step(step(again, Msg.SeparateApp), Msg.NameSeparate("Other"));
+        let other = step(named, Msg.ConfirmSeparate);
+        // The separate app takes the current window rather than opening another.
+        assert_eq(other.tabs.len, 1);
+        let third = started(lab, ["./main", "rapidkoi://localhost:18751"]);
+        assert_eq((shows(third, "Which app?"), click(view(third), "Other").is_ok()), (true, true));
+        server.cancel("done");
+    };
+    r.unwrap();
+}
+
+@test
+fun reopening_a_known_site_writes_nothing(dir: Dir, net: Net, clock: Clock, entropy: Entropy) {
+    let lab = lab_of(dir, net, clock, entropy);
+    let site_at = "{site(lab, 18752)}/site";
+    let r = scope sc {
+        let server = sc.spawn(http.serve(
+            net,
+            "127.0.0.1:18752",
+            fun(q: Request) = served(lab.desk.fs, site_at, 18752, q),
+        ));
+        sleep(100);
+        started(lab, ["./main", "rapidkoi://localhost:18752"]);
+        let before = dir.read_bytes("data/trust").unwrap();
+        let m = started(lab, ["./main"]);
+        // With the folder read-only, any save now would fail with a notice.
+        dir.set_mode("data", 0b101_000_000).unwrap();
+        let reopened = step(Model { draft: "rapidkoi://localhost:18752", ..m }, Msg.Go);
+        dir.set_mode("data", 0b111_000_000).unwrap();
+        // Trust isn't written again. Opening does change what's open, so that
+        // save fails here and says so, and nothing clears the notice afterwards.
+        assert_eq(reopened.tabs.len, 1);
+        assert_eq(dir.read_bytes("data/trust").unwrap(), before);
+        assert(!said(reopened).unwrap_or("").contains("trust"));
+        // A real change does try to save, so the read-only folder shows the failure.
+        dir.set_mode("data", 0b101_000_000).unwrap();
+        let pinned = step(reopened, Msg.TogglePin);
+        dir.set_mode("data", 0b111_000_000).unwrap();
+        assert(said(pinned).unwrap_or("").contains("Rapidkoi couldn't save your pins: "));
+        server.cancel("done");
+    };
+    r.unwrap();
+}
+
+fun entry(k: string, v: Value): Entry = Entry { key: Value.Text(k), value: v };
+
+@test
+fun broken_files_are_set_aside_with_a_notice(dir: Dir, net: Net, clock: Clock, entropy: Entropy) {
+    let lab = lab_of(dir, net, clock, entropy);
+    let s = lab.s;
+    for name of ["trust", "pins", "recent"] {
+        save(s, name, [1, 2, 3]).unwrap();
+    }
+    let m = started(lab, ["./main"]);
+    let n = said(m).unwrap_or("");
+    assert_eq(
+        n.contains(
+            "couldn't read your trusted keys, so it set them aside in {s.at}/trust.broken; sites will be trusted on first use again",
+        ),
+        true,
+    );
+    assert_eq(
+        n.contains("couldn't read your pins, so it set them aside in {s.at}/pins.broken"),
+        true,
+    );
+    assert_eq(
+        n.contains(
+            "couldn't read your recent places, so it set them aside in {s.at}/recent.broken",
+        ),
+        true,
+    );
+    assert_eq(dir.list("data").unwrap(), ["pins.broken", "recent.broken", "trust.broken"]);
+}
+
+@test
+fun a_newer_file_is_left_alone(dir: Dir, net: Net, clock: Clock, entropy: Entropy) {
+    let lab = lab_of(dir, net, clock, entropy);
+    let newer = encode(
+        Value.Map([entry("format", Value.int(2)), entry("kind", Value.Text("rapidkoi pins"))]),
+    );
+    save(lab.s, "pins", newer).unwrap();
+    let m = started(lab, ["./main", "lugha.toml"]);
+    assert_eq(
+        said(m),
+        Some("Your pins were saved by a newer Rapidkoi; changes this session won't be kept"),
+    );
+    step(m, Msg.TogglePin);
+    assert_eq(dir.read_bytes("data/pins").unwrap(), newer);
+}
+
+@test
+fun a_failed_save_says_so(dir: Dir, net: Net, clock: Clock, entropy: Entropy) {
+    // The data folder is read-only, so nothing can be saved.
+    let lab = lab_of(dir, net, clock, entropy);
+    dir.set_mode("data", 0b101_000_000).unwrap();
+    let m = started(lab, ["./main", "lugha.toml"]);
+    let pinned = step(m, Msg.TogglePin);
+    dir.set_mode("data", 0b111_000_000).unwrap();
+    assert(said(pinned).unwrap_or("").contains("Rapidkoi couldn't save your pins: "));
+}
+
+@test
+fun no_store_writes_nothing() {
+    let (m, _) = start(["./main", "lugha.toml"], stand_in(), None);
+    let pinned = step(m, Msg.TogglePin);
+    assert_eq((pinned.pinned.len, said(pinned)), (1, None));
+}
+
+@test
+fun pins_survive_a_restart_for_every_app(dir: Dir, net: Net, clock: Clock, entropy: Entropy) {
+    let lab = lab_of(dir, net, clock, entropy);
+    let m = step(started(lab, ["./main", "lugha.toml"]), Msg.TogglePin);
+    // The new pin comes after Settings, which a first run pins.
+    assert_eq(read_pins(dir.read_bytes("data/pins").unwrap()).unwrap().len, 2);
+    let again = started(lab, ["./main"]);
+    assert_eq((again.pinned.len, again.pinned[1].path), (2, "lugha.toml"));
+    assert_eq(m.tabs.len, 1);
+}
+
+@test
+fun a_signed_window_comes_back_only_by_restore(dir: Dir, net: Net, clock: Clock, entropy: Entropy) {
+    let lab = lab_of(dir, net, clock, entropy);
+    let site_at = "{site_of(lab, 18755, counter(lab, "18755"), 1)}/site";
+    let r = scope sc {
+        let server = sc.spawn(http.serve(
+            net,
+            "127.0.0.1:18755",
+            fun(q: Request) = served(lab.desk.fs, site_at, 18755, q),
+        ));
+        sleep(100);
+        // Count to 2, then the window just goes away without being closed.
+        let m = add(add(started(lab, ["./main", "rapidkoi://localhost:18755"])));
+        assert_eq(shows(m, "Count: 2"), true);
+        // State lives with its window: restored with the last session, it's as
+        // it was.
+        assert_eq(shows(step(started(lab, ["./main"]), Msg.RestoreSession), "Count: 2"), true);
+        // Opened anew by its address, it starts fresh, because what should last
+        // belongs in the app's storage.
+        assert_eq(shows(started(lab, ["./main", "rapidkoi://localhost:18755"]), "Count: 0"), true);
+        server.cancel("done");
+    };
+    r.unwrap();
+}
+
+@test
+fun an_unsigned_app_starts_fresh_after_a_restart(
+    dir: Dir,
+    net: Net,
+    clock: Clock,
+    entropy: Entropy,
+) {
+    let lab = lab_of(dir, net, clock, entropy);
+    let m = add(started(lab, ["./main", counter(lab, "unsigned")]));
+    assert_eq(shows(m, "Count: 1"), true);
+    let again = started(lab, ["./main"]);
+    // It is kept as a recent place, and opening it starts at zero.
+    assert_eq(again.recent.places.len > 0, true);
+    assert_eq(shows(started(lab, ["./main", counter(lab, "unsigned")]), "Count: 0"), true);
+    assert_eq(dir.exists("data/states"), false);
+}
+
+@test
+fun a_separate_publisher_gets_its_own_state(dir: Dir, net: Net, clock: Clock, entropy: Entropy) {
+    let lab = lab_of(dir, net, clock, entropy);
+    let site_at = "{site_of(lab, 18756, counter(lab, "18756"), 1)}/site";
+    let r = scope sc {
+        let server = sc.spawn(http.serve(
+            net,
+            "127.0.0.1:18756",
+            fun(q: Request) = served(lab.desk.fs, site_at, 18756, q),
+        ));
+        sleep(100);
+        add(add(started(lab, ["./main", "rapidkoi://localhost:18756"])));
+        swap_key(lab);
+        let other = step(started(lab, ["./main", "rapidkoi://localhost:18756"]), Msg.SeparateApp);
+        assert_eq(shows(other, "Count: 0"), true);
+        server.cancel("done");
+    };
+    r.unwrap();
+}
+
+@test
+fun a_rotation_keeps_the_state(dir: Dir, net: Net, clock: Clock, entropy: Entropy) {
+    let lab = lab_of(dir, net, clock, entropy);
+    let site_at = "{site_of(lab, 18757, counter(lab, "18757"), 1)}/site";
+    let r = scope sc {
+        let server = sc.spawn(http.serve(
+            net,
+            "127.0.0.1:18757",
+            fun(q: Request) = served(lab.desk.fs, site_at, 18757, q),
+        ));
+        sleep(100);
+        add(started(lab, ["./main", "rapidkoi://localhost:18757"]));
+        // The publisher moves to a new key, signed by the old one.
+        let key_at = "{project(lab)}.key";
+        let old = read_secret(lab.desk.fs, key_at, "localhost:18757").unwrap();
+        clean(dir, "proj/site");
+        clean(dir, "proj.key");
+        make_key(lab.desk, project(lab)).unwrap();
+        write_toml(lab, 18757, counter(lab, "18757"), "1.0.1", 1);
+        publish_site(lab.desk, project(lab)).unwrap();
+        let new = read_secret(lab.desk.fs, key_at, "localhost:18757").unwrap();
+        dir.write_bytes(
+            "proj/site/.well-known/rapidkoi/key",
+            key_file(KeyFile {
+                host: "localhost:18757",
+                key: new.public_key,
+                rotations: [rotate(old, new.public_key).unwrap()],
+            }),
+        ).unwrap();
+        // Restored after the rotation: the window's state followed its key.
+        let after = step(started(lab, ["./main"]), Msg.RestoreSession);
+        assert_eq(
+            (marks(after, "localhost:18757 · verified (development)"), shows(after, "Count: 1")),
+            (true, true),
+        );
+        server.cancel("done");
+    };
+    r.unwrap();
+}
+
+@test
+fun forget_drops_the_pin_its_places_and_state_and_keeps_trust(
+    dir: Dir,
+    net: Net,
+    clock: Clock,
+    entropy: Entropy,
+) {
+    let lab = lab_of(dir, net, clock, entropy);
+    let site_at = "{site_of(lab, 18753, counter(lab, "18753"), 1)}/site";
+    let r = scope sc {
+        let server = sc.spawn(http.serve(
+            net,
+            "127.0.0.1:18753",
+            fun(q: Request) = served(lab.desk.fs, site_at, 18753, q),
+        ));
+        sleep(100);
+        let m = step(add(started(lab, ["./main", "rapidkoi://localhost:18753"])), Msg.TogglePin);
+        assert_eq(dir.list("data/states").unwrap().len, 1);
+        step(m, Msg.Forget);
+        let again = started(lab, ["./main"]);
+        // Settings, pinned on the first run, stays.
+        assert_eq((again.pinned.len, again.recent.places.len), (1, 0));
+        assert_eq(dir.list("data/states").unwrap().len, 0);
+        assert_eq(read_trust(dir.read_bytes("data/trust").unwrap()).unwrap().len, 1);
+        assert_eq(shows(started(lab, ["./main", "rapidkoi://localhost:18753"]), "Count: 0"), true);
+        server.cancel("done");
+    };
+    r.unwrap();
+}
+
+@test
+fun a_changed_state_version_starts_over(dir: Dir, net: Net, clock: Clock, entropy: Entropy) {
+    let lab = lab_of(dir, net, clock, entropy);
+    let site_at = "{site_of(lab, 18758, counter(lab, "18758"), 1)}/site";
+    let r = scope sc {
+        let server = sc.spawn(http.serve(
+            net,
+            "127.0.0.1:18758",
+            fun(q: Request) = served(lab.desk.fs, site_at, 18758, q),
+        ));
+        sleep(100);
+        add(started(lab, ["./main", "rapidkoi://localhost:18758"]));
+        write_toml(lab, 18758, counter(lab, "18758"), "2.0.0", 2);
+        publish_site(lab.desk, project(lab)).unwrap();
+        // This restore runs the kept 1.0.0, and keeps 2.0.0 for the next open.
+        let kept_run = step(started(lab, ["./main"]), Msg.RestoreSession);
+        assert_eq(shows(kept_run, "Count: 1"), true);
+        let after = step(started(lab, ["./main"]), Msg.RestoreSession);
+        assert_eq(shows(after, "Count: 0"), true);
+        assert_eq(said(after), Some("Counter's saved state changed shape, so it started over"));
+        server.cancel("done");
+    };
+    r.unwrap();
+}
+
+@test
+fun recent_places_are_kept_across_restarts(dir: Dir, net: Net, clock: Clock, entropy: Entropy) {
+    // Where you were is saved as it changes and read at the next launch.
+    let lab = lab_of(dir, net, clock, entropy);
+    let site_at = "{site_of(lab, 18759, counter(lab, "18759"), 1)}/site";
+    let r = scope sc {
+        let server = sc.spawn(http.serve(
+            net,
+            "127.0.0.1:18759",
+            fun(q: Request) = served(lab.desk.fs, site_at, 18759, q),
+        ));
+        sleep(100);
+        let m = started(lab, ["./main", "rapidkoi://localhost:18759"]);
+        // Opening another app moves the first from the front, so its place is kept.
+        let two = step(step(step(m, Msg.NewTab), Msg.Draft("lugha.toml")), Msg.Go);
+        assert_eq(two.tabs.len, 2);
+        let saved = read_recent(dir.read_bytes("data/recent").unwrap()).unwrap();
+        assert_eq(saved.places.any(fun(p: Place) = p.path == "rapidkoi://localhost:18759"), true);
+        let again = started(lab, ["./main"]);
+        assert_eq(
+            again.recent.places.any(fun(p: Place) = p.path == "rapidkoi://localhost:18759"),
+            true,
+        );
+        server.cancel("done");
+    };
+    r.unwrap();
+}
+
+@test
+fun a_left_off_file_becomes_a_recent_place_once(
+    dir: Dir,
+    net: Net,
+    clock: Clock,
+    entropy: Entropy,
+) {
+    // The older left-off file's app becomes the oldest place; the file goes.
+    let lab = lab_of(dir, net, clock, entropy);
+    let left = encode(
+        Value.Map([
+            Entry { key: Value.Text("format"), value: Value.int(1) },
+            Entry { key: Value.Text("kind"), value: Value.Text("rapidkoi left-off") },
+            Entry {
+                key: Value.Text("app"),
+                value: Value.Map([
+                    Entry { key: Value.Text("name"), value: Value.Text("Gone") },
+                    Entry { key: Value.Text("path"), value: Value.Text("saving-gone.rkb") },
+                ]),
+            },
+        ]),
+    );
+    save(lab.s, "left-off", left).unwrap();
+    let m = started(lab, ["./main"]);
+    assert_eq(m.recent.places.map(fun(p: Place) = p.name), ["Gone"]);
+    assert_eq(dir.exists("data/left-off"), false);
+}
+
+@test
+fun notifications_are_kept_across_a_restart(dir: Dir, net: Net, clock: Clock, entropy: Entropy) {
+    // A fresh folder has none; one kept is there after a restart.
+    let s = lab_of(dir, net, clock, entropy).s;
+    let first = restore(with_pages(stand_in(), Engine.new(), []), s);
+    assert_eq(first.notifications.items.len, 0);
+    let note = Notification {
+        id: 0,
+        kind: Kind.App,
+        path: "counter.rkb",
+        origin: None,
+        text: "Your count is 3",
+        address: "counter.rkb",
+        key: Some("count"),
+        sent: 9,
+        read: false,
+    };
+    let face = Face { path: "counter.rkb", name: "Counter", icon: None, colour: None };
+    let told = Model { notifications: notify_add(no_notifications(), note, face, 9), ..first };
+    let _ = persist(first, told, mark(first));
+    let again = restore(with_pages(stand_in(), Engine.new(), []), s);
+    assert_eq(listed(again.notifications).map(fun(x: Notification) = x.text), ["Your count is 3"]);
+    assert_eq(again.notifications.apps, [face]);
+}
+
+@test
+fun your_apps_are_kept_across_a_restart(dir: Dir, net: Net, clock: Clock, entropy: Entropy) {
+    // A fresh folder starts from your pins (Settings, on a first run). An app
+    // opened is there after a restart, read from the file.
+    let s = lab_of(dir, net, clock, entropy).s;
+    let first = restore(with_pages(stand_in(), Engine.new(), []), s);
+    assert_eq(first.apps.items.map(fun(x: App) = x.path), ["builtin:settings"]);
+    let counter = App {
+        path: "counter.rkb",
+        origin: None,
+        host: None,
+        face: Face { path: "counter.rkb", name: "Counter", icon: None, colour: None },
+        first: 4,
+        last: 9,
+    };
+    let used = Model { apps: opened(first.apps, counter), ..first };
+    let _ = persist(first, used, mark(first));
+    let again = restore(with_pages(stand_in(), Engine.new(), []), s);
+    assert_eq(listed_apps(again.apps).map(fun(x: App) = x.path), [
+        "counter.rkb",
+        "builtin:settings",
+    ]);
+}

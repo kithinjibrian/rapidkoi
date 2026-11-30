@@ -1,0 +1,424 @@
+/**
+ * The window's state and the changes to it that open nothing: tabs (apps
+ * only; home isn't a tab), the current one or home, the address box's
+ * text, pins, your recent places, your notifications, your apps and the
+ * theme. Never draws.
+ *
+ * Opening files and addresses is `window.navigate`.
+ */
+import wasmtime { Engine };
+import core.trust.verify { Keyring, Change, keyring };
+import core.data.store { Store };
+import core.net.dialing { Network, reaching };
+import window.world { World };
+import core.people.people { People, nobody };
+import core.people.identity { Master };
+import core.net.address { parse };
+import window.actions { Msg, PanelPage, ShieldPage, Confirm, Approval };
+import window.tabs { Page, Tab, Pin, AppPage, state_of, close_page };
+import window.recent { Recent, no_recent, remember };
+import window.notifications { Notifications, no_notifications };
+import window.widgets { Widgets, Chosen, no_widgets };
+import window.yourapps { Apps, no_apps };
+import window.info { Info };
+import window.backupcard { BackupCard };
+import core.guest.modules { Modules, no_modules };
+import core.data.openfile { Open };
+import core.guest.effectkinds { BatchStep };
+import window.handles { Files, no_files };
+import cbor { Value };
+import ui.frame { icon_of };
+import ui.schemes { Prefs, DEFAULT_PREFS, theme_for, Theme, DARK };
+
+/**
+ * Something you should hear about that doesn't stop the window: the notice
+ * bar's short sentence, and the full message on hover.
+ */
+struct Notice {
+    /** One short sentence, in the bar. */
+    short: string,
+    /** The whole message, with the reason, shown as the bar's tooltip. */
+    full: string,
+} with Eq
+
+/** What the naming dialog names, and the name typed so far. */
+enum Naming {
+    /** A separate app before it opens: the tab it's for and the key change it answers. */
+    Separate(i64, Change, string),
+    /** An app at an address with several: its host and first key. */
+    Renaming(string, u8[], string),
+}
+
+/** The window's state. */
+struct Model {
+    /** What the window may touch outside itself, from `main`. */
+    world: World,
+    engine: Engine,
+    /** The keys trusted, remembered across restarts by `data.saving`. */
+    ring: Keyring,
+    /** Where the window remembers things; `None`, in tests or with no home folder, saves nothing. */
+    store: Option<Store>,
+    /** The open apps. Their ids give their order of creation, and `order` merges them with the empty tabs. */
+    tabs: Tab[],
+    /** The empty tabs' ids: tabs showing the new-tab page, numbered in one sequence with the app tabs. */
+    blanks: i64[],
+    /** The new-tab app the empty tab shows; `None` if it couldn't start, or in tests. */
+    newtab: Option<AppPage>,
+    /** The current tab's id, app or empty; `None` only before the first tab exists. */
+    current: Option<i64>,
+    next: i64,
+    /** The address box's text. */
+    draft: string,
+    /** Whether an app page's address is being edited. */
+    editing: bool,
+    /** The info panel's page, or `None` when it's closed. */
+    panel: Option<PanelPage>,
+    /** The shield's card, open on a page, or `None` while closed. */
+    shield: Option<ShieldPage>,
+    /** A destructive action waiting for "yes". */
+    confirm: Option<Confirm>,
+    /** An app's ask waiting for your approval. */
+    approval: Option<Approval>,
+    /** The instance being renamed and the name typed so far. */
+    renaming: Option<(i64, string)>,
+    /** The naming dialog: a new separate app's, or a rename. */
+    naming: Option<Naming>,
+    /** Whether the chip's list of the apps at this address is open. */
+    chip: bool,
+    /** "Which app?": the tab asking, and the address that has several apps. */
+    choosing: Option<(i64, string)>,
+    /** The last session, which Restore brings back; `None` once it has. */
+    previous: Option<Open>,
+    /** Pinned apps, remembered across restarts by `data.saving`. */
+    pinned: Pin[],
+    /** The last app tab visited before home, if it's still open. */
+    last: Option<i64>,
+    /** Your recent places, newest first. */
+    recent: Recent,
+    /** What apps told you, newest first. */
+    notifications: Notifications,
+    /** Every app you've opened, until you Forget it. */
+    apps: Apps,
+    /** Apps' widget cards, and the ones on the new tab. */
+    widgets: Widgets,
+    /** A fifth widget waiting for "Replace a widget?", and the card picked to go. */
+    replacing: Option<(Chosen, i64)>,
+    /** The tab you were on when All apps opened, which closing it takes you back to. */
+    before_all_apps: Option<i64>,
+    /** App info, while it's shown over All apps. */
+    info: Option<Info>,
+    /** Rapidkoi's backup-words card over Settings, while it's open. */
+    backup: Option<BackupCard>,
+    /**
+     * Whether this computer is someone whose backup words aren't backed up,
+     * which puts a dot on ☰. It's read from the identity file and kept here
+     * because `view` can't read files.
+     */
+    unbacked: bool,
+    /** Compiled modules kept for the run, so an app opened again compiles nothing. */
+    modules: Modules,
+    /** Rapidkoi's own notice, about its files, your identity or its data folder; it stays whichever tab you're on. */
+    notice: Option<Notice>,
+    /** Each tab's notice about its app, shown while that tab is in front. */
+    tab_notices: (i64, Notice)[],
+    /** Rapidkoi's own colours and text size: `theme_for(prefs)`. */
+    theme: Theme,
+    /** What you chose in Settings. */
+    prefs: Prefs,
+    /** Whether ☰'s card is open. */
+    menu: bool,
+    /** Whether the bell's card is open. */
+    bell: bool,
+    /** Whether the About dialog is shown. */
+    about: bool,
+    /** The last loading tick, in milliseconds since 1970, from which a load's time so far is worked out. */
+    now: i64,
+    /** Each moment on screen and its offset in your time zone, in seconds east of UTC (see `window.zones`). */
+    offsets: Map<i64, i64>,
+    /** The last load number given out. */
+    loads: i64,
+    /** How loads reach the network: the system's roots alone, except in tests. */
+    network: Network,
+    /** Your sign-in settings and name, per app. */
+    people: People,
+    /** This computer's master secret, once read or made: never shown. */
+    master: Option<Master>,
+    /** How far the app in a tab sticks out past the window: its tab's id, then pixels across and down. Only reported for an app in development. */
+    overflow: (i64, i64, i64),
+    /** Each app's database being written, by its name, with the writes waiting their turn: each a tab, load, `msg` and steps. An app's writes go one at a time. */
+    writing: Map<string, (i64, i64, Value, BatchStep[])[]>,
+    /** The file dialog waiting, and the handles apps were given. */
+    files: Files,
+}
+
+/**
+ * Builds a window in the dark theme with one tab per page, the first
+ * current; with no pages it shows home.
+ *
+ * @param w what the window may touch outside itself
+ * @param engine the engine the pages' apps were compiled with
+ */
+fun with_pages(w: World, engine: Engine, pages: AppPage[]): Model {
+    let mut made: Tab[] = [];
+    for p of pages {
+        made.push(Tab { id: made.len, page: p });
+    }
+    Model {
+        world: w,
+        engine: engine,
+        ring: keyring(),
+        store: None,
+        tabs: made,
+        blanks: [],
+        newtab: None,
+        current: if made.len > 0 { Some(0) } else { None },
+        next: made.len,
+        draft: "",
+        editing: false,
+        panel: None,
+        shield: None,
+        confirm: None,
+        approval: None,
+        renaming: None,
+        naming: None,
+        chip: false,
+        choosing: None,
+        previous: None,
+        pinned: [],
+        last: None,
+        recent: no_recent(),
+        notifications: no_notifications(),
+        apps: no_apps(),
+        widgets: no_widgets(),
+        replacing: None,
+        backup: None,
+        unbacked: false,
+        before_all_apps: None,
+        info: None,
+        modules: no_modules(),
+        notice: None,
+        tab_notices: [],
+        theme: DARK,
+        prefs: DEFAULT_PREFS,
+        menu: false,
+        bell: false,
+        about: false,
+        now: 0,
+        offsets: Map {},
+        loads: 0,
+        network: reaching(w.net, w.clock),
+        people: nobody(),
+        master: None,
+        overflow: (-1, 0, 0),
+        writing: Map {},
+        files: no_files(),
+    }
+}
+
+/**
+ * The same window, loading through `net`. For tests only: it's how a test
+ * trusts its own CA. Rapidkoi never calls it, so it always uses the
+ * system's roots alone.
+ */
+fun with_network(m: Model, net: Network): Model = Model { network: net, ..m };
+
+/** Returns what the window shows: home, or the current tab's app. */
+fun page_of(m: Model): Page = match m.current {
+    .Some(id) => match app(m, id) {
+        .Some(a) => Page.App(a),
+        .None => Page.Home,
+    },
+    .None => Page.Home,
+};
+
+/** Returns the app the ⚙'s rows act on: App info's while it's shown, else the app in front; `None` on home. */
+fun settings_page(m: Model): Option<AppPage> = match (m.info, page_of(m)) {
+    (.Some(i), _) => Some(i.page),
+    (.None, .App(a)) => Some(a),
+    (.None, .Home) => None,
+};
+
+/** Returns the window's title: "Rapidkoi" on home, "Rapidkoi — {title or name}" on an app. */
+fun title_of(m: Model): string = match page_of(m) {
+    .Home => "Rapidkoi",
+    .App(a) => "Rapidkoi — {a.title.unwrap_or(a.name)}",
+};
+
+/**
+ * Shows an empty tab: the current one if it's empty, else the empty tab
+ * `new_blank` shows. The app that was showing stays open in its tab.
+ */
+fun go_home(m: Model): Model = match m.current {
+    .Some(id) if is_blank(m, id) => Model { draft: "", editing: false, panel: None, ..m },
+    _ => new_blank(m),
+};
+
+/** Shows the empty tab, opening one when there's none, as + and Ctrl+T do. There is at most one. */
+fun new_blank(m: Model): Model {
+    // There is at most one empty tab, so + goes to it when there is one.
+    if m.blanks.len > 0 {
+        let id = m.blanks[0];
+        return Model {
+            current: Some(id),
+            last: match m.current {
+                .Some(c) if app(m, c).is_some() => Some(c),
+                _ => m.last,
+            },
+            draft: "",
+            editing: false,
+            panel: None,
+            ..m,
+        };
+    }
+    let mut more = m.blanks;
+    more.push(m.next);
+    Model {
+        blanks: more,
+        current: Some(m.next),
+        next: m.next + 1,
+        // The app that was showing is the one to go back to.
+        last: match m.current {
+            .Some(id) if app(m, id).is_some() => Some(id),
+            _ => m.last,
+        },
+        draft: "",
+        editing: false,
+        panel: None,
+        ..m,
+    }
+}
+
+/**
+ * Says whether two paths are the same app: one address (host and port,
+ * whatever the scheme, with or without a route), or one file path.
+ */
+fun same_app(a: string, b: string): bool = match (parse(a), parse(b)) {
+    (.Ok(x), .Ok(y)) => x.host == y.host && x.port == y.port,
+    (.Err(_), .Err(_)) => a == b,
+    _ => false,
+};
+
+/**
+ * Returns the tab already showing the app at `path`, loading or running:
+ * its last-used instance when it has several.
+ */
+fun open_tab_of(m: Model, path: string): Option<i64> {
+    let mut found: Option<Tab> = None;
+    for t of m.tabs {
+        if same_app(t.page.path, path) && found.map(
+            fun(f: Tab) = t.page.seen > f.page.seen,
+        ).unwrap_or(true) {
+            found = Some(t);
+        }
+    }
+    found.map(fun(t: Tab) = t.id)
+}
+
+/** Says whether `id` is an empty tab. */
+fun is_blank(m: Model, id: i64): bool = m.blanks.any(fun(b: i64) = b == id);
+
+/** Returns every tab's id, app and empty, in the order they were made. */
+fun order(m: Model): i64[] {
+    let mut all: i64[] = m.tabs.map(fun(t: Tab) = t.id);
+    for b of m.blanks {
+        all.push(b);
+    }
+    all.sort();
+    all
+}
+
+/** Returns the id the next app placed will take: the current empty tab's, which it fills, else a new one. */
+fun slot(m: Model): i64 = match m.current {
+    .Some(id) if is_blank(m, id) => id,
+    _ => m.next,
+};
+
+/** Shows a tab, if it's open. */
+fun show_tab(m: Model, id: i64): Model = if app(m, id).is_some() || is_blank(m, id) {
+    Model { current: Some(id), editing: false, ..m }
+} else {
+    m
+};
+
+/** Changes one tab's app with `f`. */
+fun with_tab(m: Model, id: i64, f: fun(AppPage): AppPage): Model = Model {
+    tabs: m.tabs.map(fun(t: Tab) = if t.id == id { Tab { page: f(t.page), ..t } } else { t }),
+    ..m,
+};
+
+/**
+ * Closes a tab, app or empty; an app's window state goes with it. The tab
+ * after it in creation order, else the one before, becomes current, and
+ * closing the last tab leaves one empty tab.
+ */
+fun close(m: Model, id: i64): Model {
+    let all = order(m);
+    let mut at = -1;
+    let mut i = 0;
+    while i < all.len {
+        if all[i] == id {
+            at = i;
+        }
+        i = i + 1;
+    }
+    if at < 0 {
+        return m;
+    }
+    // Its place is kept in your recent places, but its window's state goes
+    // with it: state lives with its window, and what should last belongs in
+    // the app's storage.
+    let mut places = m.recent;
+    if let .Some(a) = app(m, id) {
+        places = remember(m.recent, m.people, a, m.now);
+        close_page(a);
+    }
+    let rest = all.filter(fun(x: i64) = x != id);
+    let current: Option<i64> = if m.current != Some(id) {
+        m.current
+    } else if rest.len == 0 {
+        None
+    } else {
+        Some(rest[if at < rest.len { at } else { rest.len - 1 }])
+    };
+    let closed = Model {
+        tabs: m.tabs.filter(fun(t: Tab) = t.id != id),
+        // Its notice is about it, so it goes too.
+        tab_notices: m.tab_notices.filter(fun(x: (i64, Notice)) = x.0 != id),
+        blanks: m.blanks.filter(fun(b: i64) = b != id),
+        current: current,
+        recent: places,
+        panel: None,
+        confirm: if m.confirm == Some(Confirm.Forget(id)) { None } else { m.confirm },
+        ..m,
+    };
+    // The window always has a tab.
+    if rest.len == 0 { new_blank(closed) } else { closed }
+}
+
+fun add_tab(m: Model, page: AppPage): Model {
+    let id = slot(m);
+    let mut more = m.tabs;
+    more.push(Tab { id: id, page: page });
+    // An app opened from an empty tab fills it, taking its id and its place.
+    if id != m.next {
+        return Model {
+            tabs: more,
+            blanks: m.blanks.filter(fun(b: i64) = b != id),
+            current: Some(id),
+            ..m,
+        };
+    }
+    Model { tabs: more, current: Some(m.next), next: m.next + 1, ..m }
+}
+
+fun app(m: Model, id: i64): Option<AppPage> {
+    for t of m.tabs {
+        if t.id == id {
+            return Some(t.page);
+        }
+    }
+    None
+}
+
+/** The window with your new choices from Settings; its colours and text size follow at once. */
+fun with_prefs(m: Model, p: Prefs): Model = Model { prefs: p, theme: theme_for(p), ..m };

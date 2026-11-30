@@ -1,0 +1,292 @@
+// Which requests an app may make: its own host and the servers its manifest
+// declares, HTTPS by name, localhost only for apps from this machine, the
+// switches, the request's own shape, and the addresses a name points to.
+import core.net.network {
+    Request,
+    Allowed,
+    NetworkError,
+    check_server,
+    check_request,
+    reason,
+    local_address,
+    check_addresses,
+};
+
+fun get(url: string): Request = Request { method: "GET", url: url, headers: [], body: [] };
+
+/** A signed app at counter.dafifi.net declaring api.acme.com and localhost:9000. */
+fun remote(): Allowed = Allowed {
+    own: Some("counter.dafifi.net"),
+    servers: ["api.acme.com", "localhost:9000"],
+    off: [],
+    local: false,
+};
+
+fun why(r: Request, a: Allowed): string = match check_request(r, a) {
+    .Err(e) => reason(e, "Counter"),
+    .Ok(_) => "ok",
+};
+
+@test
+fun the_own_host_and_declared_servers_are_allowed() {
+    assert_eq(why(get("https://counter.dafifi.net/quote"), remote()), "ok");
+    assert_eq(why(get("https://api.acme.com/v1/notes?page=2"), remote()), "ok");
+    assert_eq(
+        why(get("https://other.example/x"), remote()),
+        "other.example isn't one of Counter's servers",
+    );
+    // The port is part of the name.
+    assert_eq(
+        why(get("https://api.acme.com:8443/x"), remote()),
+        "api.acme.com:8443 isn't one of Counter's servers",
+    );
+}
+
+/** The URL a request to `url` is sent to, or why it's refused. */
+fun sent(url: string): string = match check_request(get(url), remote()) {
+    .Ok(r) => r.url,
+    .Err(e) => reason(e, "Counter"),
+};
+
+@test
+fun the_url_sent_keeps_its_path_and_query() {
+    assert_eq(sent("https://api.acme.com/v1/notes?page=2"), "https://api.acme.com/v1/notes?page=2");
+    // A server's query isn't a link's fields: any names, any number of them.
+    assert_eq(
+        sent("https://api.acme.com/notes?pageSize=20&sort=-date"),
+        "https://api.acme.com/notes?pageSize=20&sort=-date",
+    );
+    // A path starting with @ is the server's, not a link's version.
+    assert_eq(sent("https://api.acme.com/@me/notes"), "https://api.acme.com/@me/notes");
+    assert_eq(sent("https://api.acme.com/@1.2.0/x"), "https://api.acme.com/@1.2.0/x");
+    assert_eq(
+        sent("https://api.acme.com/find?q=work%20items"),
+        "https://api.acme.com/find?q=work%20items",
+    );
+    assert_eq(sent("https://api.acme.com?q=1"), "https://api.acme.com/?q=1");
+    // A server never sees what follows #, so it isn't sent.
+    assert_eq(sent("https://api.acme.com/notes?page=2#top"), "https://api.acme.com/notes?page=2");
+}
+
+@test
+fun a_url_holds_only_url_characters() {
+    let bad = [
+        "https://api.acme.com/a b",
+        "https://api.acme.com/a\\b",
+        "https://api.acme.com/café",
+        "https://api.acme.com/?q=<x>",
+        "https://api.acme.com/?q=a\"b",
+        "https://api.acme.com/x\r\nHost: evil.example",
+        "https://api.acme.com/?q=%zz",
+        "https://api.acme.com/?q=%4",
+        "https://user@api.acme.com/",
+    ];
+    for u of bad {
+        assert_eq(sent(u), "That isn't a web address");
+    }
+}
+
+@test
+fun a_switched_off_server_is_refused() {
+    let a = Allowed { off: ["api.acme.com"], ..remote() };
+    assert_eq(why(get("https://api.acme.com/x"), a), "You turned off api.acme.com for Counter");
+    let offline = Allowed { off: ["counter.dafifi.net"], ..remote() };
+    assert_eq(
+        why(get("https://counter.dafifi.net/"), offline),
+        "You turned off counter.dafifi.net for Counter",
+    );
+}
+
+@test
+fun https_by_name_and_localhost_only_from_this_machine() {
+    assert_eq(why(get("http://api.acme.com/x"), remote()), "Requests to other computers use HTTPS");
+    assert_eq(
+        why(get("https://174.138.43.152/x"), remote()),
+        "Requests go to a server's name, not its IP address",
+    );
+    // Declared, but a remote app can never reach this computer.
+    assert_eq(
+        why(get("http://localhost:9000/x"), remote()),
+        "Apps from the internet can't reach this computer",
+    );
+    let local = Allowed {
+        own: Some("localhost:8000"),
+        servers: ["localhost:9000"],
+        off: [],
+        local: true,
+    };
+    assert_eq(why(get("http://localhost:9000/x"), local), "ok");
+    assert_eq(why(get("http://localhost:8000/own"), local), "ok");
+    assert_eq(why(get("ftp://x/y"), remote()), "That isn't a web address");
+}
+
+@test
+fun the_request_itself_is_checked() {
+    assert_eq(
+        why(Request { method: "TRACE", ..get("https://api.acme.com/") }, remote()),
+        "Requests can't use TRACE",
+    );
+    for h of ["Host", "cookie", "Content-Length", "connection", "Transfer-Encoding", "upgrade"] {
+        assert_eq(
+            why(Request { headers: [(h, "x")], ..get("https://api.acme.com/") }, remote()),
+            "Requests can't set {h}",
+        );
+    }
+    assert_eq(
+        why(Request { headers: [("bad name", "x")], ..get("https://api.acme.com/") }, remote()),
+        "Requests can't set bad name",
+    );
+    assert_eq(
+        why(Request { headers: [("x-note", "a\nb")], ..get("https://api.acme.com/") }, remote()),
+        "Requests can't set x-note",
+    );
+    assert_eq(
+        why(
+            Request { method: "POST", body: [0; 1024 * 1024 + 1], ..get("https://api.acme.com/") },
+            remote(),
+        ),
+        "A request's body is at most 1 MB",
+    );
+    let ok = Request {
+        method: "POST",
+        headers: [("authorization", "Bearer t"), ("content-type", "application/json")],
+        body: [1, 2],
+        ..get("https://api.acme.com/"),
+    };
+    assert_eq(why(ok, remote()), "ok");
+}
+
+@test
+fun what_a_manifest_may_declare() {
+    assert_eq(check_server("api.acme.com"), Ok(()));
+    assert_eq(check_server("api.acme.com:8443"), Ok(()));
+    assert_eq(check_server("localhost:9000"), Ok(()));
+    assert_eq(check_server("174.138.43.152").is_err(), true);
+    assert_eq(check_server("intranet").is_err(), true);
+    assert_eq(check_server("Api.Acme.com").is_err(), true);
+    assert_eq(check_server("https://api.acme.com").is_err(), true);
+}
+
+// What a server's name may point to: public addresses only.
+
+/** The addresses in `ips` that aren't local. */
+fun locals(ips: string[]): string[] = ips.filter(fun(ip: string) = !local_address(ip));
+
+@test
+fun ipv4_ranges_are_local_at_their_edges() {
+    let local = [
+        "0.0.0.0",
+        "10.0.0.1",
+        "10.255.255.255",
+        "100.64.0.0",
+        "100.127.255.255",
+        "127.0.0.1",
+        "127.255.255.255",
+        "169.254.169.254",
+        "172.16.0.0",
+        "172.31.255.255",
+        "192.0.0.1",
+        "192.0.2.1",
+        "192.168.1.1",
+        "198.18.0.1",
+        "198.19.255.255",
+        "198.51.100.7",
+        "203.0.113.9",
+        "224.0.0.1",
+        "239.255.255.255",
+        "240.0.0.1",
+        "255.255.255.255",
+    ];
+    assert_eq(locals(local), []);
+    let outside = [
+        "1.1.1.1",
+        "8.8.8.8",
+        "9.255.255.255",
+        "11.0.0.0",
+        "100.63.255.255",
+        "100.128.0.0",
+        "172.15.255.255",
+        "172.32.0.0",
+        "192.169.0.0",
+        "198.17.255.255",
+        "198.20.0.0",
+        "93.184.215.14",
+        "223.255.255.255",
+    ];
+    assert_eq(outside.filter(fun(ip: string) = local_address(ip)), []);
+}
+
+@test
+fun ipv6_ranges_and_ipv4_inside_ipv6_are_local() {
+    let local = [
+        "::",
+        "::1",
+        "fe80::1",
+        "fe80::1%eth0",
+        "febf::1",
+        "fec0::1",
+        "fc00::1",
+        "fd12:3456::1",
+        "ff02::1",
+        "2001:db8::1",
+        "::ffff:10.0.0.1",
+        "::ffff:127.0.0.1",
+        "::ffff:7f00:1",
+        "::127.0.0.1",
+        "64:ff9b::7f00:1",
+        "64:ff9b::192.168.1.1",
+        "FE80::1",
+        // 6to4 and Teredo carry an IPv4 address inside and are all but
+        // unused, so they're refused whatever they carry.
+        "2002:c0a8:101::1",
+        "2002:808:808::1",
+        "2001::1",
+        "2001:0:4136:e378:8000:63bf:3fff:fdd2",
+    ];
+    assert_eq(locals(local), []);
+    let outside = ["2606:4700::1", "2001:4860:4860::8888", "::ffff:8.8.8.8", "64:ff9b::808:808"];
+    assert_eq(outside.filter(fun(ip: string) = local_address(ip)), []);
+}
+
+@test
+fun anything_that_isnt_an_address_is_refused() {
+    let bad = [
+        "",
+        "1.2.3",
+        "1.2.3.4.5",
+        "256.1.1.1",
+        "1.2.3.-4",
+        "01.2.3.4x",
+        "a.b.c.d",
+        "1::2::3",
+        ":::",
+        "12345::1",
+        "g::1",
+        "1:2:3:4:5:6:7:8:9",
+        "localhost",
+    ];
+    assert_eq(locals(bad), []);
+}
+
+@test
+fun a_name_is_refused_whole_if_any_address_is_local() {
+    assert_eq(
+        check_addresses("api.acme.com", ["93.184.215.14", "2606:4700::1"]),
+        Ok(["93.184.215.14", "2606:4700::1"]),
+    );
+    let mixed = check_addresses("api.acme.com", ["93.184.215.14", "192.168.1.1"]);
+    assert_eq(
+        mixed.map_err(fun(e: NetworkError) = reason(e, "Notes")),
+        Err(
+            "api.acme.com points to this computer or your local network, so Rapidkoi won't connect to it",
+        ),
+    );
+    assert_eq(
+        check_addresses("api.acme.com", []).map_err(fun(e: NetworkError) = reason(e, "Notes")),
+        Err("api.acme.com has no address"),
+    );
+    assert_eq(
+        reason(NetworkError.Lookup("api.acme.com", "Name or service not known"), "Notes"),
+        "Couldn't look up api.acme.com: Name or service not known",
+    );
+}

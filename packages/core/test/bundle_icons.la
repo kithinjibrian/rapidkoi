@@ -1,0 +1,126 @@
+// Every app has an icon: a bundle without one, or with one that isn't an SVG
+// or a square PNG of 128 to 1,024 pixels, is refused when read, and `write`
+// refuses to make one. Also the primary colour. Pure: no files, no guest.
+import core.bundles.bundle { Bundle, Manifest, read, write };
+import core.bundles.rules { BundleError, reason };
+import testkit { png };
+
+fun with_icon(icon: Option<(string, u8[])>): Bundle = Bundle { manifest: Manifest {
+    contract: 11,
+    name: "Counter",
+    version: "0.1.0",
+    description: None,
+    state_version: 1,
+    icon: icon.map(fun(i: (string, u8[])) = i.0),
+    banners: [],
+    servers: [],
+    permissions: [],
+    controls: None,
+    primary_color: None,
+    widgets: [],
+}, module: [0, 97, 115, 109, 1, 0, 0, 0], assets: match icon {
+    .Some(i) => [i],
+    .None => [],
+} };
+
+/** What reading the bundle says: "ok", or the sentence for its error. */
+fun said(b: Bundle): string = match write(b) {
+    .Ok(bytes) => match read(bytes) {
+        .Ok(_) => "ok",
+        .Err(e) => reason(e),
+    },
+    .Err(e) => reason(e),
+};
+
+fun svg(): u8[] = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\"><rect width=\"24\" height=\"24\"/></svg>".to_bytes();
+
+@test
+fun a_bundle_needs_an_icon() {
+    assert_eq(said(with_icon(None)), "This app has no icon");
+    assert_eq(reason(BundleError.NoIcon), "This app has no icon");
+}
+
+@test
+fun a_png_icon_is_square_and_at_least_128_px() {
+    assert_eq(said(with_icon(Some(("icon.png", png(128, 128))))), "ok");
+    assert_eq(said(with_icon(Some(("icon.png", png(1024, 1024))))), "ok");
+    assert_eq(
+        said(with_icon(Some(("icon.png", png(256, 128))))),
+        "This app's icon isn't square (256 × 128 px)",
+    );
+    assert_eq(
+        said(with_icon(Some(("icon.png", png(64, 64))))),
+        "This app's icon is smaller than 128 px (64 × 64)",
+    );
+    // The upper limit is the one every image in a role has, icon or banner,
+    // so it gets that check's sentence.
+    assert_eq(
+        said(with_icon(Some(("icon.png", png(2048, 2048))))),
+        "This bundle's \"icon\" image is too large (2048 × 2048 px; at most 1024 × 1024)",
+    );
+}
+
+@test
+fun an_svg_icon_has_no_size_to_check() {
+    assert_eq(said(with_icon(Some(("icon.svg", svg())))), "ok");
+}
+
+@test
+fun a_jpeg_icon_is_refused() {
+    // A JPEG can't be see-through, so an icon on Rapidkoi's dark and light pages would show its box.
+    let jpeg: u8[] = [
+        0xff,
+        0xd8,
+        0xff,
+        0xc0,
+        0,
+        17,
+        8,
+        0,
+        128,
+        0,
+        128,
+        3,
+        1,
+        0x22,
+        0,
+        2,
+        0x11,
+        1,
+        3,
+        0x11,
+        1,
+    ];
+    assert_eq(said(with_icon(Some(("icon.jpg", jpeg)))), "This app's icon must be a PNG or an SVG");
+}
+
+fun coloured(c: Option<string>): Bundle = Bundle {
+    manifest: Manifest { primary_color: c, ..with_icon(Some(("icon.svg", svg()))).manifest },
+    ..with_icon(Some(("icon.svg", svg()))),
+};
+
+@test
+fun an_app_may_name_its_primary_colour_as_rrggbb() {
+    // The manifest keeps it as `colors.primary`.
+    let back = read(write(coloured(Some("#14b8a6"))).unwrap()).unwrap();
+    assert_eq(back.manifest.primary_color, Some("#14b8a6"));
+    assert_eq(read(write(coloured(None)).unwrap()).unwrap().manifest.primary_color, None);
+    for bad of ["teal", "#14b8a", "#14b8a6ff", "14b8a6", "#14b8ag"] {
+        assert_eq(said(coloured(Some(bad))), "This app's primary colour must be #rrggbb");
+    }
+}
+
+@test
+fun a_bundle_has_at_most_16_banners() {
+    // One per page is all an app needs, so a longer list is refused before
+    // any of it is read.
+    let pages = fun(n: i64): (string, string)[] = range(0, n).map(
+        fun(i: i64) = ("page{i}", "icon.svg"),
+    ).collect();
+    let with_banners = fun(n: i64) = Bundle {
+        manifest: Manifest { banners: pages(n), ..with_icon(Some(("icon.svg", svg()))).manifest },
+        ..with_icon(Some(("icon.svg", svg()))),
+    };
+    assert_eq(said(with_banners(16)), "ok");
+    assert_eq(said(with_banners(17)), "This bundle's \"banners\" lists too many (17; at most 16)");
+}

@@ -1,0 +1,105 @@
+// Opening over HTTPS end to end, offline: a signed site served with TLS on
+// 127.0.0.1 as https://localhost:PORT, with a test certificate authority.
+// Remote host names can't be reached offline; localhost over TLS runs the
+// same HTTPS path. Writes only in the test's own folder.
+import rapidkoi.shell { start, update };
+import rapidkoi.ui.layout { view };
+import rapidkoi.window.window { with_network, page_of, Model };
+import rapidkoi.ui.frame { marker_note, file_of };
+import rapidkoi.window.actions { Msg };
+import core.data.remembered { read_trust };
+import tools.commands.publish { make_key, publish_site };
+import tools.commands.serve { handle };
+import kivuli.testing { click, texts };
+import std.http { Request };
+import std.task { sleep };
+import testkit { write_icon, TestFs, LOCALHOST_PEM, LOCALHOST_KEY };
+import support { settle, world_in, trusting };
+import sites { Lab, lab, desk_of, folder };
+
+/** Publishes Notes for localhost:PORT as `remote-{port}` in the test's folder. */
+fun tls_site(l: Lab, port: i64) {
+    let name = "remote-{port}";
+    l.dir.make_dirs(name).unwrap();
+    l.dir.write_bytes("{name}/m.wasm", [0, 97, 115, 109, 1, 0, 0, 0]).unwrap();
+    write_icon(l.dir, name);
+    l.dir.write_file(
+        "{name}/rapidkoi.toml",
+        "[app]\nname = \"Notes\"\nversion = \"1.0.0\"\nhost = \"localhost:{port}\"\nmodule = \"m.wasm\"\nicon = \"icon.png\"\n[publish]\nkey = \"{l.at}/{name}.key\"\n",
+    ).unwrap();
+    make_key(desk_of(l), "{l.at}/{name}").unwrap();
+    publish_site(desk_of(l), "{l.at}/{name}").unwrap();
+}
+
+/** Serves the site for PORT over TLS until cancelled: run it in a scope with `spawn`. */
+fun serving_tls(l: Lab, port: i64): Result<(), string> {
+    let site = l.dir.dir("remote-{port}/site").unwrap();
+    let fs = TestFs { root: l.dir };
+    http.serve_tls(
+        l.net,
+        "127.0.0.1:{port}",
+        LOCALHOST_PEM,
+        LOCALHOST_KEY,
+        fun(r: Request) = handle(fs, Some(site), "remote-{port}/site", port, r),
+    )
+}
+
+/** Types an address and presses Go, running the load to its end. */
+fun go(m: Model, address: string): Model {
+    let (next, cmd) = update(Model { draft: address, ..m }, Msg.Go);
+    settle(next, cmd, update)
+}
+
+fun shows(m: Model, s: string): bool = texts(view(m)).any(
+    fun(x: string) = x == s || x.starts_with(s),
+);
+
+@test
+fun a_tls_site_opens_verified_and_its_first_use_is_saved(
+    dir: Dir,
+    net: Net,
+    clock: Clock,
+    entropy: Entropy,
+) {
+    let l = lab(dir, net, clock, entropy);
+    tls_site(l, 18791);
+    let r = scope sc {
+        let server = sc.spawn(serving_tls(l, 18791));
+        sleep(150);
+        let s = folder(l, "remote-store");
+        let (home, _) = start(["./main"], world_in(dir, net, clock, entropy), Some(s));
+        let m = go(with_network(home, trusting(net, clock)), "https://localhost:18791");
+        assert_eq(
+            match page_of(m) {
+                .App(p) => marker_note(p, file_of(p.path)),
+                .Home => "",
+            },
+            "localhost:18791 · verified (development)",
+        );
+        let saved = read_trust(s.dir.read_bytes("trust").unwrap()).unwrap();
+        // A first use is trusted from now, by the window's clock.
+        assert_eq(
+            (saved.len, saved[0].host, saved[0].since),
+            (1, "localhost:18791", clock.now_ms()),
+        );
+        server.cancel("done");
+    };
+    r.unwrap();
+}
+
+@test
+fun the_window_itself_trusts_no_extra_ca(dir: Dir, net: Net, clock: Clock, entropy: Entropy) {
+    let l = lab(dir, net, clock, entropy);
+    tls_site(l, 18792);
+    let r = scope sc {
+        let server = sc.spawn(serving_tls(l, 18792));
+        sleep(150);
+        // Without `with_network` the window has the network Rapidkoi really
+        // runs with, which trusts no extra certificate authority.
+        let (home, _) = start(["./main"], world_in(dir, net, clock, entropy), None);
+        let m = go(home, "https://localhost:18792");
+        assert_eq(shows(m, "localhost:18792's certificate couldn't be verified: "), true);
+        server.cancel("done");
+    };
+    r.unwrap();
+}

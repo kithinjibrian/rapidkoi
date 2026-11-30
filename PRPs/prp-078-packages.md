@@ -1,6 +1,6 @@
 ## FEATURE: Rapidkoi as packages: a GTK-free `core`, the `shell` app, the `tools` commands, and the tests' `testkit`, in one repository
 
-**Status:** draft, 2026-11-30, for review. From DECISION-105 (resolved): a Lugha core under a native UI on each platform, one repo of packages.
+**Status:** approved 2026-11-30. From DECISION-105 (resolved): a Lugha core under a native UI on each platform, one repo of packages.
 
 ## OBJECTIVE
 Nothing changes for the person using Rapidkoi: `./main` opens and behaves exactly as now. What changes is where the code lives:
@@ -32,7 +32,7 @@ rapidkoi/
   - **`core`, 55 modules**, none reaching `window`, `ui`, `boot`, `shell`, `commands` or kivuli: `bundles/` (all 8), `trust/` (all 4), `guest/` (24: appasks, blobasks, cards, contract, effectkinds, events, fileasks, gradients, guest, limits, links, modules, nodes, notifyasks, pictures, placeholders, props, roles, settingsasks, sqlasks, styles, times, tree, widgetasks), `net/` (5: address, dialing, fetching, keeping, network), `data/` (9: blobmap, blobs, folders, kept, openfile, parts, remembered, states, store), `people/` (5: forgotten, identity, people, people_codec, words).
   - **`shell`, the rest of `src/`**: `main.la`, `shell.la`, `boot/`, `window/`, `ui/`, and the 27 modules that drive the window: `data/` (databases, files, notificationsfile, pinfiles, preferences, queries, recentfile, restoring, saving, sessions, widgetsfile, yourappsfile), `guest/` (appanswers, effects, home, needs, noticeanswers, running, settingsanswers, storing, widgetanswers), `net/` (checks, downloads, loads, requests), `people/` (access, account).
   - **`tools`**: `commands/` (desk, landing, pack, publish, serve), with a `main.la` of its own; it imports only `core` modules.
-- **Tests**, by what they import: 40 go to `core/test` (address … words), 87 stay with `shell`, and 6 go to `tools/test` (`pack`, `publish`, `serve`, `landing`, and `fetching` and `kept`, which publish real sites with the commands).
+- **Tests**, by what they import: 40 go to `core/test` (address … words), 87 stay with `shell`, and 5 go to `tools/test` (`pack`, `publish`, `serve`, `landing`, and `kept`, which publishes real sites with the commands); `fetching`, which does too, stays in `shell` with `sites.la`'s `Lab` (as built).
 - **Lugha, checked in the v18 specification:**
   - A package depends on another by path: `core = { path = "../core", version = "0.1" }` (section 6).
   - The program's manifest is the `lugha.toml` beside the main file, else the nearest one above it, stopping at the folder holding `.git`. So `packages/shell/lugha.toml` governs both `packages/shell/src/main.la` and `packages/shell/test/*.la`.
@@ -87,7 +87,7 @@ rapidkoi/
 - **Decisions made in discovery (mine, for review):**
   1. **The package names:** `core`, `rapidkoi` (for the shell, keeping its tests' imports), `tools` and `testkit`. The binaries are `main` and `rapidkoi-tools`, at the repository's root, as `./main` is now.
   2. **The 27 window-driving modules stay in `shell`**, in folders named as now (`packages/shell/src/data/saving.la` beside `core`'s `data/store.la`).
-  3. **`fetching` and `kept`'s tests go to `tools`:** they publish sites with the commands, and `core` can't depend on `tools`.
+  3. **`kept`'s tests go to `tools`, and `fetching`'s to `shell`:** both publish sites with the commands, and `core` can't depend on `tools`; `fetching` also builds on `sites.la`'s `Lab`, which is the shell's (as built).
   4. **`testkit` is a package, not copied support files:** one copy of the stand-in apps and fixtures, reachable from every package's tests. It depends on cbor and wasmtime only, so it imports nothing of Rapidkoi and no package cycle arises.
   5. **`scripts/check.sh`** stands in for one suite command, because lughac has no workspace. Its order is the dependency order.
   6. **Built outputs stay at the root** (`./main`, `./rapidkoi-tools`), with `-o` from the root, so the owner's commands and the protected-files list barely change: `lughac build -O 2 packages/shell/src/main.la -o main`.

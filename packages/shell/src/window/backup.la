@@ -1,0 +1,289 @@
+/**
+ * Backing up who you are, the window's side: Rapidkoi's own card over
+ * Settings shows the 12 words once, asks three of them back, and takes
+ * twelve to restore, asking before it replaces who you are here. Settings
+ * only asks for the card (`backup_words`, `use_backup_words`) and reads
+ * whether you're backed up, so no word ever reaches an app. Also the
+ * reminder, the first time an app is given your key while you aren't
+ * backed up.
+ *
+ * The identity file is Rapidkoi's own small file in its data folder, so it
+ * is read and written here, in `update`, as sign-in does. Drawing the card
+ * is `ui.wordscard`.
+ */
+import core.people.identity { Backup, master, backup_of, note_backup, adopt, words_for, unbacked };
+import core.people.words { secret_of, same_word };
+import window.window { Model };
+import window.backupcard { BackupCard, Card, Step };
+import window.appinfo { forget_info, page_for };
+import window.info { Info, InfoPage };
+import window.yourapps { App, forgotten };
+import window.notices { identity_trouble, REMINDER, SAVE_FAILED };
+import window.ownapps { open_settings };
+import window.settings_app { SETTINGS_KEY };
+
+/** How many words are asked back. */
+const ASKED: i64 = 3;
+
+/**
+ * Whether the person has written their words down; false before there's an
+ * identity, or when it can't be read.
+ */
+fun backed_up(m: Model): bool = match m.store {
+    .Some(s) => match backup_of(s) {
+        .Ok(.Some(b)) => b.backed_up,
+        _ => false,
+    },
+    .None => false,
+};
+
+/**
+ * Opens the words over Settings' tab `tab` when they haven't been written
+ * down yet, making the secret first if no app has asked for it. Once
+ * you're backed up nothing opens, because the words are never shown again.
+ * If the secret can't be made or read, the notice says why.
+ */
+fun open_words(m: Model, tab: i64): Model {
+    let s = match m.store {
+        .Some(s) => s,
+        .None => {
+            return m;
+        }
+    };
+    if backed_up(m) {
+        return m;
+    }
+    match master(s, m.world.entropy) {
+        .Ok(mm) => refreshed(Model {
+            master: Some(mm),
+            backup: Some(BackupCard { tab: tab, card: Card.Showing(words_for(mm)) }),
+            ..m,
+        }),
+        .Err(e) => Model { notice: Some(identity_trouble(e)), ..m },
+    }
+}
+
+/**
+ * Opens a card over Settings' tab `tab`: the words, or, with `restore`,
+ * twelve fields to type them into.
+ */
+fun card(m: Model, tab: i64, restore: bool): Model = if restore {
+    open_restore(m, tab)
+} else {
+    open_words(m, tab)
+};
+
+/** Opens twelve empty fields over Settings' tab `tab`, to restore from. */
+fun open_restore(m: Model, tab: i64): Model = Model {
+    backup: Some(BackupCard { tab: tab, card: Card.Restoring(blanks(12), false) }),
+    ..m,
+};
+
+/** Takes one step of the card; a step that doesn't fit where the card is changes nothing. */
+fun step(m: Model, s: Step): Model {
+    let open = match m.backup {
+        .Some(b) => b,
+        .None => {
+            return m;
+        }
+    };
+    let at = fun(c: Card): Model = Model { backup: Some(BackupCard { card: c, ..open }), ..m };
+    match (open.card, s) {
+        (_, .Close) => Model { backup: None, ..m },
+        (.Showing(shown), .Next) => at(
+            Card.Checking(shown, places(m.world.entropy), blanks(ASKED), [false; 3]),
+        ),
+        (.Checking(shown, _, _, _), .Back) => at(Card.Showing(shown)),
+        (.Checking(shown, asked, typed, wrong), .Typed(i, text)) if inside(i, ASKED) => {
+            at(Card.Checking(shown, asked, with(typed, i, text), with_flag(wrong, i, false)))
+        },
+        (.Checking(shown, asked, typed, _), .Done) => {
+            let mut wrong: bool[] = [];
+            for i in 0..ASKED {
+                wrong.push(!same_word(shown[asked[i]], typed[i]));
+            }
+            if wrong.any(fun(w: bool) = w) {
+                return at(Card.Checking(shown, asked, typed, wrong));
+            }
+            written(Model { backup: None, ..m })
+        },
+        (.Restoring(typed, _), .Word(i, text)) if inside(i, 12) => {
+            at(Card.Restoring(with(typed, i, text), false))
+        },
+        (.Restoring(typed, _), .Use) => match secret_of(typed) {
+            .Err(_) => at(Card.Restoring(typed, true)),
+            // A computer that has never been anyone just becomes you.
+            .Ok(secret) => if has_identity(m) {
+                at(Card.Replacing(secret))
+            } else {
+                become(m, secret)
+            },
+        },
+        (.Replacing(secret), .Replace) => become(everyone_forgotten(m), secret),
+        _ => m,
+    }
+}
+
+/**
+ * Shows the reminder when an app has just been given your key and you
+ * haven't backed up or closed the reminder before. While another notice is
+ * showing, the reminder waits.
+ */
+fun reminded(m: Model): Model = match m.store {
+    // Whatever the notice, an app now has your key, so there's an identity
+    // to back up and ☰'s dot is read again.
+    .Some(s) => match backup_of(s) {
+        .Ok(.Some(b)) if !b.backed_up && !b.reminded && m.notice.is_none() => Model {
+            notice: Some(REMINDER),
+            unbacked: true,
+            ..m,
+        },
+        _ => refreshed(m),
+    },
+    .None => m,
+};
+
+/**
+ * Records that the reminder was closed with ×, so it never comes back. Call
+ * it before the notice goes; with any other notice it changes nothing.
+ */
+fun reminder_closed(m: Model): Model {
+    if m.notice != Some(REMINDER) {
+        return m;
+    }
+    match m.store {
+        .Some(s) => match backup_of(s) {
+            .Ok(.Some(b)) => match note_backup(s, m.world.entropy, Backup { reminded: true, ..b }) {
+                .Ok(()) => m,
+                .Err(e) => Model { notice: Some(identity_trouble(e)), ..m },
+            },
+            _ => m,
+        },
+        .None => m,
+    }
+}
+
+/**
+ * ☰'s "Back up your words": Settings in front, and the words over it. If
+ * Settings can't start, the notice says why and no card opens.
+ */
+fun back_up(m: Model): Model {
+    let opened = open_settings(Model { menu: false, ..m });
+    match opened.current {
+        .Some(id) if opened.tabs.any(fun(t) = t.id == id && t.page.path == SETTINGS_KEY) => {
+            open_words(opened, id)
+        }
+        _ => opened,
+    }
+}
+
+/** Reads `m.unbacked` again from the identity file. Call it from `update` only, because it reads a file. */
+fun refreshed(m: Model): Model = Model {
+    unbacked: match m.store {
+        .Some(s) => unbacked(s),
+        .None => false,
+    },
+    ..m,
+};
+
+/** Records the words as written down, so they never show again, and takes the reminder away. */
+fun written(m: Model): Model {
+    let s = match m.store {
+        .Some(s) => s,
+        .None => {
+            return m;
+        }
+    };
+    match note_backup(s, m.world.entropy, Backup { backed_up: true, reminded: true }) {
+        .Ok(()) => Model {
+            notice: if m.notice == Some(REMINDER) { None } else { m.notice },
+            unbacked: false,
+            ..m,
+        },
+        .Err(_) => Model { notice: Some(SAVE_FAILED), ..m },
+    }
+}
+
+/** Makes the secret the words stand for who you are here, and closes the card. A failed write changes nothing but the notice. */
+fun become(m: Model, secret: u8[]): Model {
+    let s = match m.store {
+        .Some(s) => s,
+        .None => {
+            return m;
+        }
+    };
+    match adopt(s, secret) {
+        .Ok(mm) => Model { master: Some(mm), backup: None, unbacked: false, ..m },
+        .Err(_) => Model { notice: Some(SAVE_FAILED), ..m },
+    }
+}
+
+/**
+ * Whether this computer already is someone: an identity file is there. An
+ * unreadable one counts, so restoring still asks before replacing it.
+ */
+fun has_identity(m: Model): bool = match m.store {
+    .Some(s) => backup_of(s).map(fun(b: Option<Backup>) = b.is_some()).unwrap_or(true),
+    .None => false,
+};
+
+/**
+ * Forgets every app, as App info's Forget does one, so you're a new person
+ * to each and none can link who you were to who you become. Rapidkoi's own
+ * apps have nothing of yours to forget.
+ */
+fun everyone_forgotten(m: Model): Model {
+    let mut at = m;
+    for a of m.apps.items {
+        if a.path.starts_with("builtin:") {
+            continue;
+        }
+        let one = Info { app: a, page: page_for(at.ring, a), ready: true, at: InfoPage.Main };
+        at = forget_info(Model { info: Some(one), ..at });
+        // Gone from your apps even when the keyring no longer knows its key,
+        // which Forget matches it by.
+        at = Model { apps: forgotten(at.apps, a.path, a.origin), ..at };
+    }
+    Model { info: m.info, ..at }
+}
+
+/** Three different places among the twelve, in order, from the secure generator. */
+fun places(entropy: Entropy): i64[] {
+    let mut out: i64[] = [];
+    // Each byte picks a place; a repeat draws again.
+    while out.len < ASKED {
+        let byte = entropy.bytes(1)[0] as i64;
+        // 252 is the largest multiple of 12 under 256: no place is likelier.
+        if byte < 252 && !out.any(fun(p: i64) = p == byte % 12) {
+            out.push(byte % 12);
+        }
+    }
+    out.sort_by(fun(a: i64, b: i64) = a < b)
+}
+
+/** Whether `i` is a place among `n` (a `<` before `=>` would read as a type's arguments). */
+fun inside(i: i64, n: i64): bool = i >= 0 && i < n;
+
+fun blanks(n: i64): string[] {
+    let mut out: string[] = [];
+    for _ in 0..n {
+        out.push("");
+    }
+    out
+}
+
+fun with(xs: string[], i: i64, x: string): string[] {
+    let mut out: string[] = [];
+    for n in 0..xs.len {
+        out.push(if n == i { x } else { xs[n] });
+    }
+    out
+}
+
+fun with_flag(xs: bool[], i: i64, x: bool): bool[] {
+    let mut out: bool[] = [];
+    for n in 0..xs.len {
+        out.push(if n == i { x } else { xs[n] });
+    }
+    out
+}

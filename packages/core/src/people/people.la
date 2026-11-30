@@ -1,0 +1,223 @@
+/**
+ * Your settings for each app, as they are held in the model: whether a
+ * signed app may know who you are (Sign in), the name apps may show with
+ * `{FIRST_NAME}` and `{LAST_NAME}` (one for every app, and optionally one
+ * per app), the servers you switched off, your permission settings, the
+ * look switches, which apps stay out of Recent, and the apps you forgot.
+ *
+ * Doesn't read or write the people file (`people_codec`), make keys
+ * (`identity`), or work out a key's generation (`account`).
+ */
+import std.crypto { equal };
+import bundles.permissions { Permission, Setting, name_of, default_of };
+import people.forgotten { Forgotten };
+import trust.keys { hex };
+
+/** The longest first or last name, in characters. */
+public const MAX_NAME: i64 = 64;
+
+/** The most entries each list in the people file may hold. */
+const MAX_PEOPLE: i64 = 10_000;
+
+/** You, to one app. */
+public struct Person {
+    /** The app's host. */
+    public host: string,
+    /** The key first trusted for the app: with the host, its identity, kept through key changes. */
+    public origin: u8[],
+    /**
+     * Its key's own generation. Nothing raises it any more: it is 0, or a
+     * number read from an older people file, where starting over raised it.
+     */
+    public generation: i64,
+    /**
+     * Sign in: whether the app gets your public key for it and sign-in
+     * signatures when it asks. On by default.
+     */
+    public signs_in: bool,
+    /** Your first name in this app only; "" uses the one for every app. */
+    public first: string,
+    /** Your last name in this app only; "" uses the one for every app. */
+    public last: string,
+    /** The servers you switched off for it; its own host can be one of them. */
+    public off: string[],
+    /** The servers it declared that you've been told about, by a notice or by its first open. */
+    public seen: string[],
+    /** Those you were told about since you last left its Access page, marked "New" there. */
+    public fresh: string[],
+} with Eq
+
+/** Everything in the people file. */
+public struct People {
+    /** Your first name for every app ("" for none). */
+    public first: string,
+    /** Your last name for every app ("" for none). */
+    public last: string,
+    /** Each signed app's settings, once any were saved. */
+    public apps: Person[],
+    /** The permission settings you changed from their defaults. */
+    public grants: Grant[],
+    /** The apps you switched to your colours or text size. */
+    public looks: OwnLooks[],
+    /** The apps you forgot: where each one's next key starts. */
+    public forgotten: Forgotten[],
+    /** The apps you turned "Show in Recent" off for, by key (`access.key_of`). */
+    public unlisted: string[],
+} with Eq
+
+/** Your look switches for one app. */
+public struct OwnLooks {
+    /** The app's key, as for permissions. */
+    public app: string,
+    /** The "Use my colours" switch. */
+    public colours: bool,
+    /** The "Use my text size" switch. */
+    public text_size: bool,
+} with Eq
+
+/** One permission setting you chose for one app. */
+public struct Grant {
+    /** The app's key (`access.key_of`), like a host or `builtin:newtab`. */
+    public app: string,
+    /** The permission's name, like `read_pins`. */
+    public permission: string,
+    /** What you chose. */
+    public setting: Setting,
+} with Eq
+
+/** Nobody yet: no name and no settings for any app. */
+public fun nobody(): People = People {
+    first: "",
+    last: "",
+    apps: [],
+    grants: [],
+    looks: [],
+    forgotten: [],
+    unlisted: [],
+};
+
+/**
+ * Returns your settings for one app: those saved, or the defaults
+ * (generation 0, signed in, no name of its own, no servers off).
+ */
+public fun person(p: People, host: string, origin: u8[]): Person {
+    for x of p.apps {
+        if x.host == host && equal(x.origin, origin) {
+            return x;
+        }
+    }
+    Person {
+        host: host,
+        origin: origin,
+        generation: 0,
+        signs_in: true,
+        first: "",
+        last: "",
+        off: [],
+        seen: [],
+        fresh: [],
+    }
+}
+
+/**
+ * Says whether an app has settings saved. It is false until the app's
+ * first open, when the servers it declares are noted without a notice.
+ */
+public fun known(p: People, host: string, origin: u8[]): bool = p.apps.any(
+    fun(x: Person) = x.host == host && equal(x.origin, origin),
+);
+
+/** Saves one app's settings in place of its old ones. */
+public fun with_person(p: People, x: Person): People {
+    let mut apps = forget_person(p, x.host, x.origin).apps;
+    apps.push(x);
+    People { apps: apps, ..p }
+}
+
+/**
+ * Removes one app's sign-in settings and names. Forget also removes its
+ * other settings and keeps where its next key starts: that's
+ * `account.forget_app`.
+ */
+public fun forget_person(p: People, host: string, origin: u8[]): People = People {
+    apps: p.apps.filter(fun(x: Person) = !(x.host == host && equal(x.origin, origin))),
+    ..p,
+};
+
+/**
+ * Returns the name an app may show, first and last: the app's own where
+ * set, else the one for every app, and "" where neither is.
+ */
+public fun name_in(p: People, host: string, origin: u8[]): (string, string) {
+    let x = person(p, host, origin);
+    (if x.first != "" { x.first } else { p.first }, if x.last != "" { x.last } else { p.last })
+}
+
+/**
+ * Returns the setting you chose for an app's permission, or its default.
+ *
+ * @param app the app's key (`access.key_of`)
+ */
+public fun setting_of(p: People, app: string, permission: Permission): Setting {
+    for g of p.grants {
+        if g.app == app && g.permission == name_of(permission) {
+            return g.setting;
+        }
+    }
+    default_of(permission)
+}
+
+/** Sets an app's permission. A setting back at its default isn't kept. */
+public fun with_setting(p: People, app: string, permission: Permission, s: Setting): People {
+    let name = name_of(permission);
+    let mut kept = p.grants.filter(fun(g: Grant) = !(g.app == app && g.permission == name));
+    if s != default_of(permission) {
+        kept.push(Grant { app: app, permission: name, setting: s });
+    }
+    People { grants: kept, ..p }
+}
+
+/** Returns an app's look switches: Use my colours, then Use my text size. */
+public fun looks_of(p: People, app: string): (bool, bool) {
+    for l of p.looks {
+        if l.app == app {
+            return (l.colours, l.text_size);
+        }
+    }
+    (false, false)
+}
+
+/** Sets an app's look switches. Both off isn't kept. */
+public fun with_looks(p: People, app: string, colours: bool, text_size: bool): People {
+    let mut kept = p.looks.filter(fun(l: OwnLooks) = l.app != app);
+    if colours || text_size {
+        kept.push(OwnLooks { app: app, colours: colours, text_size: text_size });
+    }
+    People { looks: kept, ..p }
+}
+
+/**
+ * Returns the key a signed app's permission settings, looks and "Show in
+ * Recent" are kept under: its host and first key, so apps sharing an
+ * address keep their own. An unsigned app's key is where it came from.
+ */
+public fun app_key(host: string, origin: u8[]): string = "{host}#{hex(origin)}";
+
+/** Removes an app's permission settings, look switches and "Show in Recent", as Forget does. */
+public fun forget_settings(p: People, app: string): People = People {
+    grants: p.grants.filter(fun(g: Grant) = g.app != app),
+    looks: p.looks.filter(fun(l: OwnLooks) = l.app != app),
+    unlisted: p.unlisted.filter(fun(a: string) = a != app),
+    ..p,
+};
+
+/** Says whether an app's places go into Recent: yes unless its "Show in Recent" is off. */
+public fun shows_in_recent(p: People, app: string): bool = !p.unlisted.any(
+    fun(a: string) = a == app,
+);
+
+/** Turns an app's "Show in Recent" on or off. */
+public fun with_shown_in_recent(p: People, app: string, on: bool): People {
+    let rest = p.unlisted.filter(fun(a: string) = a != app);
+    People { unlisted: if on { rest } else { rest + [app] }, ..p }
+}

@@ -1,0 +1,424 @@
+/**
+ * Which requests an app may make, with no I/O. A request may go only to
+ * the app's own host or a server it declared, and never to one the person
+ * switched off. Another machine is reached by name, never by IP address,
+ * and over HTTPS only. This machine is reached only by apps that came from
+ * it. The method, headers and body size are checked too. Once a name is
+ * looked up, every address it points to must be public: never this
+ * computer or the local network.
+ *
+ * Doesn't send anything or look names up: that's `net.dialing`. Which
+ * servers an app's `Allowed` holds is decided by `net.requests`.
+ */
+import net.address { parse, shown, site_url, find };
+import guest.limits { MAX_BODY_UP };
+
+/** One request an app asks for. */
+public struct Request {
+    /** GET, POST, PUT, PATCH or DELETE. */
+    public method: string,
+    /** Where it goes: an `https://` URL, or `http://` to this machine. */
+    public url: string,
+    /** Its own headers, name and value. */
+    public headers: (string, string)[],
+    /** The body, at most `MAX_BODY_UP` bytes. */
+    public body: u8[],
+} with Eq
+
+/** What one app may reach. */
+public struct Allowed {
+    /** Its own host, as addresses show it (`counter.dafifi.net`, `localhost:8000`); none for a bare file. */
+    public own: Option<string>,
+    /** The servers it may reach besides its own host, as addresses show them. */
+    public servers: string[],
+    /** What the person switched off for it. */
+    public off: string[],
+    /** Whether the app itself came from this machine (a local file or address). */
+    public local: bool,
+}
+
+/** Why a request wasn't sent. */
+public enum NetworkError {
+    /** Neither its own host nor one of its servers. */
+    NotListed(string),
+    /** Switched off on the Access page. */
+    Off(string),
+    /** An app that didn't come from this machine asking for it. */
+    Local,
+    /** Plain HTTP to another computer. */
+    NotHttps,
+    /** Another machine's IP address instead of its name. */
+    IpAddress,
+    /** Not an `http://` or `https://` URL, or one that doesn't parse. */
+    BadUrl,
+    /** A method other than the five. */
+    BadMethod(string),
+    /** A header it can't set, or one whose name or value is malformed. */
+    BadHeader(string),
+    /** A body over `MAX_BODY_UP`. */
+    TooLarge,
+    /** Too many in flight for this app. */
+    TooMany,
+    /** The name points to this computer, the local network or another address that isn't public. */
+    PointsLocal(string),
+    /** The name has no address. */
+    NoAddress(string),
+    /** The name couldn't be looked up: the name, the resolver's reason. */
+    Lookup(string, string),
+} with Eq
+
+/** What came back for one request, answered to the app. */
+public enum Reply {
+    /** The server's answer: status, headers (names in lower case), body. */
+    Got(i64, Map<string, string>, u8[]),
+    /** It wasn't sent, or didn't come back: the sentence the app gets. */
+    Failed(string),
+} with Eq
+
+/**
+ * Checks a server a manifest declares: a host name with at least one dot,
+ * or a local development host (`localhost`, `127.0.0.1`, `[::1]`), either
+ * with an optional port; never another machine's IP address.
+ *
+ * @returns `Ok`, or a sentence saying why not
+ */
+fun check_server(name: string): Result<(), string> = match parse("https://{name}") {
+    .Ok(a) if shown(a) == name || "{shown(a)}:443" == name => Ok(()),
+    _ => Err("\"{name}\" isn't a server name (like api.example.com)"),
+};
+
+/**
+ * Checks one request against what the app may reach.
+ *
+ * @returns the request to send, its URL rebuilt from the checked server,
+ *     path and query, leaving off any `#` part; `Err(BadMethod)`,
+ *     `Err(BadUrl)` (also for a path or query with characters a URL can't
+ *     hold), `Err(NotHttps)`,
+ *     `Err(IpAddress)`, `Err(Local)`, `Err(NotListed)`, `Err(Off)`,
+ *     `Err(BadHeader)` or `Err(TooLarge)`, checked in that order
+ */
+public fun check_request(r: Request, a: Allowed): Result<Request, NetworkError> {
+    let methods = ["GET", "POST", "PUT", "PATCH", "DELETE"];
+    if !methods.any(fun(m: string) = m == r.method) {
+        return Err(NetworkError.BadMethod(r.method));
+    }
+    if !(r.url.starts_with("https://") || r.url.starts_with("http://")) {
+        return Err(NetworkError.BadUrl);
+    }
+    // A server never sees what follows `#`, so it isn't sent.
+    let hash = find(r.url, "#");
+    let url = if hash < 0 { r.url } else { r.url.slice(0, hash) };
+    let scheme = if url.starts_with("https://") { "https" } else { "http" };
+    let rest = url.slice(scheme.len + 3, url.len);
+    // Only the server is parsed as an address: the path and query are the
+    // server's own, not a link's version and fields.
+    let end = first_of(rest, ["/", "?"]);
+    let server = if end < 0 { rest } else { rest.slice(0, end) };
+    let tail = if end < 0 { "" } else { rest.slice(end, rest.len) };
+    let target = if tail.starts_with("/") { tail } else { "/{tail}" };
+    // The path and query go into the request as written, so they may hold
+    // only what a URL allows: nothing that could end the request line.
+    if !url_text(target) {
+        return Err(NetworkError.BadUrl);
+    }
+    let at = match parse("{scheme}://{server}") {
+        .Ok(at) => at,
+        .Err(.NotSecure(_)) => {
+            return Err(NetworkError.NotHttps);
+        }
+        .Err(.IpAddress(_)) => {
+            return Err(NetworkError.IpAddress);
+        }
+        .Err(_) => {
+            return Err(NetworkError.BadUrl);
+        }
+    };
+    // This computer is reachable only by apps that came from it.
+    if !at.remote && !a.local {
+        return Err(NetworkError.Local);
+    }
+    let host = shown(at);
+    let listed = a.own == Some(host) || a.servers.any(fun(s: string) = s == host);
+    if !listed {
+        return Err(NetworkError.NotListed(host));
+    }
+    if a.off.any(fun(s: string) = s == host) {
+        return Err(NetworkError.Off(host));
+    }
+    for (name, value) of r.headers {
+        if !token(name) || forbidden(name) || !clean(value) {
+            return Err(NetworkError.BadHeader(name));
+        }
+    }
+    if r.body.len > MAX_BODY_UP {
+        return Err(NetworkError.TooLarge);
+    }
+    // The URL is rebuilt from what was checked, so nothing unchecked rides along.
+    Ok(Request { url: site_url(at, target), ..r })
+}
+
+/** The offset of the first of `needles` in `s`, or -1 when none is there. */
+fun first_of(s: string, needles: string[]): i64 {
+    let mut first = -1;
+    for n of needles {
+        let i = find(s, n);
+        if i >= 0 && (first < 0 || i < first) {
+            first = i;
+        }
+    }
+    first
+}
+
+/**
+ * Says whether `s` holds only what a URL's path and query may: ASCII
+ * letters and digits, `-._~!$&'()*+,;=:@/?`, and `%` followed by two hex
+ * digits.
+ */
+fun url_text(s: string): bool {
+    // How many hex digits the last `%` still needs.
+    let mut hex = 0;
+    for c of s.chars() {
+        let ascii = (c as u32) < 128;
+        if hex > 0 {
+            if !(ascii && "0123456789abcdefABCDEF".contains("{c}")) {
+                return false;
+            }
+            hex -= 1;
+        } else if "{c}" == "%" {
+            hex = 2;
+        } else if !(ascii && (c.is_alphabetic() || c.is_digit()) || "-._~!$&'()*+,;=:@/?".contains(
+            "{c}",
+        )) {
+            return false;
+        }
+    }
+    hex == 0
+}
+
+/** Returns a plain sentence for a refused request, naming the app. */
+public fun reason(e: NetworkError, app: string): string = match e {
+    .NotListed(h) => "{h} isn't one of {app}'s servers",
+    .Off(h) => "You turned off {h} for {app}",
+    .Local => "Apps from the internet can't reach this computer",
+    .NotHttps => "Requests to other computers use HTTPS",
+    .IpAddress => "Requests go to a server's name, not its IP address",
+    .BadUrl => "That isn't a web address",
+    .BadMethod(m) => "Requests can't use {m}",
+    .BadHeader(h) => "Requests can't set {h}",
+    .TooLarge => "A request's body is at most 1 MB",
+    .TooMany => "Too many requests at once; try again",
+    .PointsLocal(h) => "{h} points to this computer or your local network, so Rapidkoi won't connect to it",
+    .NoAddress(h) => "{h} has no address",
+    .Lookup(h, why) => "Couldn't look up {h}: {why}",
+};
+
+/**
+ * Checks every address a name points to. All must be public, or the name
+ * is refused whole: a public name that also points inside the local
+ * network is a sign of someone using it to reach what they shouldn't.
+ *
+ * @param host the name, as messages show it
+ * @returns the addresses to try, in order; `Err(NoAddress)` when there are
+ *     none, `Err(PointsLocal)` when any isn't public
+ */
+fun check_addresses(host: string, addresses: string[]): Result<string[], NetworkError> {
+    if addresses.len == 0 {
+        return Err(NetworkError.NoAddress(host));
+    }
+    if addresses.any(local_address) {
+        return Err(NetworkError.PointsLocal(host));
+    }
+    Ok(addresses)
+}
+
+/**
+ * Says whether an address is on this computer or the local network, or
+ * otherwise not a public one: loopback, unspecified, private, link-local,
+ * shared ISP space, multicast, broadcast, documentation and reserved
+ * ranges, IPv6's own, IPv4 inside IPv6 judged as IPv4, and all of 6to4 and
+ * Teredo. Text that isn't
+ * an address counts as local, so it's refused rather than guessed.
+ */
+fun local_address(ip: string): bool {
+    if let .Some(v) = ipv4(ip) {
+        return local_v4(v);
+    }
+    // A zone (`fe80::1%eth0`) only follows a link-local address, so the
+    // address before it is enough to judge.
+    let bare = ip.split("%")[0];
+    match ipv6(bare) {
+        .Some(g) => local_v6(g),
+        .None => true,
+    }
+}
+
+/** Says whether an IPv4 address, as a 32-bit number, is in a range that isn't public. */
+fun local_v4(v: i64): bool {
+    // Each range is its first address and its prefix length.
+    let ranges = [
+        (0x00000000, 8), // this network
+        (0x0a000000, 8), // private
+        (0x64400000, 10), // shared ISP space (CGNAT)
+        (0x7f000000, 8), // this computer
+        (0xa9fe0000, 16), // link-local, cloud metadata
+        (0xac100000, 12), // private
+        (0xc0000000, 24), // IETF protocol assignments
+        (0xc0000200, 24), // documentation
+        (0xc0a80000, 16), // private
+        (0xc6120000, 15), // benchmarking
+        (0xc6336400, 24), // documentation
+        (0xcb007100, 24), // documentation
+        (0xe0000000, 4), // multicast
+        (0xf0000000, 4), // reserved, broadcast
+    ];
+    ranges.any(fun(r: (i64, i64)) = v >> 32 - r.1 == r.0 >> 32 - r.1)
+}
+
+/** Says whether an IPv6 address, as its eight 16-bit groups, is in a range that isn't public. */
+fun local_v6(g: i64[]): bool {
+    let zeros = fun(n: i64) = range(0, n).all(fun(i: i64) = g[i] == 0);
+    let v4 = g[6] << 16 | g[7];
+    // IPv4 inside IPv6: mapped (::ffff:a.b.c.d), compatible (::a.b.c.d, which
+    // includes :: and ::1), and NAT64 (64:ff9b::a.b.c.d).
+    if zeros(5) && g[5] == 0xffff || zeros(6) {
+        return local_v4(v4);
+    }
+    if g[0] == 0x64 && g[1] == 0xff9b && range(2, 6).all(fun(i: i64) = g[i] == 0) {
+        return local_v4(v4);
+    }
+    g[0] & 0xfe00 == 0xfc00 // unique local
+        || g[0] & 0xffc0 == 0xfe80 // link-local
+        || g[0] & 0xffc0 == 0xfec0 // site-local (deprecated)
+        || g[0] & 0xff00 == 0xff00 // multicast
+        || g[0] == 0x2001 && g[1] == 0x0db8 // documentation
+        // 6to4 and Teredo carry an IPv4 address inside and are all but
+        // unused, so they're refused whatever they carry.
+        || g[0] == 0x2002 // 6to4
+        || g[0] == 0x2001 && g[1] == 0 // Teredo
+}
+
+/** Dotted IPv4 text as a 32-bit number: four decimal parts of 0 to 255. */
+fun ipv4(s: string): Option<i64> {
+    let parts = s.split(".");
+    if parts.len != 4 {
+        return None;
+    }
+    let mut v = 0;
+    for p of parts {
+        if p.len == 0 || p.len > 3 || !p.chars().all(fun(c: char) = c.is_digit()) {
+            return None;
+        }
+        let n = parse_i64(p)?;
+        if n > 255 {
+            return None;
+        }
+        v = v << 8 | n;
+    }
+    Some(v)
+}
+
+/** IPv6 text as eight 16-bit groups: `::` once at most, an IPv4 tail allowed. */
+fun ipv6(s: string): Option<i64[]> {
+    let halves = s.split("::");
+    if halves.len > 2 {
+        return None;
+    }
+    let head = groups(halves[0], halves.len == 1)?;
+    let tail = if halves.len == 2 { groups(halves[1], true)? } else { [] };
+    let missing = 8 - head.len - tail.len;
+    // Without `::` all eight are written; with it, it stands for at least one.
+    if halves.len == 1 && missing != 0 || halves.len == 2 && missing < 1 {
+        return None;
+    }
+    let mut out = head;
+    for _ in 0..missing {
+        out.push(0);
+    }
+    for x of tail {
+        out.push(x);
+    }
+    Some(out)
+}
+
+/** One side of `::`: hex groups, the last of which may be dotted IPv4 when `last` is. */
+fun groups(s: string, last: bool): Option<i64[]> {
+    let mut out: i64[] = [];
+    if s.len == 0 {
+        return Some(out);
+    }
+    let parts = s.split(":");
+    for i in 0..parts.len {
+        let p = parts[i];
+        if last && i == parts.len - 1 && p.contains(".") {
+            let v = ipv4(p)?;
+            out.push(v >> 16);
+            out.push(v & 0xffff);
+        } else {
+            out.push(hex16(p)?);
+        }
+    }
+    Some(out)
+}
+
+/** One to four hex digits. */
+fun hex16(p: string): Option<i64> {
+    if p.len == 0 || p.len > 4 {
+        return None;
+    }
+    let mut v = 0;
+    for c of p.chars() {
+        let n = c as i64;
+        // The ASCII codes of 0-9, a-f and A-F.
+        let d = if n >= 48 && n <= 57 {
+            n - 48
+        } else if n >= 97 && n <= 102 {
+            n - 87
+        } else if n >= 65 && n <= 70 {
+            n - 55
+        } else {
+            return None;
+        };
+        v = v * 16 + d;
+    }
+    Some(v)
+}
+
+/** Headers only Rapidkoi sets: the connection's own, and cookies (there's no cookie jar). */
+fun forbidden(name: string): bool {
+    let n = lower(name);
+    n == "host" || n == "cookie" || n == "content-length" || n == "connection" || n == "transfer-encoding" || n == "upgrade"
+}
+
+/** Says whether text is an HTTP token: ASCII letters, digits and !#$%&'*+-.^_`|~. */
+fun token(s: string): bool {
+    if s.len == 0 {
+        return false;
+    }
+    for c of s.chars() {
+        let ok = c.is_alphabetic() && (c as u32) < 128 || c.is_digit() || "!#$%&'*+-.^_`|~".contains(
+            "{c}",
+        );
+        if !ok {
+            return false;
+        }
+    }
+    true
+}
+
+/** Says whether text has no control characters, so no line break can smuggle in a second header. */
+fun clean(s: string): bool {
+    for c of s.chars() {
+        if (c as u32) < 32 || c as u32 == 127 {
+            return false;
+        }
+    }
+    true
+}
+
+fun lower(s: string): string {
+    let mut out = "";
+    for c of s.chars() {
+        out = out + "{c.to_lower()}";
+    }
+    out
+}
