@@ -17,7 +17,7 @@ import rapidkoi.guest.events { Happened, event_for };
 import kivuli { Cmd };
 import kivuli.testing { texts, type_into };
 import wasmtime { Engine, Module };
-import support { t, fixed, echo, event_in, crashing, titled_tree, result_of, kv, said };
+import support { t, fixed, echo, event_in, crashing, titled_tree, result_of, kv, said, stand_in };
 
 fun app(engine: Engine, name: string, wat: string): AppPage = open_module(
     name,
@@ -35,7 +35,7 @@ fun added(): u8[] = event_for(Happened.Message(t("add"), None));
 /** A window with two echo apps, tabs 0 and 1, tab 0 current. */
 fun two(): Model {
     let engine = Engine.new();
-    with_pages(engine, [app(engine, "a", echo()), app(engine, "b", echo())])
+    with_pages(stand_in(), engine, [app(engine, "a", echo()), app(engine, "b", echo())])
 }
 
 fun step(m: Model, msg: Msg): Model {
@@ -55,15 +55,15 @@ fun page(m: Model, id: i64): AppPage {
 fun add(id: i64): Msg = Msg.Tab(id, render.Msg.Event(t("add"), None));
 
 fun on_home(m: Model): bool = match page_of(m) {
-    Home => true,
-    App(_) => false,
+    .Home => true,
+    .App(_) => false,
 };
 
 fun shows(m: Model, s: string): bool = texts(view(m)).any(fun(x: string) = x == s);
 
 @test
 fun booting_without_an_app_shows_one_empty_tab() {
-    let (m, _) = start(["./main"], None);
+    let (m, _) = start(["./main"], stand_in(), None);
     // The window always has a tab: an empty one to start.
     assert_eq((m.tabs.len, m.blanks.len), (0, 1));
     assert(on_home(m));
@@ -72,7 +72,7 @@ fun booting_without_an_app_shows_one_empty_tab() {
 
 @test
 fun booting_a_bad_file_shows_why_in_its_tab() {
-    let (m, _) = start(["./main", "lugha.toml"], None);
+    let (m, _) = start(["./main", "lugha.toml"], stand_in(), None);
     assert_eq(m.tabs.len, 1);
     assert_eq(
         texts(view(m)).any(fun(s: string) = s.starts_with("This file isn't a WebAssembly app")),
@@ -90,7 +90,7 @@ fun an_event_reaches_only_its_tab() {
 @test
 fun a_crash_stays_in_its_tab_and_restart_brings_it_back() {
     let engine = Engine.new();
-    let m = with_pages(engine, [app(engine, "bad", crashing()), app(engine, "good", echo())]);
+    let m = with_pages(stand_in(), engine, [app(engine, "bad", crashing()), app(engine, "good", echo())]);
     let crashed = step(m, add(0));
     assert_eq(ev(page(crashed, 0)), None);
     assert_eq(ev(page(crashed, 1)), Some([]));
@@ -146,7 +146,7 @@ fun closing_tabs_picks_a_neighbour_then_home() {
 
 @test
 fun the_address_box() {
-    let (m, _) = start(["./main"], None);
+    let (m, _) = start(["./main"], stand_in(), None);
     let typed = step(m, type_into(view(m), "address", "rapidkoi://10.0.0.7").unwrap());
     assert_eq(said(step(typed, Msg.Go)), Some("Open apps by their host name, not an IP address"));
     assert_eq(
@@ -198,7 +198,7 @@ fun the_info_panel_opens_and_closes() {
 @test
 fun window_titles() {
     let engine = Engine.new();
-    let titled = with_pages(engine, [
+    let titled = with_pages(stand_in(), engine, [
         app(engine, "counter", fixed(kv([]), titled_tree("0", "Counter"), result_of(kv([])))),
     ]);
     assert_eq(title_of(titled), "Rapidkoi — Counter");
@@ -267,8 +267,8 @@ fun reload_keeps_the_window_running_when_the_file_is_gone() {
 
 /** Every `Cmd.scroll_to` in `c`, batches opened. */
 fun scrolls(c: Cmd<Msg>): string[] = match c {
-    ScrollTo(name) => [name],
-    Batch(cs) => {
+    .ScrollTo(name) => [name],
+    .Batch(cs) => {
         let mut all: string[] = [];
         for inner of cs {
             for n of scrolls(inner) {
@@ -357,7 +357,7 @@ fun reading(declared: string[]): Model {
         }),
         ..p,
     };
-    with_pages(engine, [declared, app(engine, "b", echo())])
+    with_pages(stand_in(), engine, [declared, app(engine, "b", echo())])
 }
 
 @test
@@ -409,6 +409,6 @@ fun closing_the_card_never_reopens_it() {
 @test
 fun a_fresh_start_knows_the_time() {
     // A place recorded before the first tick must have a real time, not 1970.
-    let (m, _) = start(["./main"], None);
+    let (m, _) = start(["./main"], stand_in(), None);
     assert_eq(m.now > 1_700_000_000_000, true);
 }

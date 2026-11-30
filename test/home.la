@@ -24,7 +24,7 @@ import rapidkoi.window.actions { Msg };
 import rapidkoi.window.tabs { AppPage, Pin, open_module };
 import wasmtime { Engine, Module };
 import cbor { Value };
-import support { t, kv, echo };
+import support { t, kv, echo, stand_in };
 
 fun app(engine: Engine, name: string): AppPage = open_module(
     name,
@@ -60,7 +60,7 @@ fun pins_are_listed_in_order_without_paths() {
             pin("Quote", "rapidkoi://quote.dafifi.net", Some([1, 2])),
             pin("Counter", "/home/amina/counter.rkb", None),
         ],
-        ..with_pages(Engine.new(), []),
+        ..with_pages(stand_in(), Engine.new(), []),
     };
     assert_eq(
         pins_of(m),
@@ -74,7 +74,7 @@ fun pins_are_listed_in_order_without_paths() {
             kv([("name", t("Counter")), ("place", t("counter.rkb")), ("icon", t("icon:counter.rkb"))]),
         ]),
     );
-    assert_eq(pins_of(with_pages(Engine.new(), [])), Value.Array([]));
+    assert_eq(pins_of(with_pages(stand_in(), Engine.new(), [])), Value.Array([]));
 }
 
 @test
@@ -83,7 +83,7 @@ fun at_most_64_pins_are_listed() {
     for i of range(0, 70) {
         many.push(pin("p{i}", "p{i}.wasm", None));
     }
-    let listed = pins_of(Model { pinned: many, ..with_pages(Engine.new(), []) });
+    let listed = pins_of(Model { pinned: many, ..with_pages(stand_in(), Engine.new(), []) });
     assert_eq(listed.as_array().map(fun(xs: Value[]) = xs.len), Some(64));
 }
 
@@ -91,7 +91,7 @@ fun at_most_64_pins_are_listed() {
 fun left_off_and_continue_answer_from_the_newest_place() {
     // Left off and Continue still answer, now from your recent places.
     let engine = Engine.new();
-    let m = step(with_pages(engine, [app(engine, "notes")]), Msg.NewTab);
+    let m = step(with_pages(stand_in(), engine, [app(engine, "notes")]), Msg.NewTab);
     let notes = kv([
         ("name", t("notes")),
         ("place", t("notes.wasm")),
@@ -110,7 +110,7 @@ fun recent_answers_newest_first_and_opens_a_place() {
     // never its path on disk.
     let engine = Engine.new();
     let m = step(
-        step(with_pages(engine, [app(engine, "notes"), app(engine, "quote")]), Msg.Select(1)),
+        step(with_pages(stand_in(), engine, [app(engine, "notes"), app(engine, "quote")]), Msg.Select(1)),
         Msg.CloseTab(1),
     );
     assert_eq(
@@ -142,12 +142,12 @@ fun recent_answers_newest_first_and_opens_a_place() {
     );
     assert_eq(recent_msg(m, 1), Some(Msg.OpenPlace("apps/notes.wasm", None)));
     assert_eq(recent_msg(m, 2), None);
-    assert_eq(recent_of(with_pages(engine, [])), kv([("places", Value.Array([]))]));
+    assert_eq(recent_of(with_pages(stand_in(), engine, [])), kv([("places", Value.Array([]))]));
 }
 
 @test
 fun nothing_left_off_is_null() {
-    let m = with_pages(Engine.new(), []);
+    let m = with_pages(stand_in(), Engine.new(), []);
     assert_eq(left_off_of(m), Value.Null);
     assert_eq(continue_msg(m), None);
 }
@@ -156,7 +156,7 @@ fun nothing_left_off_is_null() {
 fun open_pin_is_checked_against_the_pins_now() {
     let m = Model {
         pinned: [pin("Quote", "rapidkoi://quote.dafifi.net", None)],
-        ..with_pages(Engine.new(), []),
+        ..with_pages(stand_in(), Engine.new(), []),
     };
     assert_eq(pin_msg(m, 0), Some(Msg.OpenPinned("rapidkoi://quote.dafifi.net", None)));
     assert_eq(pin_msg(m, 1), None);
@@ -190,7 +190,7 @@ fun the_last_session_is_its_size_and_its_apps() {
             ],
             current: None,
         }),
-        ..with_pages(Engine.new(), []),
+        ..with_pages(stand_in(), Engine.new(), []),
     };
     assert_eq(
         session_of(m),
@@ -206,14 +206,14 @@ fun the_last_session_is_its_size_and_its_apps() {
             ),
         ]),
     );
-    assert_eq(session_of(with_pages(Engine.new(), [])), Value.Null);
+    assert_eq(session_of(with_pages(stand_in(), Engine.new(), [])), Value.Null);
 }
 
 @test
 fun the_session_saved_keeps_each_app_s_name_and_icon_once() {
     let engine = Engine.new();
     let notes = AppPage { icon: Some([1, 2]), ..app(engine, "notes") };
-    let m = with_pages(engine, [notes, app(engine, "quote"), notes]);
+    let m = with_pages(stand_in(), engine, [notes, app(engine, "quote"), notes]);
     assert_eq(open_of(m).apps, [
         Face { path: "apps/notes.wasm", name: "notes", icon: Some([1, 2]), colour: None },
         Face { path: "apps/quote.wasm", name: "quote", icon: None, colour: None },
@@ -250,10 +250,10 @@ fun recent_lists_each_app_once_by_its_newest_place() {
             ],
             apps: [],
         },
-        ..with_pages(Engine.new(), []),
+        ..with_pages(stand_in(), Engine.new(), []),
     };
     let listed = match recent_of(m).get("places") {
-        Some(Array(xs)) => xs.map(
+        .Some(.Array(xs)) => xs.map(
             fun(x: Value) = x.get("address").and_then(fun(a: Value) = a.as_text()).unwrap_or(""),
         ),
         _ => [],
@@ -279,10 +279,10 @@ fun a_place_carries_its_app_s_primary_colour() {
             places: [p],
             apps: [Face { path: "notes.wasm", name: "Notes", icon: None, colour: Some("#14b8a6") }],
         },
-        ..with_pages(Engine.new(), []),
+        ..with_pages(stand_in(), Engine.new(), []),
     };
     let colour = match recent_of(m).get("places") {
-        Some(Array(xs)) => xs[0].get("colors").and_then(fun(c: Value) = c.get("primary")),
+        .Some(.Array(xs)) => xs[0].get("colors").and_then(fun(c: Value) = c.get("primary")),
         _ => None,
     };
     assert_eq(colour, Some(t("#14b8a6")));
@@ -299,9 +299,9 @@ fun a_built_in_app_s_place_shows_no_address() {
         title: None,
         seen: 1,
     };
-    let m = Model { recent: Recent { places: [p], apps: [] }, ..with_pages(Engine.new(), []) };
+    let m = Model { recent: Recent { places: [p], apps: [] }, ..with_pages(stand_in(), Engine.new(), []) };
     let address = match recent_of(m).get("places") {
-        Some(Array(xs)) => xs[0].get("address"),
+        .Some(.Array(xs)) => xs[0].get("address"),
         _ => None,
     };
     assert_eq(address, Some(t("")));
@@ -324,7 +324,7 @@ fun a_notification_is_answered_with_its_app_s_name_and_icon_never_its_path() {
     let face = Face { path: note.path, name: "Counter", icon: None, colour: None };
     let m = Model {
         notifications: add(no_notifications(), note, face, 7),
-        ..with_pages(Engine.new(), []),
+        ..with_pages(stand_in(), Engine.new(), []),
     };
     assert_eq(
         notifications_of(m),
@@ -355,7 +355,7 @@ fun all_apps_is_never_in_the_session_saved() {
     // Restore never brings it back.
     let engine = Engine.new();
     let all = AppPage { path: "builtin:allapps", ..app(engine, "All apps") };
-    let m = with_pages(engine, [app(engine, "notes"), all]);
+    let m = with_pages(stand_in(), engine, [app(engine, "notes"), all]);
     let saved = open_of(m);
     assert_eq(saved.tabs.map(fun(t: OpenTab) = t.path), ["apps/notes.wasm"]);
     assert_eq(saved.apps.map(fun(f: Face) = f.path), ["apps/notes.wasm"]);

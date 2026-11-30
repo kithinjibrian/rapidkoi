@@ -35,7 +35,7 @@ import cbor { Value, Entry, encode, decode, Limits };
 import std.crypto { ed25519_verify };
 import std.fs;
 import wasmtime { Engine, Module };
-import support { echo_init, echo_opening, event_in, t, kv, leaf, fixed, counter_tree, result_of };
+import support { echo_init, echo_opening, event_in, t, kv, leaf, fixed, counter_tree, result_of, stand_in };
 import kivuli.testing { texts };
 
 const HOST: string = "notes.acme.com";
@@ -94,7 +94,7 @@ fun page(wanted: Value[], signed: bool): AppPage {
 /** A window on `s` showing `p`, its effects answered. */
 fun answered(s: Store, p: AppPage): Model {
     let engine = Engine.new();
-    answer_all(restore(with_pages(engine, [p]), s)).0
+    answer_all(restore(with_pages(stand_in(), engine, [p]), s)).0
 }
 
 /** The answer the echo page got last: the event its state holds. */
@@ -151,7 +151,7 @@ fun sign_in_off_gets_nothing_and_a_forgotten_app_gets_a_newer_key() {
     let s = folder("choices");
     let engine = Engine.new();
     let base = restore(
-        with_pages(engine, [page([kv([("kind", t("identity")), ("msg", t("me"))])], true)]),
+        with_pages(stand_in(), engine, [page([kv([("kind", t("identity")), ("msg", t("me"))])], true)]),
         s,
     );
     let out = Model {
@@ -163,7 +163,7 @@ fun sign_in_off_gets_nothing_and_a_forgotten_app_gets_a_newer_key() {
     };
     assert_eq(got(answer_all(out).0), answer(t("me"), Value.Null));
     let again = restore(
-        with_pages(engine, [page([kv([("kind", t("identity")), ("msg", t("me"))])], true)]),
+        with_pages(stand_in(), engine, [page([kv([("kind", t("identity")), ("msg", t("me"))])], true)]),
         s,
     );
     // Generation 2 from an older file, then forgotten: reopened, it's at 3.
@@ -211,7 +211,7 @@ fun greeting(): AppPage {
 @test
 fun an_app_shows_your_name_without_knowing_it() {
     let engine = Engine.new();
-    let m = with_pages(engine, [greeting()]);
+    let m = with_pages(stand_in(), engine, [greeting()]);
     let named = Model { people: People { first: "Brian", last: "Kithinji", ..m.people }, ..m };
     assert_eq(texts(view(named)).any(fun(x: string) = x == "Hello, Brian Kithinji!"), true);
     // With no name set, the parts are left empty.
@@ -253,7 +253,7 @@ fun a_resumed_app_asks_again_when_opened() {
     // An app resumed from saved state skips init, but `on_open` still runs, so it asks there.
     let (resumed, _) = with_saved(p, encode(kv([])), 1);
     assert_eq(resumed.asks.len, 1);
-    let m = answer_all(restore(with_pages(engine, [resumed]), s)).0;
+    let m = answer_all(restore(with_pages(stand_in(), engine, [resumed]), s)).0;
     let pk = public_key(master(s).unwrap(), HOST, [3; 32], 0).unwrap();
     assert_eq(got(m), answer(t("me"), Value.Bytes(pk)));
     clean(s.dir);
@@ -287,18 +287,18 @@ fun holding(kind: string, extra: (string, Value)[], declared: string[]): AppPage
 /** A window with your pins showing `p`, its effects answered: the model and the commands. */
 fun asked(p: AppPage): (Model, Cmd<Msg>) = answer_all(Model {
     pinned: [Pin { name: "Quote", path: "rapidkoi://quote.dafifi.net", icon: None, origin: None }],
-    ..with_pages(Engine.new(), [p]),
+    ..with_pages(stand_in(), Engine.new(), [p]),
 });
 
 fun stopped_why(m: Model): string = match m.tabs[0].page.screen {
-    Stopped(why, _) => why,
+    .Stopped(why, _) => why,
     _ => "running",
 };
 
 /** Every message a command sends after a delay. */
 fun later(c: Cmd<Msg>): Msg[] = match c {
-    After(_, msg) => [msg],
-    Batch(cs) => {
+    .After(_, msg) => [msg],
+    .Batch(cs) => {
         let mut all: Msg[] = [];
         for inner of cs {
             for msg of later(inner) {
@@ -351,7 +351,7 @@ fun open_pin_and_continue_open_through_the_window() {
 fun set(p: AppPage, permission: Permission, s: Setting): (Model, Cmd<Msg>) = answer_all(Model {
     pinned: [Pin { name: "Quote", path: "rapidkoi://quote.dafifi.net", icon: None, origin: None }],
     people: with_setting(nobody(), key_of(p), permission, s),
-    ..with_pages(Engine.new(), [p]),
+    ..with_pages(stand_in(), Engine.new(), [p]),
 });
 
 @test
@@ -422,7 +422,7 @@ fun an_approval_waits_while_a_card_is_open() {
         ],
         people: with_setting(nobody(), key_of(p), Permission.ReadPins, Setting.Ask),
         panel: Some(PanelPage.Permissions),
-        ..with_pages(Engine.new(), [p]),
+        ..with_pages(stand_in(), Engine.new(), [p]),
     };
     let (open, _) = answer_all(m);
     assert_eq((open.approval, open.tabs[0].page.asks.len), (None, 1));
@@ -442,7 +442,7 @@ fun the_new_tab_reads_and_restores_the_last_session() {
     };
     let (m, _) = answer_all(Model {
         previous: Some(o),
-        ..with_pages(Engine.new(), [holding("session", [], ["restore_session"])]),
+        ..with_pages(stand_in(), Engine.new(), [holding("session", [], ["restore_session"])]),
     });
     assert_eq(got(m), answer(t("got"), session_of(m)));
     let (_, c) = asked(holding("restore_session", [], ["restore_session"]));

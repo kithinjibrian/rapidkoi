@@ -1,0 +1,64 @@
+// Folders and files by the paths the person names: split, opened, made,
+// read and written, all inside each test's own folder.
+import rapidkoi.data.folders {
+    split_path,
+    open_making,
+    place_of,
+    read_path,
+    write_path,
+    exists_path,
+    is_file,
+};
+import support { TestFs };
+
+@test
+fun a_path_splits_into_its_folder_and_name() {
+    assert_eq(split_path("/home/me/app.rkb"), ("/home/me", "app.rkb"));
+    assert_eq(split_path("/app.rkb"), ("/", "app.rkb"));
+    assert_eq(split_path("app.rkb"), (".", "app.rkb"));
+    assert_eq(split_path("builds/app.rkb"), ("builds", "app.rkb"));
+}
+
+@test
+fun a_folder_is_opened_or_made_with_the_ones_on_the_way(dir: Dir) {
+    let at = dir.path().unwrap();
+    let fs = TestFs { root: dir };
+    let (made, was_made) = open_making(fs, "{at}/a/b/c").unwrap();
+    assert_eq(was_made, true);
+    made.write_bytes("x", [1]).unwrap();
+    assert_eq(dir.read_bytes("a/b/c/x"), Ok([1]));
+    let (_, again) = open_making(fs, "{at}/a/b/c").unwrap();
+    assert_eq(again, false);
+}
+
+@test
+fun a_folder_that_can_t_be_made_is_an_error(dir: Dir) {
+    let at = dir.path().unwrap();
+    dir.write_bytes("a", [0]).unwrap();
+    assert_eq(open_making(TestFs { root: dir }, "{at}/a/b").is_err(), true);
+    assert_eq(open_making(TestFs { root: dir }, "/").is_err(), true);
+}
+
+@test
+fun files_by_path_are_read_written_and_looked_for(dir: Dir) {
+    let at = dir.path().unwrap();
+    let fs = TestFs { root: dir };
+    dir.make_dirs("sub").unwrap();
+    assert_eq(write_path(fs, "{at}/sub/a.txt", [1, 2]), Ok(()));
+    assert_eq(read_path(fs, "{at}/sub/a.txt"), Ok([1, 2]));
+    // Relative to the working folder, too.
+    assert_eq(read_path(fs, "sub/a.txt"), Ok([1, 2]));
+    assert_eq((exists_path(fs, "{at}/sub/a.txt"), is_file(fs, "{at}/sub/a.txt")), (true, true));
+    assert_eq((exists_path(fs, "{at}/sub"), is_file(fs, "{at}/sub")), (true, false));
+    assert_eq((exists_path(fs, "{at}/none.txt"), is_file(fs, "{at}/none/x")), (false, false));
+}
+
+@test
+fun a_file_in_a_missing_folder_is_an_error(dir: Dir) {
+    let at = dir.path().unwrap();
+    let fs = TestFs { root: dir };
+    assert_eq(read_path(fs, "{at}/none/a.txt").is_err(), true);
+    assert_eq(write_path(fs, "{at}/none/a.txt", [1]).is_err(), true);
+    assert_eq(place_of(fs, "{at}/none/a.txt").is_err(), true);
+    assert_eq(place_of(fs, "{at}/a.txt").map(fun(p: (Dir, string)) = p.1), Ok("a.txt"));
+}

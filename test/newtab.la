@@ -16,7 +16,7 @@ import std.fs;
 import rapidkoi.shell { start, start_with, update };
 import rapidkoi.guest.nodes { Node };
 import rapidkoi.window.recent { Place };
-import support { newtab_stand_in, echo_opening, asking, ask, event_in, holds, png, write_counting };
+import support { newtab_stand_in, echo_opening, asking, ask, event_in, holds, png, write_counting, stand_in };
 import rapidkoi.window.window { Model, with_pages };
 import rapidkoi.ui.layout { view };
 import rapidkoi.window.actions { Msg };
@@ -83,8 +83,8 @@ fun refusal(bytes: u8[], origin: Origin): string = match from_bytes(
     bytes,
     origin,
 ) {
-    Err(r) => why(r),
-    Ok(_) => "ok",
+    .Err(r) => why(r),
+    .Ok(_) => "ok",
 };
 
 @test
@@ -129,8 +129,8 @@ fun from_bytes_refuses_what_isnt_a_bundle() {
 
 /** Whether a decoded tree holds a picture labelled `label`. */
 fun pictured(n: Node, label: string): bool = match n {
-    Pictured(p, _) => p.label == Some(label),
-    Boxed(_, _, _, _, kids) => kids.any(fun(k: Node) = pictured(k, label)),
+    .Pictured(p, _) => p.label == Some(label),
+    .Boxed(_, _, _, _, kids) => kids.any(fun(k: Node) = pictured(k, label)),
     _ => false,
 };
 
@@ -138,7 +138,7 @@ fun pictured(n: Node, label: string): bool = match n {
 fun an_empty_tab_shows_the_wordmark() {
     // The wordmark is a picture (its gradient can't be drawn as text), named for screen readers.
     let shown = match fresh().newtab.map(fun(p: AppPage) = p.screen) {
-        Some(Running(_, _, d)) => pictured(d.root, "Rapidkoi"),
+        .Some(.Running(_, _, d)) => pictured(d.root, "Rapidkoi"),
         _ => false,
     };
     assert(shown);
@@ -157,14 +157,14 @@ fun an_app_tab_doesnt() {
 @test
 fun a_stopped_new_tab_leaves_the_area_empty() {
     let broken = failed_page("newtab", "broken");
-    let m = Model { newtab: Some(broken), ..step(with_pages(Engine.new(), []), Msg.NewTab) };
+    let m = Model { newtab: Some(broken), ..step(with_pages(stand_in(), Engine.new(), []), Msg.NewTab) };
     // Rapidkoi's own page failing isn't the person's to read.
     assert(!shows(m, "broken"));
 }
 
 @test
 fun with_no_new_tab_the_area_is_empty() {
-    let m = step(with_pages(Engine.new(), []), Msg.NewTab);
+    let m = step(with_pages(stand_in(), Engine.new(), []), Msg.NewTab);
     assert(!shows(m, "Rapidkoi"));
 }
 
@@ -197,7 +197,7 @@ fun the_first_screen_already_shows_what_s_remembered() {
     assert_eq(m.newtab.map(fun(p: AppPage) = p.asks.len), Some(0));
     // The answer became its state (the stand-in echoes what it's sent): your pin is in it.
     let answered = match m.newtab.map(fun(p: AppPage) = p.screen) {
-        Some(Running(_, state, _)) => holds(event_in(state), "Quote".to_bytes()),
+        .Some(.Running(_, state, _)) => holds(event_in(state), "Quote".to_bytes()),
         _ => false,
     };
     assert(answered);
@@ -206,8 +206,8 @@ fun the_first_screen_already_shows_what_s_remembered() {
 
 /** The messages a command sends later, as kivuli would. */
 fun later(c: Cmd<Msg>): Msg[] = match c {
-    After(_, msg) => [msg],
-    Batch(cs) => {
+    .After(_, msg) => [msg],
+    .Batch(cs) => {
         let mut all: Msg[] = [];
         for inner of cs {
             for msg of later(inner) {

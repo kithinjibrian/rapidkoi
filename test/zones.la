@@ -5,13 +5,12 @@ import rapidkoi.window.zones { moments, names_in, add_missing, fresh, shows_time
 import rapidkoi.guest.nodes { Node, Part, Which, Show };
 import rapidkoi.guest.styles { plain };
 import rapidkoi.guest.roles { no_facts };
-import std.time { TimeError };
 import rapidkoi.window.window { Model, with_pages };
 import rapidkoi.window.tabs { open_module, state_of };
 import rapidkoi.window.actions { Msg };
 import rapidkoi.shell { update };
 import rapidkoi.ui.content { timing };
-import support { t, kv, leaf, fixed, result_of };
+import support { t, kv, leaf, fixed, result_of, stand_in };
 import cbor { Value, encode };
 import wasmtime { Engine, Module };
 
@@ -26,9 +25,9 @@ fun tree(): Node = boxed([
 ]);
 
 /** UTC+3 everywhere, counting each call in `calls`. */
-fun counted(calls: Ref<i64>): fun(i64): Result<i64, TimeError> = fun(
+fun counted(calls: Ref<i64>): fun(i64): Result<i64, string> = fun(
     ms: i64,
-): Result<i64, TimeError> {
+): Result<i64, string> {
     calls.set(calls.get() + 1);
     Ok(10800)
 };
@@ -63,7 +62,7 @@ fun a_refresh_redoes_and_drops_what_s_gone() {
 
 @test
 fun a_failed_lookup_leaves_the_moment_out() {
-    let failing = fun(ms: i64): Result<i64, TimeError> = Err(TimeError { message: "no zone" });
+    let failing = fun(ms: i64): Result<i64, string> = Err("no zone");
     assert_eq(add_missing(Map {}, [1000], failing).len, 0);
     assert_eq(fresh([1000], failing).len, 0);
 }
@@ -72,7 +71,7 @@ fun a_failed_lookup_leaves_the_moment_out() {
 fun showing(parts: Value[]): Model {
     let engine = Engine.new();
     let tree = encode(leaf("text", [("parts", Value.Array(parts))]));
-    with_pages(engine, [
+    with_pages(stand_in(), engine, [
         open_module(
             "clock",
             "clock.wasm",
@@ -83,7 +82,7 @@ fun showing(parts: Value[]): Model {
 }
 
 fun root_of(m: Model): Node = match m.tabs[0].page.screen {
-    Running(_, _, d) => d.root,
+    .Running(_, _, d) => d.root,
     _ => Node.Unsupported("not running"),
 };
 

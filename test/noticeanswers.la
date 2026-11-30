@@ -18,7 +18,7 @@ import rapidkoi.data.remembered { Face };
 import kivuli { Cmd };
 import cbor { Value, encode };
 import wasmtime { Engine, Module };
-import support { echo_init, event_in, t, kv, asking };
+import support { echo_init, event_in, t, kv, asking, stand_in };
 
 /** An echo page at a local file asking `asks` at init, declaring `declared`. */
 fun page(asks: Value[], declared: string[]): AppPage {
@@ -51,7 +51,7 @@ fun page(asks: Value[], declared: string[]): AppPage {
 fun notify(text: string, key: Option<string>): Value {
     let mut fields = [("kind", t("notify")), ("msg", t("sent")), ("text", t(text))];
     fields.push(("fields", kv([("count", Value.int(10))])));
-    if let Some(k) = key {
+    if let .Some(k) = key {
         fields.push(("key", t(k)));
     }
     kv(fields)
@@ -60,20 +60,20 @@ fun notify(text: string, key: Option<string>): Value {
 /** A window showing `p` with `s` for its notifications, its asks answered. */
 fun with(p: AppPage, s: Setting): (Model, Cmd<Msg>) = answer_all(Model {
     people: with_setting(nobody(), key_of(p), Permission.Notify, s),
-    ..with_pages(Engine.new(), [p]),
+    ..with_pages(stand_in(), Engine.new(), [p]),
 });
 
 fun texts_of(m: Model): string[] = listed(m.notifications).map(fun(x: Notification) = x.text);
 
 fun stopped_why(m: Model): string = match m.tabs[0].page.screen {
-    Stopped(why, _) => why,
+    .Stopped(why, _) => why,
     _ => "running",
 };
 
 @test
 fun the_first_notification_asks_you_first() {
     let p = page([notify("Your count reached 10", None)], ["notifications"]);
-    let (m, _) = answer_all(with_pages(Engine.new(), [p]));
+    let (m, _) = answer_all(with_pages(stand_in(), Engine.new(), [p]));
     assert_eq(
         m.approval,
         Some(Approval { tab: Some(0), permission: Permission.Notify, app: "Counter" }),
@@ -131,13 +131,13 @@ fun reading(p: AppPage): (Model, Cmd<Msg>) {
     let face = Face { path: note.path, name: "Notes", icon: None, colour: None };
     answer_all(Model {
         notifications: add(no_notifications(), note, face, 5),
-        ..with_pages(Engine.new(), [p]),
+        ..with_pages(stand_in(), Engine.new(), [p]),
     })
 }
 
 fun ask(kind: string, index: Option<i64>): Value {
     let mut fields = [("kind", t(kind)), ("msg", t("got"))];
-    if let Some(i) = index {
+    if let .Some(i) = index {
         fields.push(("index", Value.int(i)));
     }
     kv(fields)
@@ -145,8 +145,8 @@ fun ask(kind: string, index: Option<i64>): Value {
 
 /** Every message a command sends after a delay. */
 fun later(c: Cmd<Msg>): Msg[] = match c {
-    After(_, msg) => [msg],
-    Batch(cs) => {
+    .After(_, msg) => [msg],
+    .Batch(cs) => {
         let mut all: Msg[] = [];
         for inner of cs {
             for msg of later(inner) {

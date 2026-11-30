@@ -32,7 +32,7 @@ import std.http { Request };
 import std.env;
 import std.fs;
 import std.task { sleep };
-import support { settle, write_counting, said, write_icon };
+import support { settle, write_counting, said, write_icon, stand_in };
 
 fun clean(path: string) {
     if fs.is_dir(path) {
@@ -67,7 +67,7 @@ fun shows(m: Model, s: string): bool = texts(view(m)).any(fun(x: string) = x == 
 
 /** Whether the trust marker's hover text for the current app is `s`. */
 fun marks(m: Model, s: string): bool = match page_of(m) {
-    App(p) => marker_note(p, file_of(p.path)) == s,
+    .App(p) => marker_note(p, file_of(p.path)) == s,
     Home => false,
 };
 
@@ -400,7 +400,7 @@ fun a_left_off_file_becomes_a_recent_place_once() {
 fun notifications_are_kept_across_a_restart() {
     // A fresh folder has none; one kept is there after a restart.
     let s = folder("notifications");
-    let first = restore(with_pages(Engine.new(), []), s);
+    let first = restore(with_pages(stand_in(), Engine.new(), []), s);
     assert_eq(first.notifications.items.len, 0);
     let note = Notification {
         id: 0,
@@ -416,7 +416,7 @@ fun notifications_are_kept_across_a_restart() {
     let face = Face { path: "counter.rkb", name: "Counter", icon: None, colour: None };
     let told = Model { notifications: notify_add(no_notifications(), note, face, 9), ..first };
     let _ = persist(first, told, mark(first));
-    let again = restore(with_pages(Engine.new(), []), s);
+    let again = restore(with_pages(stand_in(), Engine.new(), []), s);
     assert_eq(listed(again.notifications).map(fun(x: Notification) = x.text), ["Your count is 3"]);
     assert_eq(again.notifications.apps, [face]);
     clean(s.dir);
@@ -427,7 +427,7 @@ fun your_apps_are_kept_across_a_restart() {
     // A fresh folder starts from your pins (Settings, on a first run). An app
     // opened is there after a restart, read from the file.
     let s = folder("yourapps");
-    let first = restore(with_pages(Engine.new(), []), s);
+    let first = restore(with_pages(stand_in(), Engine.new(), []), s);
     assert_eq(first.apps.items.map(fun(x: App) = x.path), ["builtin:settings"]);
     let counter = App {
         path: "counter.rkb",
@@ -439,7 +439,7 @@ fun your_apps_are_kept_across_a_restart() {
     };
     let used = Model { apps: opened(first.apps, counter), ..first };
     let _ = persist(first, used, mark(first));
-    let again = restore(with_pages(Engine.new(), []), s);
+    let again = restore(with_pages(stand_in(), Engine.new(), []), s);
     assert_eq(listed_apps(again.apps).map(fun(x: App) = x.path), [
         "counter.rkb",
         "builtin:settings",

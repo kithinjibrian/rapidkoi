@@ -17,6 +17,7 @@ import rapidkoi.ui.wordscard { card_view };
 import kivuli.testing { texts };
 import wasmtime { Engine };
 import std.fs;
+import support { stand_in };
 
 fun clean(path: string) {
     if fs.is_dir(path) {
@@ -35,20 +36,20 @@ const TAB: i64 = 4;
 fun window_at(name: string): Model {
     let dir = "test/tmp/backup-{name}";
     clean(dir);
-    let m = with_pages(Engine.new(), []);
+    let m = with_pages(stand_in(), Engine.new(), []);
     Model { store: Some(store_at(dir)), current: Some(TAB), ..m }
 }
 
 fun done_with(m: Model) {
     match m.store {
-        Some(s) => clean(s.dir),
+        .Some(s) => clean(s.dir),
         None => {}
     }
 }
 
 /** The words the card shows, and the places it asks back. */
 fun asked_of(m: Model): (string[], i64[]) = match m.backup.map(fun(b) = b.card) {
-    Some(Checking(shown, asked, _, _)) => (shown, asked),
+    .Some(.Checking(shown, asked, _, _)) => (shown, asked),
     _ => panic("not checking"),
 };
 
@@ -76,7 +77,7 @@ const ZOO: string = "zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong";
 fun the_words_show_once_and_three_come_back() {
     let m = card(window_at("once"), TAB, false);
     let shown = match m.backup.map(fun(b) = b.card) {
-        Some(Showing(w)) => w,
+        .Some(.Showing(w)) => w,
         _ => panic("no words"),
     };
     assert_eq(shown.len, 12);
@@ -103,13 +104,13 @@ fun a_wrong_word_is_marked_and_the_card_stays() {
     let typed = [list12[asked[0]], "nope", list12[asked[2]]];
     let after = answer(checking, typed);
     match after.backup.map(fun(b) = b.card) {
-        Some(Checking(_, _, _, wrong)) => assert_eq(wrong, [false, true, false]),
+        .Some(.Checking(_, _, _, wrong)) => assert_eq(wrong, [false, true, false]),
         _ => panic("closed"),
     }
     assert(!backed_up(after));
     // Back shows the words again; Close ends the card and keeps nothing.
     assert(match step(after, Step.Back).backup.map(fun(b) = b.card) {
-        Some(Showing(_)) => true,
+        .Some(.Showing(_)) => true,
         _ => false,
     });
     assert(step(after, Step.Close).backup.is_none());
@@ -204,13 +205,13 @@ fun the_dot_waits_for_someone_and_stays_until_backed_up() {
     let closed = Model { notice: None, ..reminder_closed(given) };
     assert(closed.unbacked);
     // The dot survives a restart.
-    assert(restore(with_pages(Engine.new(), []), closed.store.unwrap()).unbacked);
+    assert(restore(with_pages(stand_in(), Engine.new(), []), closed.store.unwrap()).unbacked);
     // Backing up takes the dot away, after a restart too.
     let checking = step(card(closed, TAB, false), Step.Next);
     let (list12, asked) = asked_of(checking);
     let done = answer(checking, asked.map(fun(p: i64) = list12[p]));
     assert(!done.unbacked);
-    assert(!restore(with_pages(Engine.new(), []), done.store.unwrap()).unbacked);
+    assert(!restore(with_pages(stand_in(), Engine.new(), []), done.store.unwrap()).unbacked);
     done_with(done);
 }
 
@@ -224,7 +225,7 @@ fun back_up_opens_settings_with_the_words_over_it() {
     assert_eq(opened.current, Some(settings[0].id));
     assert_eq(opened.backup.map(fun(b) = b.tab), Some(settings[0].id));
     assert(match opened.backup.map(fun(b) = b.card) {
-        Some(Showing(w)) => w.len == 12,
+        .Some(.Showing(w)) => w.len == 12,
         _ => false,
     });
     done_with(opened);

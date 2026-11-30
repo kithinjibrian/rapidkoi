@@ -16,7 +16,7 @@ import cbor { Value, Entry, encode };
 import std.fs;
 import rapidkoi.data.databases { path_for };
 import wasmtime { Engine, Module };
-import support { echo_init, t, kv, echo, event_in };
+import support { echo_init, t, kv, echo, event_in, stand_in };
 
 const HOST: string = "notes.acme.com";
 
@@ -69,7 +69,7 @@ fun notes(s: Store): Model {
             Module.from_text(engine, echo_init(asking())).unwrap(),
         ),
     };
-    let (m, _) = update(restore(with_pages(engine, [p]), s), Msg.TogglePanel);
+    let (m, _) = update(restore(with_pages(stand_in(), engine, [p]), s), Msg.TogglePanel);
     step(m, Msg.PanelGo(PanelPage.Name))
 }
 
@@ -194,7 +194,7 @@ fun your_name_in_this_app() {
 fun an_unsigned_app_can_t_have_an_account() {
     let engine = Engine.new();
     let p = open_module("Plain", "plain.wasm", engine, Module.from_text(engine, echo()).unwrap());
-    let m = step(step(with_pages(engine, [p]), Msg.TogglePanel), Msg.PanelGo(PanelPage.Name));
+    let m = step(step(with_pages(stand_in(), engine, [p]), Msg.TogglePanel), Msg.PanelGo(PanelPage.Name));
     assert_eq(facts(m).person.is_none(), true);
 }
 
@@ -202,7 +202,7 @@ fun an_unsigned_app_can_t_have_an_account() {
 fun forgetting_an_unsigned_app_removes_its_settings() {
     let engine = Engine.new();
     let p = open_module("Plain", "plain.wasm", engine, Module.from_text(engine, echo()).unwrap());
-    let m = with_pages(engine, [p]);
+    let m = with_pages(stand_in(), engine, [p]);
     let set = Model { people: with_looks(m.people, "plain.wasm", true, true), ..m };
     let forgot = step(step(set, Msg.Ask(Confirm.Forget(set.current.unwrap()))), Msg.Forget);
     assert_eq(looks_of(forgot.people, "plain.wasm"), (false, false));
@@ -226,7 +226,7 @@ fun after_a_restart_the_page_still_knows_who_you_are() {
         ),
     };
     let again = step(
-        step(restore(with_pages(engine, [p]), s), Msg.TogglePanel),
+        step(restore(with_pages(stand_in(), engine, [p]), s), Msg.TogglePanel),
         Msg.PanelGo(PanelPage.Name),
     );
     assert_eq(facts(again).label, Some(user_label(key(s, 0))));
@@ -247,7 +247,7 @@ fun no_master_secret_is_made_until_an_app_asks() {
         ),
     };
     let m = step(
-        step(restore(with_pages(engine, [p]), s), Msg.TogglePanel),
+        step(restore(with_pages(stand_in(), engine, [p]), s), Msg.TogglePanel),
         Msg.PanelGo(PanelPage.Name),
     );
     assert_eq((facts(m).label, fs.exists("{s.dir}/identity")), (None, false));

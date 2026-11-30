@@ -11,8 +11,8 @@ import cbor { Value, encode };
 fun start(wat: string): Result<Guest, GuestError> {
     let engine = Engine.new();
     match Module.from_text(engine, wat) {
-        Ok(module) => open(engine, module),
-        Err(e) => Err(GuestError.Compile("{e}")),
+        .Ok(module) => open(engine, module),
+        .Err(e) => Err(GuestError.Compile("{e.debug()}")),
     }
 }
 
@@ -81,8 +81,8 @@ fun only_the_current_contract_runs() {
     // Rapidkoi runs contract 11 only: an older app has to be rebuilt, and a
     // newer one needs a newer Rapidkoi.
     for v of [2, 3, 4, 5, 6, 7, 8, 9, 10, 12] {
-        match at_version(v as i32) {
-            Err(Version(got)) => assert_eq(got, v as i32),
+        match at_version(v.truncate<i32>()) {
+            .Err(.Version(got)) => assert_eq(got, v.truncate<i32>()),
             _ => panic("expected Version({v})"),
         }
     }
@@ -95,11 +95,11 @@ fun only_the_current_contract_runs() {
 @test
 fun a_missing_memory_or_version_is_refused() {
     match start("(module (func (export \"rapidkoi_version\") (result i32) (i32.const 1)))") {
-        Err(MissingExport("memory")) => (),
+        .Err(.MissingExport("memory")) => (),
         _ => panic("expected MissingExport(memory)"),
     }
     match start("(module (memory (export \"memory\") 1))") {
-        Err(MissingExport("rapidkoi_version")) => (),
+        .Err(.MissingExport("rapidkoi_version")) => (),
         _ => panic("expected MissingExport(rapidkoi_version)"),
     }
 }
@@ -126,7 +126,7 @@ fun a_trap_stops_the_call() {
         with_view("(func (export \"view\") (param i32 i32) (result i64) unreachable)"),
     ).unwrap();
     match g.view([]) {
-        Err(Trap(_)) => (),
+        .Err(.Trap(_)) => (),
         _ => panic("expected a trap"),
     }
 }
@@ -187,12 +187,12 @@ fun a_closed_guest_says_so() {
 fun compiling_refuses_bad_and_oversized_modules() {
     let engine = Engine.new();
     match compile(engine, [0, 1, 2]) {
-        Err(Compile(_)) => (),
+        .Err(.Compile(_)) => (),
         _ => panic("expected Compile"),
     }
     let big: u8[] = [0; 32 * 1024 * 1024 + 1];
     match compile(engine, big) {
-        Err(TooLarge(n)) => assert_eq(n, 33554433),
+        .Err(.TooLarge(n)) => assert_eq(n, 33554433),
         _ => panic("expected TooLarge"),
     }
 }

@@ -15,7 +15,7 @@ import std.env;
 import std.fs;
 import std.task { sleep };
 import wasmtime { Engine };
-import support { png, settle, write_counting };
+import support { png, settle, write_counting, stand_in };
 
 fun clean(path: string) {
     if fs.is_dir(path) {
@@ -50,7 +50,7 @@ fun serving(dir: string, port: i64) {
     sleep(100);
 }
 
-fun opened(port: i64): Model = opening(with_pages(Engine.new(), []), "rapidkoi://localhost:{port}");
+fun opened(port: i64): Model = opening(with_pages(stand_in(), Engine.new(), []), "rapidkoi://localhost:{port}");
 
 /** Opens a file or address, running a background load to its end. */
 fun opening(m: Model, path: string): Model {
@@ -66,7 +66,7 @@ fun reloaded(m: Model): Model {
 
 /** Whether the trust marker's hover text in the address box reads `s` for the current app. */
 fun marks(m: Model, s: string): bool = match page_of(m) {
-    App(p) => marker_note(p, file_of(p.path)) == s,
+    .App(p) => marker_note(p, file_of(p.path)) == s,
     Home => false,
 };
 
@@ -145,7 +145,7 @@ fun a_new_key_without_a_trail_asks_first() {
     assert_eq(other.tabs.len, 1);
     assert_eq(marks(other, "localhost:18743 · verified (development) · new publisher"), true);
     match page_of(other) {
-        App(p) => assert_eq(p.name, "Other"),
+        .App(p) => assert_eq(p.name, "Other"),
         Home => panic("the new app should be in front"),
     }
     clean(dir);
@@ -158,7 +158,7 @@ fun a_signed_file_is_not_confirmed_until_its_key_is_trusted() {
     serving(dir, 18744);
     pack_project(dir, false).unwrap();
     let file = "{dir}/Notes-1.0.0.rkb";
-    let alone = opening(with_pages(Engine.new(), []), file);
+    let alone = opening(with_pages(stand_in(), Engine.new(), []), file);
     assert_eq(marks(alone, "localhost:18744 · not confirmed"), true);
     // The same window, after opening the site: its key is trusted now.
     let both = opening(opened(18744), file);
@@ -187,7 +187,7 @@ fun a_launch_opens_what_it_names_in_the_running_window() {
     fs.make_dirs("test/tmp/launched").unwrap();
     let path = "{env.current_dir().unwrap()}/test/tmp/launched/counting.wasm";
     write_counting(path);
-    let (m, _) = update(with_pages(Engine.new(), []), Msg.Launched([path]));
+    let (m, _) = update(with_pages(stand_in(), Engine.new(), []), Msg.Launched([path]));
     assert_eq(m.tabs.len, 1);
     assert(texts(view(m)).any(fun(x: string) = x == "Count: 0"));
     // The same app again is shown, not started twice: one tab per app.

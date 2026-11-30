@@ -9,9 +9,9 @@ import support { t, kv };
 fun asking(effect: Value): Result<Effect[], string> {
     let result = encode(kv([("state", kv([])), ("effects", Value.Array([effect]))]));
     match read_update(result) {
-        Ok(u) => Ok(u.effects),
-        Err(Invalid(_, why)) => Err(why),
-        Err(_) => Err("another error"),
+        .Ok(u) => Ok(u.effects),
+        .Err(.Invalid(_, why)) => Err(why),
+        .Err(_) => Err("another error"),
     }
 }
 
@@ -40,7 +40,7 @@ fun a_query_reads_with_its_parameters() {
         sql("SELECT * FROM t WHERE id = ? AND done = ?", [Value.int(2), Value.Bool(false)]),
     ).unwrap();
     match got[0] {
-        Sql(msg, q) => {
+        .Sql(msg, q) => {
             assert_eq(
                 (msg == t("tasks"), q.sql, q.max_rows),
                 (true, "SELECT * FROM t WHERE id = ? AND done = ?", MAX_ROWS),
@@ -58,7 +58,7 @@ fun a_query_reads_with_its_parameters() {
         ("max_rows", Value.int(99999)),
     ]);
     match asking(capped).unwrap()[0] {
-        Sql(_, q) => assert_eq(q.max_rows, MAX_ROWS),
+        .Sql(_, q) => assert_eq(q.max_rows, MAX_ROWS),
         _ => panic("expected a query"),
     }
 }
@@ -75,9 +75,9 @@ fun a_batch_reads_its_steps() {
         ),
     ]);
     match asking(batch).unwrap()[0] {
-        SqlBatch(msg, steps) => assert_eq(
+        .SqlBatch(msg, steps) => assert_eq(
             (msg == t("saved"), steps.len, match steps[1] {
-                Statement(s) => s.sql,
+                .Statement(s) => s.sql,
                 _ => "",
             }),
             (true, 2, "DELETE FROM t WHERE x = ?"),

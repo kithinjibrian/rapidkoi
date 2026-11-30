@@ -18,7 +18,7 @@ import kivuli { Cmd, Choosing };
 import kivuli.testing { chooser, answer_chooser };
 import cbor { Value, Limits, encode, decode };
 import wasmtime { Engine, Module };
-import support { t, kv, echo_init, settle, event_in };
+import support { t, kv, echo_init, settle, event_in, stand_in };
 import std.fs;
 
 /** An init result asking for `wanted`. */
@@ -36,7 +36,7 @@ fun app(engine: Engine, init: u8[]): AppPage = open_module(
 /** A window of `pages`, its data folder under /tmp, and a folder for the person's files. */
 fun windowed(name: string, pages: AppPage[]): (Model, string) {
     let base = "/tmp/rapidkoi-test-storing-{name}";
-    let m = Model { store: Some(store_at(base)), ..with_pages(Engine.new(), pages) };
+    let m = Model { store: Some(store_at(base)), ..with_pages(stand_in(), Engine.new(), pages) };
     let _ = clear(path_for(store_at(base), m.tabs[0].page).unwrap());
     let folder = "{base}-files";
     fs.make_dirs(folder).unwrap();
@@ -54,7 +54,7 @@ fun answer(m: Model): Value {
 }
 
 fun error(m: Model): string = match answer(m).get("error") {
-    Some(Text(s)) => s,
+    .Some(.Text(s)) => s,
     _ => "no error",
 };
 
@@ -62,7 +62,7 @@ fun error(m: Model): string = match answer(m).get("error") {
 fun asked(m: Model, e: Effect): (Model, Cmd<Msg>) {
     let (held, now, cmd) = ask(m, Some(m.tabs[0].id), e);
     match now {
-        Some(v) => (
+        .Some(v) => (
             with_tab(
                 held,
                 m.tabs[0].id,
@@ -89,7 +89,7 @@ fun opened(name: string): (Model, string, string) {
     let (picked, task) = update(waiting, answer_chooser(cmd, Some(path)).unwrap());
     let done = settle(picked, task, update);
     let handle = match answer(done).get("handle") {
-        Some(Text(h)) => h,
+        .Some(.Text(h)) => h,
         _ => panic("no handle: {answer(done)}"),
     };
     (done, path, handle)
@@ -132,11 +132,11 @@ fun a_chosen_file_lands_in_a_blob_with_its_name_size_and_handle() {
     // The blob holds the bytes, and the app never sees the path.
     let db = path_for(m.store.unwrap(), m.tabs[0].page).unwrap();
     match call(db, Call.BlobGet(BlobRead { key: "doc", from: 0, len: 100, hash: None })) {
-        Answer(got, _) => assert_eq(
+        .Answer(got, _) => assert_eq(
             got.get("bytes") == Some(Value.Bytes("hello".to_bytes())),
             true,
         ),
-        Failed(why) => panic(why),
+        .Failed(why) => panic(why),
     }
     assert_eq(v.get("path").is_none(), true);
 }

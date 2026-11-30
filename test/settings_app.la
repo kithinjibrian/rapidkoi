@@ -14,6 +14,7 @@ import rapidkoi.data.store { Store, store_at };
 import kivuli.testing { click, slide, texts };
 import wasmtime { Engine };
 import std.fs;
+import support { stand_in };
 
 fun step(m: Model, msg: Msg): Model {
     let (next, _) = update(m, msg);
@@ -42,7 +43,7 @@ fun the_built_in_bundle_may_change_settings() {
 
 @test
 fun the_menu_opens_settings_once() {
-    let m = step(with_pages(Engine.new(), []), Msg.OpenSettings);
+    let m = step(with_pages(stand_in(), Engine.new(), []), Msg.OpenSettings);
     assert_eq(m.tabs.len, 1);
     assert_eq(m.tabs[0].page.path, SETTINGS_KEY);
     assert_eq(texts(view(m)).any(fun(s: string) = s == "Text size"), true);
@@ -52,7 +53,7 @@ fun the_menu_opens_settings_once() {
 
 @test
 fun its_controls_change_the_person_s_choices_at_once() {
-    let m = step(with_pages(Engine.new(), []), Msg.OpenSettings);
+    let m = step(with_pages(stand_in(), Engine.new(), []), Msg.OpenSettings);
     let light = step(m, click(view(m), "Light").unwrap());
     assert_eq((light.prefs.light, light.theme.name), (true, "light"));
     // The slider's fourth stop is 110%.
@@ -79,7 +80,7 @@ fun choices_are_remembered_across_restarts() {
 fun settings_opens_by_its_path_and_is_a_recent_place() {
     // It opens from a pin or a recent card just as from the menu, and is
     // kept in Recent.
-    let pinned = step(with_pages(Engine.new(), []), Msg.OpenPinned(SETTINGS_KEY, None));
+    let pinned = step(with_pages(stand_in(), Engine.new(), []), Msg.OpenPinned(SETTINGS_KEY, None));
     assert_eq(pinned.tabs.any(fun(t: Tab) = t.page.path == SETTINGS_KEY), true);
     let again = step(pinned, Msg.OpenPlace(SETTINGS_KEY, None));
     assert_eq(again.tabs.filter(fun(t: Tab) = t.page.path == SETTINGS_KEY).len, 1);
