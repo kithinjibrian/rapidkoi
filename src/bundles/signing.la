@@ -112,9 +112,9 @@ fun read_any(bytes: u8[]): Result<Opened, BundleError> {
         return Err(BundleError.NotAMap);
     }
     match root.get("format").map(fun(v: Value) = v.as_i64().unwrap_or(-1)) {
-        Some(1) => Ok(Opened { bundle: read(bytes)?, signed: None }),
-        Some(2) => signed(root, bytes),
-        Some(n) => Err(BundleError.Format(n)),
+        .Some(1) => Ok(Opened { bundle: read(bytes)?, signed: None }),
+        .Some(2) => signed(root, bytes),
+        .Some(n) => Err(BundleError.Format(n)),
         None => Err(BundleError.Missing("format")),
     }
 }
@@ -135,7 +135,7 @@ fun signed(root: Value, bytes: u8[]): Result<Opened, BundleError> {
         max_string: 4096,
     }).map_err(fun(e) = BundleError.Decode("{e}"))?;
     let host = match m.get("host") {
-        Some(Text(h)) => h,
+        .Some(.Text(h)) => h,
         _ => {
             return Err(BundleError.Missing("host"));
         }
@@ -147,14 +147,14 @@ fun signed(root: Value, bytes: u8[]): Result<Opened, BundleError> {
     }
     let assets = assets_of(root)?;
     let signed_hashes = match m.get("asset_sha256") {
-        Some(Map(entries)) => entries,
+        .Some(.Map(entries)) => entries,
         _ => {
             return Err(BundleError.Missing("asset_sha256"));
         }
     };
     for a of assets {
         match lookup(signed_hashes, a.0) {
-            Some(h) => {
+            .Some(h) => {
                 if !equal(sha256(a.1), h) {
                     return Err(BundleError.HashMismatch("asset \"{a.0}\""));
                 }
@@ -165,7 +165,7 @@ fun signed(root: Value, bytes: u8[]): Result<Opened, BundleError> {
         }
     }
     for e of signed_hashes {
-        if let Text(name) = e.key {
+        if let .Text(name) = e.key {
             if !assets.any(fun(a: (string, u8[])) = a.0 == name) {
                 return Err(BundleError.AbsentAsset(name));
             }
@@ -177,8 +177,8 @@ fun signed(root: Value, bytes: u8[]): Result<Opened, BundleError> {
 }
 
 fun blob(v: Value, field: string): Result<u8[], BundleError> = match v.get(field) {
-    Some(Bytes(b)) => Ok(b),
-    Some(_) => Err(BundleError.Wrong(field, "must be bytes")),
+    .Some(.Bytes(b)) => Ok(b),
+    .Some(_) => Err(BundleError.Wrong(field, "must be bytes")),
     None => Err(BundleError.Missing(field)),
 };
 

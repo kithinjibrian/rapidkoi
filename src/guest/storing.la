@@ -30,13 +30,13 @@ import ui.render;
  * sends only these here.
  */
 fun ask(m: Model, tab: Option<i64>, e: Effect): (Model, Option<Value>, Cmd<Msg>) = match e {
-    Sql(msg, q) => queries.ask_in(m, tab, msg, Call.Read(q)),
-    SqlBatch(msg, steps) => queries.ask_in(m, tab, msg, Call.Write(steps)),
-    BlobGet(msg, r) => queries.ask_in(m, tab, msg, Call.BlobGet(r)),
-    BlobList(msg, prefix) => queries.ask_in(m, tab, msg, Call.BlobList(prefix)),
-    FileOpen(_, o) => choosing(m, tab, Wanted.Open(o.key, o.edit), o.accept, "", e),
-    FileSaveAs(_, s) => choosing(m, tab, Wanted.SaveAs(s.key), s.accept, s.name, e),
-    FileSave(msg, h, key) => saving(m, tab, msg, h, key),
+    .Sql(msg, q) => queries.ask_in(m, tab, msg, Call.Read(q)),
+    .SqlBatch(msg, steps) => queries.ask_in(m, tab, msg, Call.Write(steps)),
+    .BlobGet(msg, r) => queries.ask_in(m, tab, msg, Call.BlobGet(r)),
+    .BlobList(msg, prefix) => queries.ask_in(m, tab, msg, Call.BlobList(prefix)),
+    .FileOpen(_, o) => choosing(m, tab, Wanted.Open(o.key, o.edit), o.accept, "", e),
+    .FileSaveAs(_, s) => choosing(m, tab, Wanted.SaveAs(s.key), s.accept, s.name, e),
+    .FileSave(msg, h, key) => saving(m, tab, msg, h, key),
     _ => panic("storing.ask takes storage and file asks only"),
 };
 
@@ -65,8 +65,8 @@ fun choosing(
     e: Effect,
 ): (Model, Option<Value>, Cmd<Msg>) {
     let (id, p, _) = match where_kept(m, tab) {
-        Ok(at) => at,
-        Err(why) => {
+        .Ok(at) => at,
+        .Err(why) => {
             return refused(m, why);
         }
     };
@@ -74,7 +74,7 @@ fun choosing(
         return refused(m, "A file dialog is already open");
     }
     let msg = match e {
-        FileOpen(msg, _) | FileSaveAs(msg, _) => msg,
+        .FileOpen(msg, _) | .FileSaveAs(msg, _) => msg,
         _ => Value.Null,
     };
     // The filter is named by its extensions, so the dialog has no words of
@@ -88,9 +88,9 @@ fun choosing(
     let held = Model { files: Files { waiting: Some(waiting), ..m.files }, ..m };
     let chosen = fun(c: Option<string>) = Msg.FileChosen(c);
     let cmd = match wanted {
-        Open(_, true) => Cmd.open_file("Open a file for {p.name} to modify", filters, chosen),
-        Open(_, false) => Cmd.open_file("Open a file for {p.name}", filters, chosen),
-        SaveAs(_) => Cmd.save_file("Save a file from {p.name}", suggested, filters, chosen),
+        .Open(_, true) => Cmd.open_file("Open a file for {p.name} to modify", filters, chosen),
+        .Open(_, false) => Cmd.open_file("Open a file for {p.name}", filters, chosen),
+        .SaveAs(_) => Cmd.save_file("Save a file from {p.name}", suggested, filters, chosen),
     };
     (held, None, cmd)
 }
@@ -104,13 +104,13 @@ fun saving(
     key: string,
 ): (Model, Option<Value>, Cmd<Msg>) {
     let (id, p, db) = match where_kept(m, tab) {
-        Ok(at) => at,
-        Err(why) => {
+        .Ok(at) => at,
+        .Err(why) => {
             return refused(m, why);
         }
     };
     let file = match held_by(m.files, h, id, p.load) {
-        Some(f) => f,
+        .Some(f) => f,
         None => {
             return refused(m, "This file is no longer open here");
         }
@@ -132,20 +132,20 @@ fun saving(
  */
 fun chosen(m: Model, c: Option<string>): (Model, Cmd<Msg>) {
     let w = match m.files.waiting {
-        Some(w) => w,
+        .Some(w) => w,
         None => {
             return (m, Cmd.none());
         }
     };
     let cleared = Model { files: Files { waiting: None, ..m.files }, ..m };
     let p = match app(cleared, w.tab) {
-        Some(p) if p.load == w.load => p,
+        .Some(p) if p.load == w.load => p,
         _ => {
             return (cleared, Cmd.none());
         }
     };
     let db = match cleared.store.and_then(fun(s) = path_for(s, p)) {
-        Some(at) => at,
+        .Some(at) => at,
         None => {
             return (
                 answered(
@@ -159,7 +159,7 @@ fun chosen(m: Model, c: Option<string>): (Model, Cmd<Msg>) {
         }
     };
     let path = match c {
-        Some(at) => at,
+        .Some(at) => at,
         // Cancelling isn't an error: the app hears `null`.
         None => {
             return (answered(cleared, w.tab, w.msg, Value.Null), Cmd.none());
@@ -167,11 +167,11 @@ fun chosen(m: Model, c: Option<string>): (Model, Cmd<Msg>) {
     };
     let (tab, load, msg) = (w.tab, w.load, w.msg);
     let task = match w.wanted {
-        Open(key, edit) => Cmd.task(
+        .Open(key, edit) => Cmd.task(
             fun(): Filed = open_into(db, path, key, edit),
             fun(got: Filed) = Msg.FileDone(tab, load, msg, got),
         ),
-        SaveAs(key) => Cmd.task(
+        .SaveAs(key) => Cmd.task(
             fun(): Filed = save_new(db, path, key),
             fun(got: Filed) = Msg.FileDone(tab, load, msg, got),
         ),
@@ -187,16 +187,16 @@ fun chosen(m: Model, c: Option<string>): (Model, Cmd<Msg>) {
  */
 fun done(m: Model, tab: i64, load: i64, msg: Value, got: Filed): Model {
     let p = match app(m, tab) {
-        Some(p) if p.load == load => p,
+        .Some(p) if p.load == load => p,
         _ => {
             return m;
         }
     };
     match got {
-        Opened(key, name, size, path, hash, edit) => {
+        .Opened(key, name, size, path, hash, edit) => {
             // The blob's bytes are new: every window of the app shows them afresh.
             let fresh = match m.store.and_then(fun(s) = path_for(s, p)) {
-                Some(db) => queries.refreshed(m, db),
+                .Some(db) => queries.refreshed(m, db),
                 None => m,
             };
             let mut fields = [
@@ -217,13 +217,13 @@ fun done(m: Model, tab: i64, load: i64, msg: Value, got: Filed): Model {
             }
             answered(at, tab, msg, Value.Map(fields))
         }
-        Saved(h, size, hash) => answered(
+        .Saved(h, size, hash) => answered(
             Model { files: rehashed(m.files, h, hash), ..m },
             tab,
             msg,
             Value.Map([entry("size", Value.int(size))]),
         ),
-        SavedAs(name, size, path, hash) => {
+        .SavedAs(name, size, path, hash) => {
             let (kept, h) = held_as(m.files, Held { tab: tab, load: load, path: path, hash: hash });
             answered(
                 Model { files: kept, ..m },
@@ -236,7 +236,7 @@ fun done(m: Model, tab: i64, load: i64, msg: Value, got: Filed): Model {
                 ]),
             )
         }
-        Failed(why) => answered(m, tab, msg, reply(Reply.Failed(why))),
+        .Failed(why) => answered(m, tab, msg, reply(Reply.Failed(why))),
     }
 }
 

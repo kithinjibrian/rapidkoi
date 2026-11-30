@@ -163,7 +163,7 @@ struct Pin {
 
 /** Says whether a page is loading in the background. */
 fun is_loading(p: AppPage): bool = match p.screen {
-    Loading(_) => true,
+    .Loading(_) => true,
     _ => false,
 };
 
@@ -261,21 +261,26 @@ fun blank(name: string, path: string, program: Program): AppPage = AppPage {
 
 /** Handles a message from the page's own screen; any guest or contract failure stops the app. */
 fun handle(p: AppPage, msg: Msg): AppPage = match (p.screen, msg) {
-    (Running(g, state, _), Event(value, text)) => sent(p, g, state, Happened.Message(value, text)),
+    (.Running(g, state, _), .Event(value, text)) => sent(
+        p,
+        g,
+        state,
+        Happened.Message(value, text),
+    ),
     // Rapidkoi's answer to something the app asked for reaches its `update`
     // like an event.
-    (Running(g, state, _), Answer(msg, value)) => sent(p, g, state, Happened.Answer(msg, value)),
+    (.Running(g, state, _), .Answer(msg, value)) => sent(p, g, state, Happened.Answer(msg, value)),
     // Events and answers only mean something to a running app.
-    (_, Event(_, _)) => p,
-    (_, Answer(_, _)) => p,
+    (_, .Event(_, _)) => p,
+    (_, .Answer(_, _)) => p,
     // These come from the widgets Rapidkoi draws on the new tab, so they are
     // Rapidkoi's to handle, never the app's.
-    (_, OpenWidget(_)) | (_, OpenWidgetPlace(_, _)) | (_, RemoveWidget(_)) => p,
+    (_, .OpenWidget(_)) | (_, .OpenWidgetPlace(_, _)) | (_, .RemoveWidget(_)) => p,
     (_, Restart) => {
         close_page(p);
         match p.program {
             // A fresh start: the address names no fields until the app says.
-            Some(prog) => ran(AppPage { link: [], ..p }, start(prog, None, [])),
+            .Some(prog) => ran(AppPage { link: [], ..p }, start(prog, None, [])),
             None => p,
         }
     }
@@ -287,13 +292,13 @@ fun handle(p: AppPage, msg: Msg): AppPage = match (p.screen, msg) {
  * not running is left as it is.
  */
 fun to_front(p: AppPage): AppPage = match p.screen {
-    Running(g, state, _) => sent(p, g, state, Happened.Resume),
+    .Running(g, state, _) => sent(p, g, state, Happened.Resume),
     _ => p,
 };
 
 /** Tells a running page something it may read changed (`on_change`). A page not running is left as it is. */
 fun changed(p: AppPage): AppPage = match p.screen {
-    Running(g, state, _) => sent(p, g, state, Happened.Change),
+    .Running(g, state, _) => sent(p, g, state, Happened.Change),
     _ => p,
 };
 
@@ -302,7 +307,7 @@ fun changed(p: AppPage): AppPage = match p.screen {
  * (`on_change` with the tables). A page not running is left as it is.
  */
 fun data_changed(p: AppPage, tables: string[]): AppPage = match p.screen {
-    Running(g, state, _) => sent(p, g, state, Happened.DataChanged(tables)),
+    .Running(g, state, _) => sent(p, g, state, Happened.DataChanged(tables)),
     _ => p,
 };
 
@@ -319,27 +324,27 @@ fun ran(p: AppPage, r: Ran): AppPage {
     let link = match r.link {
         Keep => p.link,
         Clear => [],
-        Set(names) => names,
+        .Set(names) => names,
     };
     let after = AppPage { screen: r.screen, asks: r.asks, link: link, ..p };
     match r.screen {
         // Only Rapidkoi's own apps may place its widget slots: that needs
         // `show_widgets`, which only an app built into the program can hold.
-        Running(g, _, d) if has_slot(d.root) && !declares(p, Permission.ShowWidgets) => {
+        .Running(g, _, d) if has_slot(d.root) && !declares(p, Permission.ShowWidgets) => {
             g.close();
             let why = "This app placed Rapidkoi's widgets, which only Rapidkoi's own apps may";
             AppPage { screen: Screen.Stopped(why, true), asks: [], ..after }
         }
         // A place to open belongs only in a widget's card, never on an
         // app's own screen.
-        Running(g, _, d) if has_place(d.root) => {
+        .Running(g, _, d) if has_place(d.root) => {
             g.close();
             let why = "This app's screen has a place to open, which only goes in a widget's card";
             AppPage { screen: Screen.Stopped(why, true), asks: [], ..after }
         }
-        Running(g, state, _) => match fields_in(state, link) {
-            Ok(fs) => titled(AppPage { fields: fs, ..after }),
-            Err(why) => {
+        .Running(g, state, _) => match fields_in(state, link) {
+            .Ok(fs) => titled(AppPage { fields: fs, ..after }),
+            .Err(why) => {
                 g.close();
                 AppPage { screen: Screen.Stopped(why, true), asks: [], ..after }
             }
@@ -351,13 +356,13 @@ fun ran(p: AppPage, r: Ran): AppPage {
 /** Frees a page's guest, and those of any pages it keeps. Closing twice does nothing. */
 fun close_page(p: AppPage) {
     match p.screen {
-        Running(g, _, _) => g.close(),
-        Unapproved(_, kept) => {
+        .Running(g, _, _) => g.close(),
+        .Unapproved(_, kept) => {
             for k of kept {
                 close_page(k);
             }
         }
-        Loading(pending) => {
+        .Loading(pending) => {
             for k of pending.kept {
                 close_page(k);
             }
@@ -373,7 +378,7 @@ fun state_version_of(p: AppPage): i64 = p.manifest.map(
 
 /** Returns a page's current state, or `None` when it isn't running. */
 fun state_of(p: AppPage): Option<u8[]> = match p.screen {
-    Running(_, state, _) => Some(state),
+    .Running(_, state, _) => Some(state),
     _ => None,
 };
 
@@ -401,14 +406,14 @@ fun failed(name: string, path: string, why: string): AppPage = AppPage {
 
 /** A page for an app that wasn't loaded: stopped, refused, or asking about its key. */
 fun refused(r: Refusal, path: string): AppPage = match r {
-    Failed(name, w) => failed(name, path, w),
-    Unverified(host, _) => AppPage { screen: Screen.Refused(why(r)), ..failed(host, path, "") },
-    Unapproved(host, c) => AppPage { screen: Screen.Unapproved(c, []), ..failed(host, path, "") },
+    .Failed(name, w) => failed(name, path, w),
+    .Unverified(host, _) => AppPage { screen: Screen.Refused(why(r)), ..failed(host, path, "") },
+    .Unapproved(host, c) => AppPage { screen: Screen.Unapproved(c, []), ..failed(host, path, "") },
 };
 
 /** Copies the running screen's title onto the page; a stopped page keeps its last one. */
 fun titled(p: AppPage): AppPage = match p.screen {
-    Running(_, _, d) => AppPage { title: d.title, ..p },
+    .Running(_, _, d) => AppPage { title: d.title, ..p },
     _ => p,
 };
 

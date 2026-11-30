@@ -31,8 +31,8 @@ const ASKED: i64 = 3;
  * identity, or when it can't be read.
  */
 fun backed_up(m: Model): bool = match m.store {
-    Some(s) => match backup_of(s) {
-        Ok(Some(b)) => b.backed_up,
+    .Some(s) => match backup_of(s) {
+        .Ok(.Some(b)) => b.backed_up,
         _ => false,
     },
     None => false,
@@ -46,7 +46,7 @@ fun backed_up(m: Model): bool = match m.store {
  */
 fun open_words(m: Model, tab: i64): Model {
     let s = match m.store {
-        Some(s) => s,
+        .Some(s) => s,
         None => {
             return m;
         }
@@ -55,12 +55,12 @@ fun open_words(m: Model, tab: i64): Model {
         return m;
     }
     match master(s) {
-        Ok(mm) => refreshed(Model {
+        .Ok(mm) => refreshed(Model {
             master: Some(mm),
             backup: Some(BackupCard { tab: tab, card: Card.Showing(words_for(mm)) }),
             ..m,
         }),
-        Err(e) => Model { notice: Some(identity_trouble(e)), ..m },
+        .Err(e) => Model { notice: Some(identity_trouble(e)), ..m },
     }
 }
 
@@ -83,7 +83,7 @@ fun open_restore(m: Model, tab: i64): Model = Model {
 /** Takes one step of the card; a step that doesn't fit where the card is changes nothing. */
 fun step(m: Model, s: Step): Model {
     let open = match m.backup {
-        Some(b) => b,
+        .Some(b) => b,
         None => {
             return m;
         }
@@ -91,12 +91,12 @@ fun step(m: Model, s: Step): Model {
     let at = fun(c: Card): Model = Model { backup: Some(BackupCard { card: c, ..open }), ..m };
     match (open.card, s) {
         (_, Close) => Model { backup: None, ..m },
-        (Showing(shown), Next) => at(Card.Checking(shown, places(), blanks(ASKED), [false; 3])),
-        (Checking(shown, _, _, _), Back) => at(Card.Showing(shown)),
-        (Checking(shown, asked, typed, wrong), Typed(i, text)) if inside(i, ASKED) => {
+        (.Showing(shown), Next) => at(Card.Checking(shown, places(), blanks(ASKED), [false; 3])),
+        (.Checking(shown, _, _, _), Back) => at(Card.Showing(shown)),
+        (.Checking(shown, asked, typed, wrong), .Typed(i, text)) if inside(i, ASKED) => {
             at(Card.Checking(shown, asked, with(typed, i, text), with_flag(wrong, i, false)))
         },
-        (Checking(shown, asked, typed, _), Done) => {
+        (.Checking(shown, asked, typed, _), Done) => {
             let mut wrong: bool[] = [];
             for i in 0..ASKED {
                 wrong.push(!same_word(shown[asked[i]], typed[i]));
@@ -106,19 +106,19 @@ fun step(m: Model, s: Step): Model {
             }
             written(Model { backup: None, ..m })
         },
-        (Restoring(typed, _), Word(i, text)) if inside(i, 12) => {
+        (.Restoring(typed, _), .Word(i, text)) if inside(i, 12) => {
             at(Card.Restoring(with(typed, i, text), false))
         },
-        (Restoring(typed, _), Use) => match secret_of(typed) {
-            Err(_) => at(Card.Restoring(typed, true)),
+        (.Restoring(typed, _), Use) => match secret_of(typed) {
+            .Err(_) => at(Card.Restoring(typed, true)),
             // A computer that has never been anyone just becomes you.
-            Ok(secret) => if has_identity(m) {
+            .Ok(secret) => if has_identity(m) {
                 at(Card.Replacing(secret))
             } else {
                 become(m, secret)
             },
         },
-        (Replacing(secret), Replace) => become(everyone_forgotten(m), secret),
+        (.Replacing(secret), Replace) => become(everyone_forgotten(m), secret),
         _ => m,
     }
 }
@@ -131,8 +131,8 @@ fun step(m: Model, s: Step): Model {
 fun reminded(m: Model): Model = match m.store {
     // Whatever the notice, an app now has your key, so there's an identity
     // to back up and ☰'s dot is read again.
-    Some(s) => match backup_of(s) {
-        Ok(Some(b)) if !b.backed_up && !b.reminded && m.notice.is_none() => Model {
+    .Some(s) => match backup_of(s) {
+        .Ok(.Some(b)) if !b.backed_up && !b.reminded && m.notice.is_none() => Model {
             notice: Some(REMINDER),
             unbacked: true,
             ..m,
@@ -151,10 +151,10 @@ fun reminder_closed(m: Model): Model {
         return m;
     }
     match m.store {
-        Some(s) => match backup_of(s) {
-            Ok(Some(b)) => match note_backup(s, Backup { reminded: true, ..b }) {
-                Ok(()) => m,
-                Err(e) => Model { notice: Some(identity_trouble(e)), ..m },
+        .Some(s) => match backup_of(s) {
+            .Ok(.Some(b)) => match note_backup(s, Backup { reminded: true, ..b }) {
+                .Ok(()) => m,
+                .Err(e) => Model { notice: Some(identity_trouble(e)), ..m },
             },
             _ => m,
         },
@@ -169,7 +169,7 @@ fun reminder_closed(m: Model): Model {
 fun back_up(m: Model): Model {
     let opened = open_settings(Model { menu: false, ..m });
     match opened.current {
-        Some(id) if opened.tabs.any(fun(t) = t.id == id && t.page.path == SETTINGS_KEY) => {
+        .Some(id) if opened.tabs.any(fun(t) = t.id == id && t.page.path == SETTINGS_KEY) => {
             open_words(opened, id)
         }
         _ => opened,
@@ -179,7 +179,7 @@ fun back_up(m: Model): Model {
 /** Reads `m.unbacked` again from the identity file. Call it from `update` only, because it reads a file. */
 fun refreshed(m: Model): Model = Model {
     unbacked: match m.store {
-        Some(s) => unbacked(s),
+        .Some(s) => unbacked(s),
         None => false,
     },
     ..m,
@@ -188,32 +188,32 @@ fun refreshed(m: Model): Model = Model {
 /** Records the words as written down, so they never show again, and takes the reminder away. */
 fun written(m: Model): Model {
     let s = match m.store {
-        Some(s) => s,
+        .Some(s) => s,
         None => {
             return m;
         }
     };
     match note_backup(s, Backup { backed_up: true, reminded: true }) {
-        Ok(()) => Model {
+        .Ok(()) => Model {
             notice: if m.notice == Some(REMINDER) { None } else { m.notice },
             unbacked: false,
             ..m,
         },
-        Err(_) => Model { notice: Some(SAVE_FAILED), ..m },
+        .Err(_) => Model { notice: Some(SAVE_FAILED), ..m },
     }
 }
 
 /** Makes the secret the words stand for who you are here, and closes the card. A failed write changes nothing but the notice. */
 fun become(m: Model, secret: u8[]): Model {
     let s = match m.store {
-        Some(s) => s,
+        .Some(s) => s,
         None => {
             return m;
         }
     };
     match adopt(s, secret) {
-        Ok(mm) => Model { master: Some(mm), backup: None, unbacked: false, ..m },
-        Err(_) => Model { notice: Some(SAVE_FAILED), ..m },
+        .Ok(mm) => Model { master: Some(mm), backup: None, unbacked: false, ..m },
+        .Err(_) => Model { notice: Some(SAVE_FAILED), ..m },
     }
 }
 
@@ -222,7 +222,7 @@ fun become(m: Model, secret: u8[]): Model {
  * unreadable one counts, so restoring still asks before replacing it.
  */
 fun has_identity(m: Model): bool = match m.store {
-    Some(s) => backup_of(s).map(fun(b: Option<Backup>) = b.is_some()).unwrap_or(true),
+    .Some(s) => backup_of(s).map(fun(b: Option<Backup>) = b.is_some()).unwrap_or(true),
     None => false,
 };
 
@@ -253,8 +253,8 @@ fun places(): i64[] {
     // fail, the words are still asked, at fixed places.
     while out.len < ASKED {
         let byte = match random_bytes(1) {
-            Ok(b) => b[0] as i64,
-            Err(_) => {
+            .Ok(b) => b[0] as i64,
+            .Err(_) => {
                 return [2, 6, 10];
             }
         };

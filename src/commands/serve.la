@@ -37,8 +37,8 @@ fun run(argv: string[]): i32 {
         rest.push(argv[i]);
     }
     let (file, port) = match prepare(rest) {
-        Ok(p) => p,
-        Err(e) => {
+        .Ok(p) => p,
+        .Err(e) => {
             eprintln("rapidkoi serve: {e}");
             return 1;
         }
@@ -55,8 +55,8 @@ fun run(argv: string[]): i32 {
     // Listening on 127.0.0.1 only keeps the server unreachable from other
     // machines.
     match http.serve("127.0.0.1:{port}", fun(r: Request) = handle(file, port, r)) {
-        Ok(()) => 0,
-        Err(e) => {
+        .Ok(()) => 0,
+        .Err(e) => {
             eprintln("rapidkoi serve: can't listen on 127.0.0.1:{port}: {e}");
             1
         }
@@ -128,19 +128,19 @@ fun handle(file: string, port: i64, r: Request): Response {
         return http.text(404, "Not here: Rapidkoi fetches {BUNDLE_PATH}");
     }
     let bytes = match read_bytes(file) {
-        Ok(b) => b,
-        Err(e) => {
+        .Ok(b) => b,
+        .Err(e) => {
             return http.text(500, "can't read {file}: {e}");
         }
     };
     // Checked again on every request, so a repack in progress or a broken
     // build is refused here instead of being handed to Rapidkoi.
-    if let Err(e) = read_any(bytes) {
+    if let .Err(e) = read_any(bytes) {
         return http.text(500, reason(e));
     }
     Response {
         status: 200,
-        headers: #{"content-type": "application/vnd.rapidkoi.bundle"},
+        headers: Map { "content-type": "application/vnd.rapidkoi.bundle" },
         body: bytes,
     }
 }
@@ -155,12 +155,12 @@ fun site(dir: string, path: string): Response {
     // gets the landing page.
     if !path.starts_with(SITE_PATH) {
         return match read_bytes("{dir}/index.html") {
-            Ok(bytes) => Response {
+            .Ok(bytes) => Response {
                 status: 200,
-                headers: #{"content-type": "text/html; charset=utf-8"},
+                headers: Map { "content-type": "text/html; charset=utf-8" },
                 body: bytes,
             },
-            Err(_) => http.text(404, "Not here: this site has no landing page"),
+            .Err(_) => http.text(404, "Not here: this site has no landing page"),
         };
     }
     let name = path.slice(SITE_PATH.len, path.len);
@@ -175,8 +175,8 @@ fun site(dir: string, path: string): Response {
         );
     };
     match read_bytes("{dir}{SITE_PATH}{name}") {
-        Ok(bytes) => Response { status: 200, headers: #{"content-type": kind}, body: bytes },
-        Err(_) => http.text(404, "No such build"),
+        .Ok(bytes) => Response { status: 200, headers: Map { "content-type": kind }, body: bytes },
+        .Err(_) => http.text(404, "No such build"),
     }
 }
 

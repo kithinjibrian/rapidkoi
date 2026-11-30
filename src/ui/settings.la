@@ -92,7 +92,7 @@ fun dialog_view(m: Model): View<Msg> {
     if m.renaming.is_some() {
         return strip.rename_view(m);
     }
-    if let Some(q) = grants.question(m) {
+    if let .Some(q) = grants.question(m) {
         return q;
     }
     if m.about {
@@ -104,18 +104,18 @@ fun dialog_view(m: Model): View<Msg> {
     }
     let t = m.theme;
     let name = match page_of(m) {
-        App(p) => p.name,
+        .App(p) => p.name,
         Home => "this app",
     };
     let (title, says, label, msg) = match m.confirm {
-        Some(Forget(_)) => (
+        .Some(.Forget(_)) => (
             "Forget {name}?",
             "Its windows, pin, data and settings here will be removed. Next time you open it, it won't know you.",
             "Forget",
             Msg.Forget,
         ),
         // Forget from App info names App info's app, which may not be open.
-        Some(ForgetInfo) => (
+        .Some(ForgetInfo) => (
             "Forget {m.info.map(fun(i) = i.page.name).unwrap_or("this app")}?",
             "Its windows, pin, data and settings here will be removed. Next time you open it, it won't know you.",
             "Forget",
@@ -142,13 +142,13 @@ fun front(m: Model, p: AppPage, you: Account, reach: Access): View<Msg> {
     let t = m.theme;
     let shows = fun(row: string): bool = grants.shows_row(p, row);
     let mut parts: View<Msg>[] = [app_head(t, p, p.manifest.map(fun(x) = x.version))];
-    if let Some(d) = p.manifest.and_then(fun(x) = x.description) {
+    if let .Some(d) = p.manifest.and_then(fun(x) = x.description) {
         parts.push(sentence(t, d));
     }
     parts.push(separator());
     // An unsigned app can't have an account, so it gets no section rather
     // than one that does nothing.
-    if let Some(x) = you.person {
+    if let .Some(x) = you.person {
         let mut rows: View<Msg>[] = [];
         if shows("account.public_key") {
             rows.push(
@@ -180,12 +180,12 @@ fun front(m: Model, p: AppPage, you: Account, reach: Access): View<Msg> {
             choice(t, "Servers", Some(servers_summary(reach)), Msg.PanelGo(PanelPage.Access)),
         );
     }
-    if let Some(said) = grants.summary(m, p) {
+    if let .Some(said) = grants.summary(m, p) {
         if shows("app_settings.permissions") {
             app_rows.push(choice(t, "Permissions", Some(said), Msg.PanelGo(PanelPage.Permissions)));
         }
     }
-    if let Some(said) = widgets.summary(m, p) {
+    if let .Some(said) = widgets.summary(m, p) {
         if shows("app_settings.widgets") {
             app_rows.push(choice(t, "Widgets", Some(said), Msg.PanelGo(PanelPage.Widgets)));
         }
@@ -281,17 +281,17 @@ fun key_page(m: Model, t: Theme, p: AppPage, you: Account): View<Msg>[] {
         return [line(t, "You are", "Not shared")];
     }
     match you.label {
-        Some(l) => parts.push(line(t, "You are", l)),
+        .Some(l) => parts.push(line(t, "You are", l)),
         None => parts.push(line(t, "You are", "Not signed in yet: {p.name} hasn't asked")),
     }
     // The key itself needs the master secret, already read once the app asked.
     let key = match (p.trust, m.master) {
-        (Some(tr), Some(secret)) => generation_for(m.people, secret, tr.host, tr.origin).and_then(
+        (.Some(tr), .Some(secret)) => generation_for(m.people, secret, tr.host, tr.origin).and_then(
             fun(g: i64) = public_key(secret, tr.host, tr.origin, g),
         ).ok(),
         _ => None,
     };
-    if let Some(k) = key {
+    if let .Some(k) = key {
         parts.push(line(t, "Key", fingerprint(k)));
     }
     parts
@@ -299,7 +299,7 @@ fun key_page(m: Model, t: Theme, p: AppPage, you: Account): View<Msg>[] {
 
 /** The Name page: your name in this app only. The name every app sees is set in Rapidkoi's Settings. */
 fun name_page(you: Account): View<Msg>[] = match you.person {
-    Some(x) => [
+    .Some(x) => [
         ui_input(
             x.first,
             fun(s: string) = Msg.SetName(NameScope.ThisApp, NamePart.First, s),
@@ -316,7 +316,7 @@ fun name_page(you: Account): View<Msg>[] = match you.person {
 /** The name this app sees: its own, else the one for every app, else "Not set"; cut to fit the row. */
 fun name_shown(m: Model, you: Account): string {
     let (first, last) = match you.person {
-        Some(x) => name_in(m.people, x.host, x.origin),
+        .Some(x) => name_in(m.people, x.host, x.origin),
         None => ("", ""),
     };
     let both = "{first} {last}".trim();
@@ -381,7 +381,7 @@ fun servers_page(t: Theme, a: Access): View<Msg>[] {
 /** Its own server first, then the declared ones. */
 fun listed(a: Access): string[] {
     let mut all: string[] = [];
-    if let Some(o) = a.own {
+    if let .Some(o) = a.own {
         all.push(o);
     }
     for s of a.servers {
@@ -408,7 +408,7 @@ fun kept(p: AppPage): string = size(saved(p) + p.data_size.unwrap_or(0));
 
 /** How many bytes the app saved: its state, 0 for none or an empty one (`{}`, one CBOR byte). */
 fun saved(p: AppPage): i64 = match state_of(p) {
-    Some(bytes) if bytes != [0xa0] => bytes.len,
+    .Some(bytes) if bytes != [0xa0] => bytes.len,
     _ => 0,
 };
 

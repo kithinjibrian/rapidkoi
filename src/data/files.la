@@ -47,14 +47,14 @@ const CANT_SAVE: string = "Rapidkoi couldn't save this file";
  */
 fun open_into(db: string, path: string, key: string, edit: bool): Filed {
     let bytes = match whole(path) {
-        Ok(b) => b,
-        Err(why) => {
+        .Ok(b) => b,
+        .Err(why) => {
             return Filed.Failed(why);
         }
     };
     match call(db, Call.Write([BatchStep.BlobSet(key, bytes, None)])) {
-        Answer(_, _) => Filed.Opened(key, name_of(path), bytes.len, path, sha256(bytes), edit),
-        Failed(why) => Filed.Failed(why),
+        .Answer(_, _) => Filed.Opened(key, name_of(path), bytes.len, path, sha256(bytes), edit),
+        .Failed(why) => Filed.Failed(why),
     }
 }
 
@@ -68,8 +68,8 @@ fun open_into(db: string, path: string, key: string, edit: bool): Filed {
  */
 fun save_back(db: string, path: string, handle: string, key: string, expected: u8[]): Filed {
     let bytes = match blob_of(db, key) {
-        Ok(b) => b,
-        Err(why) => {
+        .Ok(b) => b,
+        .Err(why) => {
             return Filed.Failed(why);
         }
     };
@@ -79,16 +79,16 @@ fun save_back(db: string, path: string, handle: string, key: string, expected: u
         return Filed.Failed(CHANGED);
     }
     match write_safely(path, bytes, Some(expected)) {
-        Ok(()) => Filed.Saved(handle, bytes.len, sha256(bytes)),
-        Err(Changed) => Filed.Failed(CHANGED),
-        Err(Disk(_)) => Filed.Failed(CANT_SAVE),
+        .Ok(()) => Filed.Saved(handle, bytes.len, sha256(bytes)),
+        .Err(Changed) => Filed.Failed(CHANGED),
+        .Err(.Disk(_)) => Filed.Failed(CANT_SAVE),
     }
 }
 
 /** Says whether the file at `path` is still there and still hashes to `expected`. */
 fun unchanged(path: string, expected: u8[]): bool = match whole(path) {
-    Ok(now) => sha256(now) == expected,
-    Err(_) => false,
+    .Ok(now) => sha256(now) == expected,
+    .Err(_) => false,
 };
 
 /** Why `write_safely` didn't write. */
@@ -107,14 +107,14 @@ enum Unwritten {
  */
 fun save_new(db: string, path: string, key: string): Filed {
     let bytes = match blob_of(db, key) {
-        Ok(b) => b,
-        Err(why) => {
+        .Ok(b) => b,
+        .Err(why) => {
             return Filed.Failed(why);
         }
     };
     match write_safely(path, bytes, None) {
-        Ok(()) => Filed.SavedAs(name_of(path), bytes.len, path, sha256(bytes)),
-        Err(_) => Filed.Failed(CANT_SAVE),
+        .Ok(()) => Filed.SavedAs(name_of(path), bytes.len, path, sha256(bytes)),
+        .Err(_) => Filed.Failed(CANT_SAVE),
     }
 }
 
@@ -141,11 +141,11 @@ fun whole(path: string): Result<u8[], string> {
 /** A blob's whole bytes, or the app's sentence. */
 fun blob_of(db: string, key: string): Result<u8[], string> {
     match call(db, Call.BlobGet(BlobRead { key: key, from: 0, len: MAX_BLOB, hash: None })) {
-        Answer(v, _) => match v.get("bytes") {
-            Some(Bytes(b)) => Ok(b),
+        .Answer(v, _) => match v.get("bytes") {
+            .Some(.Bytes(b)) => Ok(b),
             _ => Err(CANT_READ),
         },
-        Failed(why) => Err(why),
+        .Failed(why) => Err(why),
     }
 }
 
@@ -176,13 +176,13 @@ fun write_safely(path: string, bytes: u8[], expected: Option<u8[]>): Result<(), 
     // change in the moment between this look and the rename can still be
     // lost; nothing short of the editors agreeing on a lock prevents that.
     let done: Result<(), Unwritten> = match written {
-        Err(e) => Err(Unwritten.Disk(e)),
-        Ok(()) => match expected {
-            Some(h) if !unchanged(path, h) => Err(Unwritten.Changed),
+        .Err(e) => Err(Unwritten.Disk(e)),
+        .Ok(()) => match expected {
+            .Some(h) if !unchanged(path, h) => Err(Unwritten.Changed),
             _ => fs.rename(tmp, path).map_err(Unwritten.Disk),
         },
     };
-    if let Err(e) = done {
+    if let .Err(e) = done {
         // Never leave a half-written temporary file in the person's folder.
         let _ = fs.remove_file(tmp);
         return Err(e);

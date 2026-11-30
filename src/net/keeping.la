@@ -104,23 +104,23 @@ fun open_app(
     keeping: Option<Keeping>,
 ): Fetched {
     let kp = match keeping {
-        Some(k) => k,
+        .Some(k) => k,
         None => {
             return fetch_app(a, known, net, timeout_ms);
         }
     };
     let host = shown(a);
     let first = match kp.origin {
-        Some(o) => Some(o),
+        .Some(o) => Some(o),
         None => signer_of_old(kp.store, host),
     };
     let origin = match first {
-        Some(o) => o,
+        .Some(o) => o,
         // No app is known here yet, so whatever the site serves is kept as
         // an app of its own, under the key that signed it.
         None => {
             let f = fetch_app(a, known, net, timeout_ms);
-            if let Signed(v, _, _, src) = f {
+            if let .Signed(v, _, _, src) = f {
                 if current_of(src, host) == Some(v.opened.bundle.manifest.version) {
                     kept_fetched(kp, kept_for(kp.store, host, v.trust.origin), src);
                 }
@@ -142,10 +142,10 @@ fun open_app(
         match from_kept(k, mine, host, a.version, false) {
             // A copy built for another contract can't run here, and the site
             // may have a rebuilt one.
-            Some(Signed(v, _, _, _)) if !runs_here(v.opened.bundle.manifest) => {
+            .Some(.Signed(v, _, _, _)) if !runs_here(v.opened.bundle.manifest) => {
                 remove(k).unwrap_or(());
             }
-            Some(f) => {
+            .Some(f) => {
                 return f;
             }
             None => {}
@@ -153,7 +153,7 @@ fun open_app(
     }
     let f = fetch_app(a, mine, net, timeout_ms);
     match f {
-        Signed(v, _, _, src) => {
+        .Signed(v, _, _, src) => {
             // A link's older version runs, but only the current one is kept.
             if current_of(src, host) == Some(v.opened.bundle.manifest.version) {
                 kept_fetched(kp, k, src);
@@ -162,10 +162,10 @@ fun open_app(
         }
         // The site couldn't be loaded, most likely because it couldn't be
         // reached: the kept copy opens, whatever version was asked for.
-        Refused(Failed(_, _)) if has(k) => from_kept(k, mine, host, None, true).unwrap_or(f),
+        .Refused(.Failed(_, _)) if has(k) => from_kept(k, mine, host, None, true).unwrap_or(f),
         // Another publisher signs the site now. A changed key never takes
         // the person's version away: it keeps opening from its copy.
-        Refused(Unapproved(_, c)) if has(k) => {
+        .Refused(.Unapproved(_, c)) if has(k) => {
             write_meta(k, Meta { moved: Some(c.new), ..meta_of(k) }).unwrap_or(());
             from_kept(k, mine, host, None, false).unwrap_or(f)
         }
@@ -203,7 +203,7 @@ fun refresh(
     let (checked, src) = check_signed(Address { version: None, ..a }, known, net, timeout_ms, None);
     let withdrawn = withdrawn_in(src, host, version);
     match checked {
-        Ok((v, r)) => {
+        .Ok((v, r)) => {
             let newer = !equal(v.trust.build, running);
             let meta = meta_of(k);
             if newer {
@@ -219,18 +219,18 @@ fun refresh(
         }
         // The site wasn't reached (offline, a failed lookup, a timeout),
         // so nothing changes. An error status means it was reached.
-        Err(Fetch(_, why)) if !why.starts_with("the server answered") => Refreshed.Unreachable,
-        Err(Withdrawn(_, _)) | Err(NoCurrent(_)) => {
+        .Err(.Fetch(_, why)) if !why.starts_with("the server answered") => Refreshed.Unreachable,
+        .Err(.Withdrawn(_, _)) | .Err(.NoCurrent(_)) => {
             remove(k).unwrap_or(());
             Refreshed.Gone(withdrawn)
         }
         // Another publisher's key with no trail: the copy stays as the
         // person's version.
-        Err(Unapproved(c)) => {
+        .Err(.Unapproved(c)) => {
             write_meta(k, Meta { moved: Some(c.new), ..meta_of(k) }).unwrap_or(());
             Refreshed.Moved(c.new)
         }
-        Err(_) => {
+        .Err(_) => {
             remove(k).unwrap_or(());
             Refreshed.Refused
         }

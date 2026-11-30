@@ -199,13 +199,13 @@ fun with_pages(engine: Engine, pages: AppPage[]): Model {
         bell: false,
         about: false,
         now: 0,
-        offsets: #{},
+        offsets: Map {},
         loads: 0,
         network: Network { ca_file: None, hosts: [] },
         people: nobody(),
         master: None,
         overflow: (-1, 0, 0),
-        writing: #{},
+        writing: Map {},
         files: no_files(),
     }
 }
@@ -219,8 +219,8 @@ fun with_network(m: Model, net: Network): Model = Model { network: net, ..m };
 
 /** Returns what the window shows: home, or the current tab's app. */
 fun page_of(m: Model): Page = match m.current {
-    Some(id) => match app(m, id) {
-        Some(a) => Page.App(a),
+    .Some(id) => match app(m, id) {
+        .Some(a) => Page.App(a),
         None => Page.Home,
     },
     None => Page.Home,
@@ -228,15 +228,15 @@ fun page_of(m: Model): Page = match m.current {
 
 /** Returns the app the ⚙'s rows act on: App info's while it's shown, else the app in front; `None` on home. */
 fun settings_page(m: Model): Option<AppPage> = match (m.info, page_of(m)) {
-    (Some(i), _) => Some(i.page),
-    (None, App(a)) => Some(a),
+    (.Some(i), _) => Some(i.page),
+    (None, .App(a)) => Some(a),
     (None, Home) => None,
 };
 
 /** Returns the window's title: "Rapidkoi" on home, "Rapidkoi — {title or name}" on an app. */
 fun title_of(m: Model): string = match page_of(m) {
     Home => "Rapidkoi",
-    App(a) => "Rapidkoi — {a.title.unwrap_or(a.name)}",
+    .App(a) => "Rapidkoi — {a.title.unwrap_or(a.name)}",
 };
 
 /**
@@ -244,7 +244,7 @@ fun title_of(m: Model): string = match page_of(m) {
  * `new_blank` shows. The app that was showing stays open in its tab.
  */
 fun go_home(m: Model): Model = match m.current {
-    Some(id) if is_blank(m, id) => Model { draft: "", editing: false, panel: None, ..m },
+    .Some(id) if is_blank(m, id) => Model { draft: "", editing: false, panel: None, ..m },
     _ => new_blank(m),
 };
 
@@ -256,7 +256,7 @@ fun new_blank(m: Model): Model {
         return Model {
             current: Some(id),
             last: match m.current {
-                Some(c) if app(m, c).is_some() => Some(c),
+                .Some(c) if app(m, c).is_some() => Some(c),
                 _ => m.last,
             },
             draft: "",
@@ -273,7 +273,7 @@ fun new_blank(m: Model): Model {
         next: m.next + 1,
         // The app that was showing is the one to go back to.
         last: match m.current {
-            Some(id) if app(m, id).is_some() => Some(id),
+            .Some(id) if app(m, id).is_some() => Some(id),
             _ => m.last,
         },
         draft: "",
@@ -288,8 +288,8 @@ fun new_blank(m: Model): Model {
  * whatever the scheme, with or without a route), or one file path.
  */
 fun same_app(a: string, b: string): bool = match (parse(a), parse(b)) {
-    (Ok(x), Ok(y)) => x.host == y.host && x.port == y.port,
-    (Err(_), Err(_)) => a == b,
+    (.Ok(x), .Ok(y)) => x.host == y.host && x.port == y.port,
+    (.Err(_), .Err(_)) => a == b,
     _ => false,
 };
 
@@ -324,7 +324,7 @@ fun order(m: Model): i64[] {
 
 /** Returns the id the next app placed will take: the current empty tab's, which it fills, else a new one. */
 fun slot(m: Model): i64 = match m.current {
-    Some(id) if is_blank(m, id) => id,
+    .Some(id) if is_blank(m, id) => id,
     _ => m.next,
 };
 
@@ -363,7 +363,7 @@ fun close(m: Model, id: i64): Model {
     // with it: state lives with its window, and what should last belongs in
     // the app's storage.
     let mut places = m.recent;
-    if let Some(a) = app(m, id) {
+    if let .Some(a) = app(m, id) {
         places = remember(m.recent, m.people, a, m.now);
         close_page(a);
     }

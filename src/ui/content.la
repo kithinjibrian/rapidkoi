@@ -39,9 +39,9 @@ fun app_view(id: i64, a: AppPage, m: Model): View<Msg> {
     let shown = match a.screen {
         // The text parts are filled in while drawing, so the app can show
         // your name and times in your zone without ever learning them.
-        Running(_, state, d) => {
+        .Running(_, state, d) => {
             let (first, last) = match a.trust {
-                Some(t) => name_in(m.people, t.host, t.origin),
+                .Some(t) => name_in(m.people, t.host, t.origin),
                 None => (m.people.first, m.people.last),
             };
             let own = own_of(a, m);
@@ -57,12 +57,12 @@ fun app_view(id: i64, a: AppPage, m: Model): View<Msg> {
                 ),
             )
         }
-        Stopped(why, can_restart) => stopped(why, can_restart, m.theme),
-        Refused(why) => refused(why, m.theme),
-        Loading(p) => loading(a.name, if now > p.started { now - p.started } else { 0 }, m.theme),
+        .Stopped(why, can_restart) => stopped(why, can_restart, m.theme),
+        .Refused(why) => refused(why, m.theme),
+        .Loading(p) => loading(a.name, if now > p.started { now - p.started } else { 0 }, m.theme),
         // This is Rapidkoi's own question, not the app's, so its messages
         // are the window's and aren't tagged with the tab.
-        Unapproved(c, kept) => {
+        .Unapproved(c, kept) => {
             return unapproved(c, kept.len > 0, m.theme);
         }
     };
@@ -88,7 +88,7 @@ fun screen_key(
 ): string {
     let shown = kept.map(fun(p: (string, Kept)) = match p.1 {
         Coming => "{p.0}:coming",
-        Here(bytes, size, _) => "{p.0}:here:{bytes.len}:{size}",
+        .Here(bytes, size, _) => "{p.0}:here:{bytes.len}:{size}",
         Gone => "{p.0}:gone",
     });
     "{id}|{hex(sha256(state))}|{t.name}|{t.scale}|{own.colours}|{own.text_size}|{first}|{last}|{shown.join(",")}"
@@ -130,12 +130,12 @@ fun sized<M>(v: View<M>, m: Model): View<M> {
  * Rapidkoi's own page failing isn't something the person can act on.
  */
 fun newtab_view(m: Model): View<Msg> = match m.newtab {
-    Some(p) => match p.screen {
+    .Some(p) => match p.screen {
         // Its messages go to it alone, as a tab's go to its app. It is
         // Rapidkoi's own app, so it gets the name you use everywhere rather
         // than one site's. Rapidkoi draws your widgets into its `widgets`
         // slot.
-        Running(_, _, d) => sized(
+        .Running(_, _, d) => sized(
             screen_with(
                 fill(pictured(d.root, p, m), m.people.first, m.people.last, m.offsets, m.now),
                 m.theme,
@@ -183,11 +183,11 @@ fun with_shown(
     kept: (string, Kept)[],
     icon: fun(string): u8[],
 ): Node = match n {
-    Pictured(p, look) => Node.Pictured(
+    .Pictured(p, look) => Node.Pictured(
         Picture { shown: shown_of(p.source, assets, kept, icon), ..p },
         look,
     ),
-    Boxed(look, facts, press, context, kids) => Node.Boxed(
+    .Boxed(look, facts, press, context, kids) => Node.Boxed(
         look,
         facts,
         press,
@@ -205,11 +205,11 @@ fun shown_of(
 ): Shown {
     // Rapidkoi already holds every app's icon, so it is shown at once and
     // never fetched.
-    if let Some(place) = icon_of(source) {
+    if let .Some(place) = icon_of(source) {
         return Shown.Ready(icon(place));
     }
     match asset_of(source) {
-        Some(name) => {
+        .Some(name) => {
             for (n, bytes) of assets {
                 if n == name {
                     return Shown.Ready(bytes);
@@ -223,7 +223,7 @@ fun shown_of(
             for (s, k) of kept {
                 if s == source {
                     return match k {
-                        Here(bytes, _, _) => Shown.Ready(bytes),
+                        .Here(bytes, _, _) => Shown.Ready(bytes),
                         Coming => Shown.Waiting,
                         Gone => Shown.Broken,
                     };

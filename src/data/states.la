@@ -153,16 +153,16 @@ fun keep_in(s: Store, sv: Saved, instance: string): Result<(), StoreError> {
     let mut when = 0;
     for n of names {
         let used = match read_bytes("{sub.dir}/{n}") {
-            Ok(b) => match decode(b, Limits {
+            .Ok(b) => match decode(b, Limits {
                 max_depth: 2,
                 max_items: 32,
                 max_bytes: MAX_FILE,
                 max_string: MAX_FILE,
             }) {
-                Ok(v) => whole(v, "used"),
-                Err(_) => -1,
+                .Ok(v) => whole(v, "used"),
+                .Err(_) => -1,
             },
-            Err(_) => -1,
+            .Err(_) => -1,
         };
         if oldest == "" || used < when {
             oldest = n;
@@ -222,14 +222,14 @@ fun drop_state_in(
 fun drop_host_instance(s: Store, host: string, instance: string): Result<(), StoreError> {
     let sub = folder(s);
     for n of files(sub) {
-        if let Ok(b) = read_bytes("{sub.dir}/{n}") {
+        if let .Ok(b) = read_bytes("{sub.dir}/{n}") {
             let bounds = Limits {
                 max_depth: 2,
                 max_items: 32,
                 max_bytes: MAX_FILE,
                 max_string: MAX_FILE,
             };
-            if let Ok(v) = decode(b, bounds) {
+            if let .Ok(v) = decode(b, bounds) {
                 let named = text(v, "instance").unwrap_or("");
                 if text(v, "host") == Some(host) && named == instance && instance != "" {
                     remove(sub, n)?;
@@ -246,7 +246,7 @@ fun drop_host_instance(s: Store, host: string, instance: string): Result<(), Sto
  */
 fun move_state(s: Store, host: string, old: u8[], new: u8[]): Result<(), StoreError> {
     for instance of saved_instances(s, host, old) {
-        if let Read(sv) = saved_state_in(s, host, old, instance) {
+        if let .Read(sv) = saved_state_in(s, host, old, instance) {
             keep_in(s, Saved { key: new, ..sv }, instance)?;
             remove(folder(s), instance_name(host, old, instance))?;
         }
@@ -259,14 +259,14 @@ fun saved_instances(s: Store, host: string, key: u8[]): string[] {
     let sub = folder(s);
     let mut out: string[] = [];
     for n of files(sub) {
-        if let Ok(b) = read_bytes("{sub.dir}/{n}") {
+        if let .Ok(b) = read_bytes("{sub.dir}/{n}") {
             let bounds = Limits {
                 max_depth: 2,
                 max_items: 32,
                 max_bytes: MAX_FILE,
                 max_string: MAX_FILE,
             };
-            if let Ok(v) = decode(b, bounds) {
+            if let .Ok(v) = decode(b, bounds) {
                 let mine = text(v, "host") == Some(host) && blob(v, "key").map(
                     fun(k: u8[]) = equal(k, key),
                 ).unwrap_or(false);
@@ -286,8 +286,8 @@ fun folder(s: Store): Store = store_at("{s.dir}/states");
 
 /** The state files: names of 64 characters and no dot, so no `.tmp` or `.broken` file. */
 fun files(sub: Store): string[] = match fs.list_dir(sub.dir) {
-    Ok(all) => all.filter(fun(n: string) = n.len == 64 && !n.contains(".")),
-    Err(_) => [],
+    .Ok(all) => all.filter(fun(n: string) = n.len == 64 && !n.contains(".")),
+    .Err(_) => [],
 };
 
 fun whole(v: Value, field: string): i64 = v.get(field).map(
@@ -297,11 +297,11 @@ fun whole(v: Value, field: string): i64 = v.get(field).map(
 fun entry(key: string, v: Value): Entry = Entry { key: Value.Text(key), value: v };
 
 fun text(v: Value, field: string): Option<string> = match v.get(field) {
-    Some(Text(s)) => Some(s),
+    .Some(.Text(s)) => Some(s),
     _ => None,
 };
 
 fun blob(v: Value, field: string): Option<u8[]> = match v.get(field) {
-    Some(Bytes(b)) => Some(b),
+    .Some(.Bytes(b)) => Some(b),
     _ => None,
 };

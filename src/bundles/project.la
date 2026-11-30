@@ -103,7 +103,7 @@ fun parse_project(text: string, dir: string, home: Option<string>): Result<Proje
         let known = k == "app" || k == "banners" || k == "assets" || k == "publish" || k == "network" || k == "colors" || k == "widgets";
         if !known {
             return Err(match as_table(v) {
-                Some(_) => ProjectError.UnknownTable(k),
+                .Some(_) => ProjectError.UnknownTable(k),
                 None => ProjectError.UnknownKey("", k),
             });
         }
@@ -133,7 +133,7 @@ fun parse_project(text: string, dir: string, home: Option<string>): Result<Proje
     let key = match words(publish, "publish", "key")? {
         // Made absolute like every other path, so keygen's check that the
         // key is outside the project sees where it really goes.
-        Some(k) => Some(at(dir, expand(k, home, "publish", "key")?)),
+        .Some(k) => Some(at(dir, expand(k, home, "publish", "key")?)),
         None => None,
     };
     Ok(Project {
@@ -158,22 +158,22 @@ fun parse_project(text: string, dir: string, home: Option<string>): Result<Proje
 
 /** A plain sentence for a project error, starting `rapidkoi.toml: `. */
 fun reason(e: ProjectError): string = "rapidkoi.toml: " + match e {
-    Unreadable(why) => "can't read it: {why}",
-    Toml(message) => message,
-    Missing(t, k) => "[{t}] needs {k}",
-    Wrong(t, k, what) => if what == "at least 1" {
+    .Unreadable(why) => "can't read it: {why}",
+    .Toml(message) => message,
+    .Missing(t, k) => "[{t}] needs {k}",
+    .Wrong(t, k, what) => if what == "at least 1" {
         "[{t}] {k} must be at least 1"
     } else {
         "[{t}] {k} must be {what}"
     },
-    UnknownTable(t) => "unknown table [{t}]",
-    UnknownKey(t, k) => if t == "" {
+    .UnknownTable(t) => "unknown table [{t}]",
+    .UnknownKey(t, k) => if t == "" {
         "unknown key {k} (did you mean [app] {k}?)"
     } else {
         "unknown key [{t}] {k}"
     },
-    BadWidget(why) => "[[widgets]] {why}",
-    NoHome(t, k) => "[{t}] {k} starts with ~/ but $HOME isn't set",
+    .BadWidget(why) => "[[widgets]] {why}",
+    .NoHome(t, k) => "[{t}] {k} starts with ~/ but $HOME isn't set",
 };
 
 /** A table, or an empty one when it's absent. */
@@ -181,8 +181,8 @@ fun table(
     doc: Map<string, Value>,
     name: string,
 ): Result<Map<string, Value>, ProjectError> = match doc.get(name) {
-    Some(v) => as_table(v).ok_or(ProjectError.Wrong(name, name, "a table")),
-    None => Ok(#{}),
+    .Some(v) => as_table(v).ok_or(ProjectError.Wrong(name, name, "a table")),
+    None => Ok(Map {}),
 };
 
 /** Refuses keys a table doesn't have. */
@@ -200,8 +200,8 @@ fun words(
     name: string,
     key: string,
 ): Result<Option<string>, ProjectError> = match t.get(key) {
-    Some(v) => match as_text(v) {
-        Some(s) => Ok(Some(s)),
+    .Some(v) => match as_text(v) {
+        .Some(s) => Ok(Some(s)),
         None => Err(ProjectError.Wrong(name, key, "text")),
     },
     None => Ok(None),
@@ -212,7 +212,7 @@ fun required(
     name: string,
     key: string,
 ): Result<string, ProjectError> = match words(t, name, key)? {
-    Some(s) => Ok(s),
+    .Some(s) => Ok(s),
     None => Err(ProjectError.Missing(name, key)),
 };
 
@@ -221,8 +221,8 @@ fun whole(
     name: string,
     key: string,
 ): Result<Option<i64>, ProjectError> = match t.get(key) {
-    Some(v) => match as_i64(v) {
-        Some(n) => Ok(Some(n)),
+    .Some(v) => match as_i64(v) {
+        .Some(n) => Ok(Some(n)),
         None => Err(ProjectError.Wrong(name, key, "a whole number")),
     },
     None => Ok(None),
@@ -232,7 +232,7 @@ fun whole(
 fun names(t: Map<string, Value>, name: string, key: string): Result<string[], ProjectError> {
     let wrong = ProjectError.Wrong(name, key, "a list of server names");
     let items = match t.get(key) {
-        Some(v) => as_array(v).ok_or(wrong)?,
+        .Some(v) => as_array(v).ok_or(wrong)?,
         None => [],
     };
     let mut out: string[] = [];
@@ -251,7 +251,7 @@ fun files(
     let mut out: (string, string)[] = [];
     for (k, v) of t {
         match as_text(v) {
-            Some(p) => out.push((k, at(dir, p))),
+            .Some(p) => out.push((k, at(dir, p))),
             None => {
                 return Err(ProjectError.Wrong(name, k, "a file path"));
             }
@@ -271,7 +271,7 @@ fun widgets_in(doc: Map<string, Value>): Result<Widget[], ProjectError> {
         "a list of tables, each a name and a label",
     );
     let items = match doc.get("widgets") {
-        Some(v) => as_array(v).ok_or(wrong)?,
+        .Some(v) => as_array(v).ok_or(wrong)?,
         None => [],
     };
     let mut out: Widget[] = [];
@@ -284,9 +284,9 @@ fun widgets_in(doc: Map<string, Value>): Result<Widget[], ProjectError> {
         });
     }
     match check_widgets(out) {
-        Ok(()) => Ok(out),
-        Err(Wrong(_, why)) => Err(ProjectError.BadWidget(why)),
-        Err(_) => Err(wrong),
+        .Ok(()) => Ok(out),
+        .Err(.Wrong(_, why)) => Err(ProjectError.BadWidget(why)),
+        .Err(_) => Err(wrong),
     }
 }
 
@@ -299,7 +299,7 @@ fun expand(p: string, home: Option<string>, t: string, k: string): Result<string
         return Ok(p);
     }
     match home {
-        Some(h) => Ok(h + p.slice(1, p.len)),
+        .Some(h) => Ok(h + p.slice(1, p.len)),
         None => Err(ProjectError.NoHome(t, k)),
     }
 }

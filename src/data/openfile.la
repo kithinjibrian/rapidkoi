@@ -68,19 +68,19 @@ fun open_file(o: Open): u8[] = encode(Value.Map([
             entry("instance", Value.Text(t.instance)),
             entry("seen", Value.int(t.seen)),
         ];
-        if let Some(l) = t.label {
+        if let .Some(l) = t.label {
             fields.push(entry("label", Value.Text(l)));
         }
         if t.link.len > 0 {
             fields.push(entry("link", Value.Array(t.link.map(fun(n: string) = Value.Text(n)))));
         }
-        if let Some(o) = t.origin {
+        if let .Some(o) = t.origin {
             fields.push(entry("origin", Value.Bytes(o)));
         }
         Value.Map(fields)
     }))),
     entry("current", match o.current {
-        Some(i) => Value.int(i),
+        .Some(i) => Value.int(i),
         None => Value.Null,
     }),
     entry("apps", Value.Array(o.apps.map(face_value))),
@@ -107,7 +107,7 @@ fun read_open(bytes: u8[]): Result<Open, Unreadable> {
         MAX_OPEN_FILE,
     )?;
     let items = match v.get("tabs") {
-        Some(Array(xs)) => xs,
+        .Some(.Array(xs)) => xs,
         _ => {
             return Err(Unreadable.Broken("its tabs aren't a list"));
         }
@@ -132,7 +132,7 @@ fun read_open(bytes: u8[]): Result<Open, Unreadable> {
         // Which app at the address; an unsigned app, or a tab saved by an
         // older Rapidkoi, names none.
         let origin = match blob(x, "origin") {
-            Some(o) if o.len == 32 => Some(o),
+            .Some(o) if o.len == 32 => Some(o),
             None => None,
             _ => {
                 return Err(Unreadable.Broken("a tab's app key isn't 32 bytes"));
@@ -147,9 +147,9 @@ fun read_open(bytes: u8[]): Result<Open, Unreadable> {
         // Read back with the same checks as an app's link; a tab saved
         // before links existed has none.
         let link = match read_link(x.get("link")) {
-            Ok(Set(names)) => names,
-            Ok(_) => [],
-            Err(_) => {
+            .Ok(.Set(names)) => names,
+            .Ok(_) => [],
+            .Err(_) => {
                 return Err(Unreadable.Broken("a tab's link isn't field names"));
             }
         };
@@ -163,9 +163,9 @@ fun read_open(bytes: u8[]): Result<Open, Unreadable> {
         });
     }
     let current = match v.get("current") {
-        Some(Null) | None => None,
-        Some(n) => match n.as_i64() {
-            Some(i) if i >= 0 && i < found.len => Some(i),
+        .Some(Null) | None => None,
+        .Some(n) => match n.as_i64() {
+            .Some(i) if i >= 0 && i < found.len => Some(i),
             _ => {
                 return Err(Unreadable.Broken("the tab in front isn't one of them"));
             }
@@ -182,8 +182,8 @@ fun read_open(bytes: u8[]): Result<Open, Unreadable> {
 fun read_faces(v: Option<Value>): Result<Face[], Unreadable> {
     let items = match v {
         None => [],
-        Some(Array(xs)) => xs,
-        Some(_) => {
+        .Some(.Array(xs)) => xs,
+        .Some(_) => {
             return Err(Unreadable.Broken("its apps aren't a list"));
         }
     };

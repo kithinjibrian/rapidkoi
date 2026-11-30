@@ -88,31 +88,31 @@ fun fetch_app(a: Address, known: Identity[], net: Network, timeout_ms: i64): Fet
         // A link's version opens while the site lists it.
         let (fetched, source) = check_signed(a, known, net, timeout_ms, a.version);
         match fetched {
-            Ok((v, r)) => {
+            .Ok((v, r)) => {
                 return Fetched.Signed(v, r, known, source);
             }
-            Err(Unsigned) if a.secure => {
+            .Err(Unsigned) if a.secure => {
                 return fail("{host} has no Rapidkoi key, so it can't be verified");
             }
-            Err(Unsigned) => {}
-            Err(Unapproved(c)) => {
+            .Err(Unsigned) => {}
+            .Err(.Unapproved(c)) => {
                 return Fetched.Refused(Refusal.Unapproved(host, c));
             }
             // A file the server answered with an error status is worded by
             // `verify.reason`, which names the file; any other failure to
             // fetch is a network failure, worded as one.
-            Err(Fetch(_, why)) if !why.starts_with("the server answered") => {
+            .Err(.Fetch(_, why)) if !why.starts_with("the server answered") => {
                 return fail(failure(host, why, timeout_ms));
             }
-            Err(e) => {
+            .Err(e) => {
                 return Fetched.Refused(Refusal.Unverified(host, verify_reason(e)));
             }
         }
     }
     match get(a, url(a), net, timeout_ms) {
-        Ok((200, body)) => Fetched.Unsigned(host, body),
-        Ok((status, _)) => fail("The development server answered {status}"),
-        Err(why) => fail(failure(host, why, timeout_ms)),
+        .Ok((200, body)) => Fetched.Unsigned(host, body),
+        .Ok((status, _)) => fail("The development server answered {status}"),
+        .Err(why) => fail(failure(host, why, timeout_ms)),
     }
 }
 
@@ -137,7 +137,7 @@ fun check_signed(
         shown(a),
         fun(p: string) {
             let r = get(a, site_url(a, p), net, timeout_ms);
-            if let Ok((200, body)) = r {
+            if let .Ok((200, body)) = r {
                 got.update(fun(all: (string, u8[])[]) {
                     let mut next = all;
                     next.push((p, body));
@@ -178,12 +178,12 @@ fun check_signed(
  */
 fun get(a: Address, target: string, net: Network, timeout_ms: i64): Result<(i64, u8[]), string> {
     let bounds = Limits { body: MAX_BUNDLE, timeout_ms: timeout_ms, ..http.limits() };
-    let r = match dial(a, "GET", target, #{}, [], bounds, net) {
-        Ok(r) => r,
-        Err(Refused(e)) => {
+    let r = match dial(a, "GET", target, Map {}, [], bounds, net) {
+        .Ok(r) => r,
+        .Err(.Refused(e)) => {
             return Err("refused: {network_reason(e, "")}");
         }
-        Err(Failed(why)) => {
+        .Err(.Failed(why)) => {
             return Err(why);
         }
     };

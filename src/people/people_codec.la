@@ -107,7 +107,7 @@ fun read_people(bytes: u8[]): Result<People, Unreadable> {
     let first = name(v, "first")?;
     let last = name(v, "last")?;
     let items = match v.get("apps") {
-        Some(Array(xs)) => xs,
+        .Some(.Array(xs)) => xs,
         _ => {
             return Err(bad("its apps aren't a list"));
         }
@@ -122,7 +122,7 @@ fun read_people(bytes: u8[]): Result<People, Unreadable> {
             return Err(bad("an app's host isn't a host name"));
         }
         let origin = match x.get("origin") {
-            Some(Bytes(b)) if b.len == 32 => b,
+            .Some(.Bytes(b)) if b.len == 32 => b,
             _ => {
                 return Err(bad("an app's origin key isn't 32 bytes"));
             }
@@ -175,8 +175,8 @@ fun signs_in(x: Value, format: i64): Result<bool, Unreadable> = match (
     flag(x, "auto"),
     flag(x, "signed_out"),
 ) {
-    (true, Some(on), _, _) => Ok(on),
-    (false, _, Some(auto), Some(out)) => Ok(auto && !out),
+    (true, .Some(on), _, _) => Ok(on),
+    (false, _, .Some(auto), .Some(out)) => Ok(auto && !out),
     _ => Err(Unreadable.Broken("an app's Sign in isn't true or false")),
 };
 
@@ -186,7 +186,7 @@ fun looks_in(v: Value, format: i64): Result<OwnLooks[], Unreadable> {
         return Ok([]);
     }
     let items = match v.get("looks") {
-        Some(Array(xs)) if xs.len <= MAX_PEOPLE => xs,
+        .Some(.Array(xs)) if xs.len <= MAX_PEOPLE => xs,
         _ => {
             return Err(Unreadable.Broken("its look switches aren't a list"));
         }
@@ -194,7 +194,7 @@ fun looks_in(v: Value, format: i64): Result<OwnLooks[], Unreadable> {
     let mut out: OwnLooks[] = [];
     for l of items {
         let app = match text(l, "app") {
-            Some(a) if a.len >= 1 && a.len <= 256 => a,
+            .Some(a) if a.len >= 1 && a.len <= 256 => a,
             _ => {
                 return Err(Unreadable.Broken("a look switch doesn't name its app"));
             }
@@ -214,7 +214,7 @@ fun grants_of(v: Value, format: i64): Result<Grant[], Unreadable> {
         return Ok([]);
     }
     let items = match v.get("grants") {
-        Some(Array(xs)) if xs.len <= MAX_PEOPLE => xs,
+        .Some(.Array(xs)) if xs.len <= MAX_PEOPLE => xs,
         _ => {
             return Err(Unreadable.Broken("its permission settings aren't a list"));
         }
@@ -222,7 +222,10 @@ fun grants_of(v: Value, format: i64): Result<Grant[], Unreadable> {
     let mut out: Grant[] = [];
     for g of items {
         let (app, permission) = match (text(g, "app"), text(g, "permission")) {
-            (Some(a), Some(p)) if a.len >= 1 && a.len <= 256 && p.len >= 1 && p.len <= 32 => (a, p),
+            (.Some(a), .Some(p)) if a.len >= 1 && a.len <= 256 && p.len >= 1 && p.len <= 32 => (
+                a,
+                p,
+            ),
             _ => {
                 return Err(
                     Unreadable.Broken("a permission setting doesn't name its app and permission"),
@@ -248,7 +251,7 @@ fun servers(v: Value, field: string, format: i64): Result<string[], Unreadable> 
     }
     let bad = Unreadable.Broken("an app's servers aren't server names");
     let items = match v.get(field) {
-        Some(Array(xs)) if xs.len <= MAX_SERVERS + 1 => xs,
+        .Some(.Array(xs)) if xs.len <= MAX_SERVERS + 1 => xs,
         _ => {
             return Err(bad);
         }
@@ -256,7 +259,7 @@ fun servers(v: Value, field: string, format: i64): Result<string[], Unreadable> 
     let mut out: string[] = [];
     for item of items {
         match item {
-            Text(s) if check_server(s).is_ok() => out.push(s),
+            .Text(s) if check_server(s).is_ok() => out.push(s),
             _ => {
                 return Err(bad);
             }
@@ -281,7 +284,7 @@ fun name(v: Value, field: string): Result<string, Unreadable> {
 }
 
 fun flag(v: Value, field: string): Option<bool> = match v.get(field) {
-    Some(Bool(b)) => Some(b),
+    .Some(.Bool(b)) => Some(b),
     _ => None,
 };
 
@@ -290,7 +293,7 @@ fun whole(v: Value, field: string): i64 = v.get(field).map(
 ).unwrap_or(-1);
 
 fun text(v: Value, field: string): Option<string> = match v.get(field) {
-    Some(Text(s)) => Some(s),
+    .Some(.Text(s)) => Some(s),
     _ => None,
 };
 
@@ -303,7 +306,7 @@ fun unlisted_in(v: Value): Result<string[], Unreadable> {
         None => {
             return Ok([]);
         }
-        Some(Array(xs)) if xs.len <= MAX_PEOPLE => xs,
+        .Some(.Array(xs)) if xs.len <= MAX_PEOPLE => xs,
         _ => {
             return Err(Unreadable.Broken("its apps out of Recent aren't a list"));
         }
@@ -311,7 +314,7 @@ fun unlisted_in(v: Value): Result<string[], Unreadable> {
     let mut out: string[] = [];
     for x of items {
         match x {
-            Text(a) if a.len >= 1 && a.len <= 256 => out.push(a),
+            .Text(a) if a.len >= 1 && a.len <= 256 => out.push(a),
             _ => {
                 return Err(Unreadable.Broken("an app out of Recent isn't named"));
             }

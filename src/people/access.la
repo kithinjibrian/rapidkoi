@@ -36,7 +36,7 @@ struct Access {
 fun access_of(m: Model, p: AppPage): Access {
     let a = allowed(m, p);
     let fresh = match p.trust {
-        Some(t) => person(m.people, t.host, t.origin).fresh,
+        .Some(t) => person(m.people, t.host, t.origin).fresh,
         None => [],
     };
     Access {
@@ -55,8 +55,8 @@ fun access_of(m: Model, p: AppPage): Access {
  * unsigned app, or with no app.
  */
 fun on_access(m: Model, server: string): Model = match settings_page(m) {
-    Some(p) => match p.trust {
-        Some(t) => {
+    .Some(p) => match p.trust {
+        .Some(t) => {
             let x = person(m.people, t.host, t.origin);
             let off = if has(x.off, server) {
                 x.off.filter(fun(s: string) = s != server)
@@ -83,14 +83,14 @@ fun looked(before: Model, after: Model): Model {
     let was = servers_shown(before);
     let still = servers_shown(after);
     let left = match (was, still) {
-        (Some(a), Some(b)) if a.path == b.path && a.trust.map(fun(t) = t.origin) == b.trust.map(
+        (.Some(a), .Some(b)) if a.path == b.path && a.trust.map(fun(t) = t.origin) == b.trust.map(
             fun(t) = t.origin,
         ) => None,
-        (Some(a), _) => Some(a),
+        (.Some(a), _) => Some(a),
         _ => None,
     };
     match left.and_then(fun(p: AppPage) = p.trust) {
-        Some(t) => {
+        .Some(t) => {
             let x = person(after.people, t.host, t.origin);
             if x.fresh.len == 0 {
                 return after;
@@ -103,8 +103,8 @@ fun looked(before: Model, after: Model): Model {
 
 /** The app whose servers page is showing: the ⚙ card's Servers, else App info's. */
 fun servers_shown(m: Model): Option<AppPage> = match (m.panel, m.info) {
-    (Some(Access), _) => settings_page(m),
-    (_, Some(i)) if i.at == InfoPage.Servers => Some(i.page),
+    (.Some(Access), _) => settings_page(m),
+    (_, .Some(i)) if i.at == InfoPage.Servers => Some(i.page),
     _ => None,
 };
 
@@ -124,7 +124,7 @@ fun news(m: Model): Model {
 
 fun noted(m: Model, id: i64, p: AppPage): Model {
     let (t, declared) = match (p.trust, p.manifest) {
-        (Some(t), Some(man)) => (t, man.servers),
+        (.Some(t), .Some(man)) => (t, man.servers),
         _ => {
             return m;
         }
@@ -154,7 +154,7 @@ fun noted(m: Model, id: i64, p: AppPage): Model {
 /** The own server first, then the others. */
 fun listed(a: Access): string[] {
     let mut all: string[] = [];
-    if let Some(o) = a.own {
+    if let .Some(o) = a.own {
         all.push(o);
     }
     for s of a.servers {
@@ -173,7 +173,7 @@ fun has(xs: string[], s: string): bool = xs.any(fun(x: string) = x == s);
  * from (`builtin:newtab` for the new tab).
  */
 fun key_of(p: AppPage): string = match p.trust {
-    Some(t) => app_key(t.host, t.origin),
+    .Some(t) => app_key(t.host, t.origin),
     None => p.path,
 };
 
@@ -184,16 +184,16 @@ fun key_of(p: AppPage): string = match p.trust {
  */
 fun set_permission(m: Model, name: string, s: Setting): Model {
     let p = match settings_page(m) {
-        Some(a) => a,
+        .Some(a) => a,
         None => match m.newtab {
-            Some(n) => n,
+            .Some(n) => n,
             None => {
                 return m;
             }
         },
     };
     match parse([name]) {
-        Ok(found) if found.len == 1 => Model {
+        .Ok(found) if found.len == 1 => Model {
             people: with_setting(m.people, key_of(p), found[0], s),
             ..m,
         },

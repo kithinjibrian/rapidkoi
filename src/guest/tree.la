@@ -68,7 +68,7 @@ fun read_tree(bytes: u8[]): Result<Described, ContractError> {
     let seen: Ref<string[]> = Ref.new([]);
     let root = node(value, "", 0, 1, count, seen, None)?;
     let title = match (value.get("kind"), value.get("props")) {
-        (Some(Text(kind)), Some(given)) => maybe_text(given, "title", "root > {kind}")?,
+        (.Some(.Text(kind)), .Some(given)) => maybe_text(given, "title", "root > {kind}")?,
         _ => None,
     };
     Ok(Described { root: root, title: title })
@@ -93,8 +93,8 @@ fun node(
         return Err(invalid(path, "a node must be a map"));
     }
     let kind = match v.get("kind") {
-        Some(Text(k)) => k,
-        Some(_) => {
+        .Some(.Text(k)) => k,
+        .Some(_) => {
             return Err(invalid(path, "\"kind\" must be text"));
         }
         None => {
@@ -110,18 +110,18 @@ fun node(
         return Err(invalid(here, "deeper than {MAX_NODE_DEPTH} nodes"));
     }
     let given = match v.get("props") {
-        Some(Map(es)) => Value.Map(es),
+        .Some(.Map(es)) => Value.Map(es),
         None => Value.Map([]),
-        Some(_) => {
+        .Some(_) => {
             return Err(invalid(here, "\"props\" must be a map"));
         }
     };
     if kind == "box" {
         // A slot is where Rapidkoi draws its own widgets into one of its
         // own apps. `window.tabs` stops any other app that places one.
-        if let Some(name) = given.get("slot") {
+        if let .Some(name) = given.get("slot") {
             return match name {
-                Text("widgets") if v.get("children").is_none() => Ok(Node.Slot("widgets")),
+                .Text("widgets") if v.get("children").is_none() => Ok(Node.Slot("widgets")),
                 _ => Err(invalid(here, "slot must be \"widgets\", on a box with no children")),
             };
         }
@@ -129,7 +129,7 @@ fun node(
         // are. `guest.cards` allows it only inside a card.
         let place = match given.get("open") {
             None => None,
-            Some(fields) => {
+            .Some(fields) => {
                 let pressed = given.get("on_press").is_some() || given.get("menu").is_some();
                 if pressed || given.get("on_context").is_some() {
                     return Err(
@@ -137,7 +137,7 @@ fun node(
                     );
                 }
                 Some(fields_of(Some(fields)).map_err(fun(e: ContractError) = match e {
-                    Invalid(_, why) => invalid(here, why),
+                    .Invalid(_, why) => invalid(here, why),
                     _ => e,
                 })?)
             }
@@ -146,7 +146,7 @@ fun node(
         let facts = read_facts(given, here)?;
         // A box inside one that scrolls the same way would never scroll,
         // so the app is told instead of the box silently not moving.
-        if let Some(a) = look.scroll {
+        if let .Some(a) = look.scroll {
             if overlaps(scrolling, a) {
                 return Err(
                     invalid(
@@ -157,7 +157,7 @@ fun node(
             }
         }
         let inside = match look.scroll {
-            Some(a) => Some(joined(scrolling, a)),
+            .Some(a) => Some(joined(scrolling, a)),
             None => scrolling,
         };
         let made = Node.Boxed(
@@ -168,7 +168,7 @@ fun node(
             children(v, here, depth, count, seen, inside)?,
         );
         return Ok(match place {
-            Some(fields) => Node.Place(0, fields, made),
+            .Some(fields) => Node.Place(0, fields, made),
             None => made,
         });
     }
@@ -176,17 +176,19 @@ fun node(
         let look = read_style(given.get("style"), here)?;
         let facts = read_facts(given, here)?;
         return match (given.get("text"), given.get("parts")) {
-            (Some(_), None) => Ok(Node.Words(text(given, "text", here)?, look, facts)),
-            (None, Some(ps)) => Ok(Node.Parts(read_parts(ps, here)?, look, facts)),
-            (Some(_), Some(_)) => Err(invalid(here, "a text has \"text\" or \"parts\", not both")),
+            (.Some(_), None) => Ok(Node.Words(text(given, "text", here)?, look, facts)),
+            (None, .Some(ps)) => Ok(Node.Parts(read_parts(ps, here)?, look, facts)),
+            (.Some(_), .Some(_)) => Err(
+                invalid(here, "a text has \"text\" or \"parts\", not both"),
+            ),
             (None, None) => Err(invalid(here, "a text needs \"text\" or \"parts\"")),
         };
     }
     if kind == "input" {
         let lines = match given.get("lines") {
             None => 1,
-            Some(n) => match n.as_i64() {
-                Some(x) if x >= 1 && x <= MAX_LINES => x,
+            .Some(n) => match n.as_i64() {
+                .Some(x) if x >= 1 && x <= MAX_LINES => x,
                 _ => {
                     return Err(invalid(here, "lines must be 1 to {MAX_LINES}"));
                 }
@@ -194,8 +196,8 @@ fun node(
         };
         let label = match given.get("label") {
             None => None,
-            Some(Text(s)) if s.len >= 1 && s.len <= MAX_LABEL => Some(s),
-            Some(_) => {
+            .Some(.Text(s)) if s.len >= 1 && s.len <= MAX_LABEL => Some(s),
+            .Some(_) => {
                 return Err(invalid(here, "label must be text of 1 to {MAX_LABEL} bytes"));
             }
         };
@@ -236,15 +238,15 @@ fun read_context(given: Value, here: string): Result<Option<Context>, ContractEr
     given.get("menu"),
 ) {
     (None, None) => Ok(None),
-    (Some(m), None) => Ok(Some(Context.Message(m))),
-    (None, Some(es)) => Ok(Some(Context.Menu(read_menu(es, here)?))),
-    (Some(_), Some(_)) => Err(invalid(here, "a box has \"on_context\" or \"menu\", not both")),
+    (.Some(m), None) => Ok(Some(Context.Message(m))),
+    (None, .Some(es)) => Ok(Some(Context.Menu(read_menu(es, here)?))),
+    (.Some(_), .Some(_)) => Err(invalid(here, "a box has \"on_context\" or \"menu\", not both")),
 };
 
 /** A box's menu: 1 to `MAX_MENU` items and separators, each label 1 to `MAX_LABEL` bytes. */
 fun read_menu(v: Value, here: string): Result<Choice[], ContractError> {
     let entries = match v {
-        Array(xs) if xs.len >= 1 && xs.len <= MAX_MENU => xs,
+        .Array(xs) if xs.len >= 1 && xs.len <= MAX_MENU => xs,
         _ => {
             return Err(invalid(here, "\"menu\" must be an array of 1 to {MAX_MENU} entries"));
         }
@@ -260,19 +262,19 @@ fun read_menu(v: Value, here: string): Result<Choice[], ContractError> {
 fun read_choice(e: Value, here: string): Result<Choice, ContractError> {
     let wrong = invalid(here, "a menu entry needs a label and on_pick, or separator set to true");
     match e {
-        Map(_) => {}
+        .Map(_) => {}
         _ => {
             return Err(wrong);
         }
     }
     match (e.get("separator"), e.get("label"), e.get("on_pick"), e.get("disabled")) {
-        (Some(Bool(true)), None, None, None) => Ok(Choice.Separator),
-        (None, Some(Text(s)), Some(m), d) if s.len >= 1 && s.len <= MAX_LABEL => match d {
+        (.Some(.Bool(true)), None, None, None) => Ok(Choice.Separator),
+        (None, .Some(.Text(s)), .Some(m), d) if s.len >= 1 && s.len <= MAX_LABEL => match d {
             None => Ok(Choice.Item(s, m, false)),
-            Some(Bool(b)) => Ok(Choice.Item(s, m, b)),
-            Some(_) => Err(wrong),
+            .Some(.Bool(b)) => Ok(Choice.Item(s, m, b)),
+            .Some(_) => Err(wrong),
         },
-        (None, Some(Text(_)), Some(_), _) => Err(
+        (None, .Some(.Text(_)), .Some(_), _) => Err(
             invalid(here, "a menu item's label must be 1 to {MAX_LABEL} bytes"),
         ),
         _ => Err(wrong),
@@ -285,8 +287,8 @@ fun read_choice(e: Value, here: string): Result<Choice, ContractError> {
  */
 fun read_parts(v: Value, here: string): Result<Part[], ContractError> {
     let items = match v {
-        Array(xs) if xs.len <= MAX_PARTS => xs,
-        Array(_) => {
+        .Array(xs) if xs.len <= MAX_PARTS => xs,
+        .Array(_) => {
             return Err(invalid(here, "more than {MAX_PARTS} parts"));
         }
         _ => {
@@ -296,15 +298,15 @@ fun read_parts(v: Value, here: string): Result<Part[], ContractError> {
     let mut out: Part[] = [];
     for item of items {
         out.push(match (item, item.get("name"), item.get("time")) {
-            (Text(s), _, _) => Part.Plain(s),
-            (_, Some(Text(n)), None) => match n {
+            (.Text(s), _, _) => Part.Plain(s),
+            (_, .Some(.Text(n)), None) => match n {
                 "first" => Part.Name(Which.First),
                 "last" => Part.Name(Which.Last),
                 _ => {
                     return Err(invalid(here, "a name part is \"first\" or \"last\""));
                 }
             },
-            (_, None, Some(ms)) => Part.Time(moment(ms, here)?, show_of(item.get("show"), here)?),
+            (_, None, .Some(ms)) => Part.Time(moment(ms, here)?, show_of(item.get("show"), here)?),
             _ => {
                 return Err(invalid(here, "a part must be text, a name or a time"));
             }
@@ -316,8 +318,8 @@ fun read_parts(v: Value, here: string): Result<Part[], ContractError> {
 /** A time part's moment: an integer within `FIRST_MOMENT` and `LAST_MOMENT`. */
 fun moment(v: Value, here: string): Result<i64, ContractError> = match v {
     // Integers only: a float, even a whole one, isn't a moment.
-    Unsigned(_) | Negative(_) => match v.as_i64() {
-        Some(ms) if ms >= FIRST_MOMENT && ms <= LAST_MOMENT => Ok(ms),
+    .Unsigned(_) | .Negative(_) => match v.as_i64() {
+        .Some(ms) if ms >= FIRST_MOMENT && ms <= LAST_MOMENT => Ok(ms),
         _ => Err(invalid(here, "a time part is whole milliseconds within years 1 to 9999")),
     },
     _ => Err(invalid(here, "a time part is whole milliseconds within years 1 to 9999")),
@@ -325,7 +327,7 @@ fun moment(v: Value, here: string): Result<i64, ContractError> = match v {
 
 /** A time part's `show`. */
 fun show_of(v: Option<Value>, here: string): Result<Show, ContractError> = match v {
-    Some(Text(s)) => match s {
+    .Some(.Text(s)) => match s {
         "time" => Ok(Show.Time),
         "date" => Ok(Show.Date),
         "date_time" => Ok(Show.DateTime),
@@ -346,9 +348,9 @@ fun children(
     scrolling: Option<Axis>,
 ): Result<Node[], ContractError> {
     let items = match v.get("children") {
-        Some(Array(xs)) => xs,
+        .Some(.Array(xs)) => xs,
         None => [],
-        Some(_) => {
+        .Some(_) => {
             return Err(invalid(here, "\"children\" must be an array"));
         }
     };
@@ -364,22 +366,22 @@ fun children(
 /** Whether scrolling `a` shares a way with what already scrolls around it. */
 fun overlaps(around: Option<Axis>, a: Axis): bool = match (around, a) {
     (None, _) => false,
-    (Some(Both), _) | (_, Both) => true,
-    (Some(Vertical), Vertical) | (Some(Horizontal), Horizontal) => true,
+    (.Some(Both), _) | (_, Both) => true,
+    (.Some(Vertical), Vertical) | (.Some(Horizontal), Horizontal) => true,
     _ => false,
 };
 
 /** The ways scrolled once `a` is inside what already scrolls: one way, or both. */
 fun joined(around: Option<Axis>, a: Axis): Axis = match around {
     None => a,
-    Some(b) if b == a => a,
+    .Some(b) if b == a => a,
     _ => Axis.Both,
 };
 
 /** Counts an unread node's subtree against the limits. */
 fun tally(v: Value, here: string, depth: i64, count: Ref<i64>): Result<(), ContractError> {
     let items = match v.get("children") {
-        Some(Array(xs)) => xs,
+        .Some(.Array(xs)) => xs,
         _ => [],
     };
     for item of items {
@@ -407,22 +409,22 @@ fun sliding(given: Value, here: string): Result<Sliding, ContractError> {
     let bad = invalid(here, "This app drew a slider Rapidkoi can't show");
     let whole = fun(key: string): Option<i64> = given.get(key).and_then(fun(v: Value) = v.as_i64());
     let (min, max, value) = match (whole("min"), whole("max"), whole("value")) {
-        (Some(a), Some(b), Some(v)) if a < b && a >= -MAX_SLIDER && b <= MAX_SLIDER => (a, b, v),
+        (.Some(a), .Some(b), .Some(v)) if a < b && a >= -MAX_SLIDER && b <= MAX_SLIDER => (a, b, v),
         _ => {
             return Err(bad);
         }
     };
     let step = match given.get("step") {
         None => 1,
-        Some(_) => match whole("step") {
-            Some(n) if n >= 1 => n,
+        .Some(_) => match whole("step") {
+            .Some(n) if n >= 1 => n,
             _ => {
                 return Err(bad);
             }
         },
     };
     let label = match given.get("label") {
-        Some(Text(s)) if s.len >= 1 && s.len <= MAX_LABEL => s,
+        .Some(.Text(s)) if s.len >= 1 && s.len <= MAX_LABEL => s,
         _ => {
             return Err(bad);
         }

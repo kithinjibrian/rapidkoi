@@ -44,12 +44,12 @@ struct Account {
 fun account_of(m: Model, p: AppPage): Account {
     match p.trust {
         None => Account { app: p.name, person: None, label: None },
-        Some(t) => {
+        .Some(t) => {
             let x = person(m.people, t.host, t.origin);
             // The label needs the master secret, and the model has none
             // before an app first asks who you are.
             let label = match m.master {
-                Some(mm) => generation_for(m.people, mm, t.host, t.origin).and_then(
+                .Some(mm) => generation_for(m.people, mm, t.host, t.origin).and_then(
                     fun(g: i64) = public_key(mm, t.host, t.origin, g),
                 ).ok().map(user_label),
                 None => None,
@@ -66,7 +66,7 @@ fun account_of(m: Model, p: AppPage): Account {
  */
 fun on_account(m: Model, msg: Msg): Model {
     // Your name for every app needs no app.
-    if let SetName(Everywhere, part, s) = msg {
+    if let .SetName(Everywhere, part, s) = msg {
         let clipped = clip(s);
         return Model {
             people: match part {
@@ -85,24 +85,24 @@ fun on_account(m: Model, msg: Msg): Model {
         };
     }
     let a = match settings_page(m) {
-        Some(a) => a,
+        .Some(a) => a,
         None => {
             return m;
         }
     };
     let t = match a.trust {
-        Some(t) => t,
+        .Some(t) => t,
         None => {
             return m;
         }
     };
     let x = person(m.people, t.host, t.origin);
     let next = match msg {
-        SetName(_, First, s) => Person { first: clip(s), ..x },
-        SetName(_, Last, s) => Person { last: clip(s), ..x },
+        .SetName(_, First, s) => Person { first: clip(s), ..x },
+        .SetName(_, Last, s) => Person { last: clip(s), ..x },
         // The switch only changes how later asks are answered: the running
         // app isn't told or restarted.
-        SetSignIn(on) => Person { signs_in: on, ..x },
+        .SetSignIn(on) => Person { signs_in: on, ..x },
         _ => x,
     };
     Model { people: with_person(m.people, next), ..m }
@@ -145,7 +145,7 @@ fun forget_app(
     let gone = forget_settings(forget_person(p, host, origin), app_key(host, origin));
     match m {
         None => Ok(gone),
-        Some(mm) => {
+        .Some(mm) => {
             let next = generation_for(p, mm, host, origin)? + 1;
             Ok(People { forgotten: remember(p.forgotten, tag_of(mm, host, origin)?, next), ..gone })
         }
@@ -164,17 +164,17 @@ fun forget_app(
  *     kept for its next key, and a notice says so.
  */
 fun forget_account(before: Model, after: Model): Model = match page_of(before) {
-    App(a) => forget_account_of(a, after),
+    .App(a) => forget_account_of(a, after),
     _ => after,
 };
 
 /** `forget_account` for app page `a`, whether or not it's open, as App info's Forget needs. */
 fun forget_account_of(a: AppPage, after: Model): Model = match a.trust {
-    Some(t) => match known_master(after).and_then(
+    .Some(t) => match known_master(after).and_then(
         fun(m: Option<Master>) = forget_app(after.people, m, t.host, t.origin),
     ) {
-        Ok(p) => Model { people: p, ..after },
-        Err(e) => Model {
+        .Ok(p) => Model { people: p, ..after },
+        .Err(e) => Model {
             people: forget_settings(
                 forget_person(after.people, t.host, t.origin),
                 app_key(t.host, t.origin),
@@ -196,8 +196,8 @@ fun forget_account_of(a: AppPage, after: Model): Model = match a.trust {
  *     `Err(Store)` or `Err(Broken)` when the file can't be read
  */
 fun known_master(m: Model): Result<Option<Master>, IdentityError> = match (m.master, m.store) {
-    (Some(mm), _) => Ok(Some(mm)),
-    (None, Some(s)) => existing(s),
+    (.Some(mm), _) => Ok(Some(mm)),
+    (None, .Some(s)) => existing(s),
     (None, None) => Ok(None),
 };
 

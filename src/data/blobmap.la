@@ -82,7 +82,7 @@ fun named(db: Database): Result<Set<string>, BlobError> {
     let rows = db.query_own("SELECT DISTINCT hash FROM rapidkoi_blobs", [], 1_000_000).map_err(
         disk,
     )?;
-    let mut out: Set<string> = #{};
+    let mut out: Set<string> = Set {};
     for row of rows.values {
         out.insert(hex(bytes_of(row[0])));
     }
@@ -106,7 +106,7 @@ fun owner_column(db: Database, table: string): Result<string, BlobError> {
         );
     }
     match key_column(db, table)? {
-        Some(c) => Ok(c),
+        .Some(c) => Ok(c),
         None => Err(
             BlobError.BadOwner("A blob's owner table must exist, with a primary key of one column"),
         ),
@@ -121,7 +121,7 @@ fun set_step(
     owner: Option<(string, sqlite.Value)>,
 ): sqlite.Step {
     let (table, at) = match owner {
-        Some((t, k)) => (sqlite.Value.Text(t), k),
+        .Some((t, k)) => (sqlite.Value.Text(t), k),
         None => (sqlite.Value.Null, sqlite.Value.Null),
     };
     sqlite.Step.Own(
@@ -174,7 +174,7 @@ fun check_owners(db: Database): Result<bool, BlobError> {
             steps.push(sqlite.Step.Own("DELETE FROM rapidkoi_blobs WHERE owner_table = ?", mine));
             continue;
         }
-        if let Some(c) = key_column(db, t)? {
+        if let .Some(c) = key_column(db, t)? {
             // Both names were checked to be plain, so they are safe to quote
             // into SQL text.
             let orphans = "FROM rapidkoi_blobs WHERE owner_table = ? AND NOT EXISTS (SELECT 1 FROM main.\"{t}\" WHERE \"{c}\" = rapidkoi_blobs.owner_key)";
@@ -215,7 +215,7 @@ fun listed(db: Database, prefix: string, max: i64): Result<Value, BlobError> {
             entry("key", Value.Text(text_of(row[0]))),
             entry("size", Value.int(int_of(row[1]))),
         ];
-        if let Text(t) = row[2] {
+        if let .Text(t) = row[2] {
             fields.push(
                 entry(
                     "owner",
@@ -276,25 +276,25 @@ fun reserved(name: string): bool {
 fun disk(e: SqliteError): BlobError = BlobError.Disk(e.message);
 
 fun text_of(v: sqlite.Value): string = match v {
-    Text(s) => s,
+    .Text(s) => s,
     _ => "",
 };
 
 fun int_of(v: sqlite.Value): i64 = match v {
-    Integer(n) => n,
+    .Integer(n) => n,
     _ => 0,
 };
 
 fun bytes_of(v: sqlite.Value): u8[] = match v {
-    Bytes(b) => b,
+    .Bytes(b) => b,
     _ => [],
 };
 
 /** An owner key as the app sees it. */
 fun value_of(v: sqlite.Value): Value = match v {
-    Integer(n) => Value.int(n),
-    Text(s) => Value.Text(s),
-    Bytes(b) => Value.Bytes(b),
+    .Integer(n) => Value.int(n),
+    .Text(s) => Value.Text(s),
+    .Bytes(b) => Value.Bytes(b),
     _ => Value.Null,
 };
 

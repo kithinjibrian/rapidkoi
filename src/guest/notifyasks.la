@@ -26,20 +26,20 @@ import net.address { MAX_LINK_FIELDS, name_ok };
 fun notice_ask_of(kind: string, msg: Value, e: Value): Result<Option<Effect>, ContractError> {
     if kind == "notify" {
         let text = match e.get("text") {
-            Some(Text(t)) if t.trim() != "" && t.char_count() <= MAX_NOTICE_TEXT => t,
+            .Some(.Text(t)) if t.trim() != "" && t.char_count() <= MAX_NOTICE_TEXT => t,
             _ => {
                 return Err(bad("a notify needs a text of 1 to {MAX_NOTICE_TEXT} characters"));
             }
         };
         let key = match e.get("key") {
-            None | Some(Null) => None,
-            Some(k) => Some(key_of(k)?),
+            None | .Some(Null) => None,
+            .Some(k) => Some(key_of(k)?),
         };
         return Ok(Some(Effect.Notify(msg, text, fields_of(e.get("fields"))?, key)));
     }
     if kind == "withdraw" {
         return match e.get("key") {
-            Some(k) => Ok(Some(Effect.Withdraw(msg, key_of(k)?))),
+            .Some(k) => Ok(Some(Effect.Withdraw(msg, key_of(k)?))),
             None => Err(bad("a withdraw needs a key")),
         };
     }
@@ -61,7 +61,7 @@ fun key_of(k: Value): Result<string, ContractError> {
         c: char,
     ) = c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_' || c == '-';
     match k {
-        Text(s) if s.len >= 1 && s.len <= MAX_NOTICE_KEY && s.chars().all(shaped) => Ok(s),
+        .Text(s) if s.len >= 1 && s.len <= MAX_NOTICE_KEY && s.chars().all(shaped) => Ok(s),
         _ => Err(bad("a notification's key is 1 to {MAX_NOTICE_KEY} of a-z, 0-9, _ and -")),
     }
 }
@@ -73,11 +73,11 @@ fun key_of(k: Value): Result<string, ContractError> {
  */
 fun fields_of(v: Option<Value>): Result<(string, string)[], ContractError> {
     let entries = match v {
-        None | Some(Null) => {
+        None | .Some(Null) => {
             return Ok([]);
         }
-        Some(Map(xs)) => xs,
-        Some(_) => {
+        .Some(.Map(xs)) => xs,
+        .Some(_) => {
             return Err(bad("a notify's fields must map names to values"));
         }
     };
@@ -87,12 +87,12 @@ fun fields_of(v: Option<Value>): Result<(string, string)[], ContractError> {
     let mut names: string[] = [];
     for x of entries {
         let name = match x.key {
-            Text(s) => s,
+            .Text(s) => s,
             _ => {
                 return Err(bad("a notify's field names must be text"));
             }
         };
-        if let Err(why) = name_ok(name, false) {
+        if let .Err(why) = name_ok(name, false) {
             return Err(bad("a notify's fields: {why}"));
         }
         names.push(name);
@@ -108,7 +108,7 @@ fun fields_of(v: Option<Value>): Result<(string, string)[], ContractError> {
 fun index_of(e: Value, kind: string): Result<i64, ContractError> = match e.get("index").map(
     fun(i: Value) = i.as_i64(),
 ) {
-    Some(Some(i)) if i >= 0 => Ok(i),
+    .Some(.Some(i)) if i >= 0 => Ok(i),
     _ => Err(bad("an {kind} needs an index of 0 or more")),
 };
 

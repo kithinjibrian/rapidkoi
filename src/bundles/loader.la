@@ -128,9 +128,9 @@ fun checked_file(ring: Keyring, path: string): Result<Checked, Refusal> {
 
 /** Returns a plain sentence for a refusal. */
 fun why(r: Refusal): string = match r {
-    Failed(_, w) => w,
-    Unverified(_, w) => "This app couldn't be verified, so Rapidkoi didn't run it: {w}",
-    Unapproved(_, c) => verify_reason(VerifyError.Unapproved(c)),
+    .Failed(_, w) => w,
+    .Unverified(_, w) => "This app couldn't be verified, so Rapidkoi didn't run it: {w}",
+    .Unapproved(_, c) => verify_reason(VerifyError.Unapproved(c)),
 };
 
 /**
@@ -142,7 +142,7 @@ fun why(r: Refusal): string = match r {
  */
 fun fetch(a: Address): Result<u8[], string> {
     let bounds = Limits { body: MAX_BUNDLE, timeout_ms: FETCH_TIMEOUT_MS, ..http.limits() };
-    let r = http.request_with("GET", url(a), #{}, [], bounds).map_err(
+    let r = http.request_with("GET", url(a), Map {}, [], bounds).map_err(
         fun(e: string) = "Couldn't reach rapidkoi://{shown(a)}: {e}",
     )?;
     if r.status != 200 {
@@ -171,12 +171,12 @@ fun from_fetched(
  * fetch that was refused comes back as that refusal.
  */
 fun checked_fetched(ring: Keyring, f: Fetched): Result<Checked, Refusal> = match f {
-    Signed(v, r, _, _) => {
+    .Signed(v, r, _, _) => {
         record(ring, r);
         vetted(v.opened, Some(v.trust), Origin.External)
     }
-    Unsigned(name, bytes) => checked_bytes(ring, name, bytes, Origin.External),
-    Refused(r) => Err(r),
+    .Unsigned(name, bytes) => checked_bytes(ring, name, bytes, Origin.External),
+    .Refused(r) => Err(r),
 };
 
 /**
@@ -190,7 +190,7 @@ fun current(ring: Keyring, f: Fetched): bool = match f {
     // Each app is checked against its own keys, so only the identities for
     // this app's host and first key count: trust recorded for another app
     // on the same host doesn't make this result stale.
-    Signed(v, _, known, _) => {
+    .Signed(v, _, known, _) => {
         let t = v.trust;
         known_of(known_for(ring, t.host), t.host, t.origin) == known_of(known, t.host, t.origin)
     }
@@ -283,7 +283,7 @@ fun vetted(o: Opened, trust: Option<Trust>, origin: Origin): Result<Checked, Ref
         }
     }
     let icon = match m.icon {
-        Some(name) => asset(b, name),
+        .Some(name) => asset(b, name),
         None => None,
     };
     Ok(Checked {
