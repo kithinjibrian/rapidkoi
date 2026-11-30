@@ -17,7 +17,21 @@ import rapidkoi.guest.events { Happened, event_for };
 import kivuli { Cmd };
 import kivuli.testing { texts, type_into };
 import wasmtime { Engine, Module };
-import support { t, fixed, echo, event_in, crashing, titled_tree, result_of, kv, said, stand_in };
+import support {
+    t,
+    fixed,
+    echo,
+    event_in,
+    crashing,
+    titled_tree,
+    result_of,
+    kv,
+    said,
+    stand_in,
+    files_in,
+    not_an_app,
+    Y2K_MS,
+};
 
 fun app(engine: Engine, name: string, wat: string): AppPage = open_module(
     name,
@@ -71,8 +85,9 @@ fun booting_without_an_app_shows_one_empty_tab() {
 }
 
 @test
-fun booting_a_bad_file_shows_why_in_its_tab() {
-    let (m, _) = start(["./main", "lugha.toml"], stand_in(), None);
+fun booting_a_bad_file_shows_why_in_its_tab(dir: Dir) {
+    not_an_app(dir);
+    let (m, _) = start(["./main", "lugha.toml"], files_in(dir), None);
     assert_eq(m.tabs.len, 1);
     assert_eq(
         texts(view(m)).any(fun(s: string) = s.starts_with("This file isn't a WebAssembly app")),
@@ -148,8 +163,9 @@ fun closing_tabs_picks_a_neighbour_then_home() {
 }
 
 @test
-fun the_address_box() {
-    let (m, _) = start(["./main"], stand_in(), None);
+fun the_address_box(dir: Dir) {
+    not_an_app(dir);
+    let (m, _) = start(["./main"], files_in(dir), None);
     let typed = step(m, type_into(view(m), "address", "rapidkoi://10.0.0.7").unwrap());
     assert_eq(said(step(typed, Msg.Go)), Some("Open apps by their host name, not an IP address"));
     assert_eq(
@@ -164,8 +180,9 @@ fun the_address_box() {
 }
 
 @test
-fun the_address_box_on_an_app_replaces_its_app() {
-    let editing = step(two(), Msg.EditAddress);
+fun the_address_box_on_an_app_replaces_its_app(dir: Dir) {
+    not_an_app(dir);
+    let editing = step(Model { world: files_in(dir), ..two() }, Msg.EditAddress);
     assert_eq(editing.draft, "a.wasm");
     let replaced = step(step(editing, Msg.Draft("lugha.toml")), Msg.Go);
     assert_eq(replaced.tabs.len, 2);
@@ -411,7 +428,7 @@ fun closing_the_card_never_reopens_it() {
 
 @test
 fun a_fresh_start_knows_the_time() {
-    // A place recorded before the first tick must have a real time, not 1970.
+    // A place recorded before the first tick must have the clock's time, not 1970.
     let (m, _) = start(["./main"], stand_in(), None);
-    assert_eq(m.now > 1_700_000_000_000, true);
+    assert_eq(m.now, Y2K_MS);
 }

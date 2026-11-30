@@ -13,6 +13,7 @@ import rapidkoi.trust.verify { Identity, keyring_of };
 import rapidkoi.trust.keys { fingerprint };
 import wasmtime { Engine };
 import cbor { Value };
+import rapidkoi.window.world { World };
 import support { t, kv, stand_in, store_of };
 
 const NOTES: string = "notes.dafifi.net";
@@ -88,8 +89,13 @@ fun you_lists_only_the_apps_you_re_signed_in_to() {
 }
 
 @test
-fun you_gives_your_public_key_for_each_app(dir: Dir) {
-    let m = Model { store: Some(store_of(dir)), ..scene() };
+fun you_gives_your_public_key_for_each_app(dir: Dir, entropy: Entropy) {
+    // Your public key needs your master secret, made the first time from randomness.
+    let m = Model {
+        store: Some(store_of(dir)),
+        world: World { entropy: entropy, ..stand_in() },
+        ..scene(),
+    };
     let (held, mm) = secret(m);
     let v = you_of(held, mm);
     let key = v.get("apps").unwrap().as_array().unwrap()[0].get("key");

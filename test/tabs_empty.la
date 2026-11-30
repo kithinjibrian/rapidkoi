@@ -8,7 +8,7 @@ import rapidkoi.window.actions { Msg, TabAction };
 import rapidkoi.window.tabs { AppPage, Page, Pin, open_module };
 import kivuli.testing { click, pick, press };
 import wasmtime { Engine, Module };
-import support { echo, stand_in };
+import support { echo, stand_in, files_in, not_an_app };
 
 fun app(engine: Engine, name: string): AppPage = open_module(
     name,
@@ -52,10 +52,11 @@ fun plus_goes_to_the_one_empty_tab() {
 }
 
 @test
-fun opening_from_an_empty_tab_fills_it() {
-    let m = fresh();
+fun opening_from_an_empty_tab_fills_it(dir: Dir) {
+    not_an_app(dir);
+    let m = Model { world: files_in(dir), ..fresh() };
     let id = m.blanks[0];
-    // A missing file still opens a tab, in the empty tab's place, to show why it failed.
+    // A file that isn't an app still opens a tab, in the empty tab's place, to show why it failed.
     let opened = step(step(m, Msg.Draft("lugha.toml")), Msg.Go);
     assert_eq((opened.tabs.len, opened.blanks.len), (1, 0));
     assert_eq((opened.tabs[0].id, opened.current), (id, Some(id)));
@@ -105,11 +106,12 @@ fun the_current_empty_tab_closes_with_its_x_and_ctrl_w() {
 }
 
 @test
-fun app_and_empty_tabs_keep_their_creation_order() {
+fun app_and_empty_tabs_keep_their_creation_order(dir: Dir) {
+    not_an_app(dir);
     let engine = Engine.new();
-    // a (0), then an empty tab (1), then a missing file opened from it
-    // fills it, then + makes a new empty tab (2).
-    let m = step(with_pages(stand_in(), engine, [app(engine, "a")]), Msg.NewTab);
+    // a (0), then an empty tab (1), then a file that isn't an app opened
+    // from it fills it, then + makes a new empty tab (2).
+    let m = step(with_pages(files_in(dir), engine, [app(engine, "a")]), Msg.NewTab);
     let filled = step(step(m, Msg.Draft("lugha.toml")), Msg.Go);
     let ids = sidebar.order(step(filled, Msg.NewTab));
     assert_eq(ids, [0, 1, 2]);

@@ -454,6 +454,18 @@ Its first use is sync: what earlier entries call "the relay" (DECISION-068 to 07
 
 ## DEFERRED — Acknowledged, not yet needed
 
+### DECISION-108 — A use of freed memory in `account.generation_for` (lughac)
+
+**Status:** deferred (a lughac bug to report; not worked around)
+**Raised:** 2026-11-30, the first run of the ported suite on lughac 0.18.25: `test/people.la`'s `forgetting_an_app_keeps_its_next_generation` panics every time with "use of freed memory (reference counting)"
+**Revisit when:** lughac fixes it; then that test passes unchanged.
+
+**Question:** `generation_for(p, m, host, origin)` is `key_generation(p.forgotten, m, host, origin, person(p, host, origin).generation)`, and `person` returns its `for x of p.apps` loop variable. Called with a `People` holding the person, it panics. Each part alone passes, and the same expression written inline in a test passes too, so it fails only when `p` arrives as `generation_for`'s parameter: likely lughac's ownership of kept parameters (the `$own` instances). Pure code: no capabilities, tasks or C. A standalone program of the same shape didn't reproduce it in a few tries, so the reproduction is the test: `lughac test test/people.la --filter forgetting_an_app_keeps`.
+
+**Meanwhile:** not worked around. One test fails; the code is unchanged, waiting for the owner to report it to lugha (or have it fixed there).
+
+---
+
 ### DECISION-103 — keygen can't put its key in place only if none is there (lughac)
 
 **Status:** deferred (requested: `docs/specs/lugha-fs-no-replace.md`)
