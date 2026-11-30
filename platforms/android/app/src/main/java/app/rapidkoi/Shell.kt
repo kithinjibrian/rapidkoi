@@ -115,12 +115,13 @@ private fun Sidebar(s: ShellState, send: (Msg) -> Unit) {
     Column(
         Modifier
             .width(Sizes.rail)
-            .fillMaxHeight()
-            .padding(top = Sizes.spaceMd),
+            .fillMaxHeight(),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        // The top space is inside the scrolling list, which clips at its
+        // edge, so the first app's × has room above it.
         Column(
-            Modifier.weight(1f).verticalScroll(rememberScrollState()),
+            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(top = Sizes.spaceMd),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(Sizes.spaceMd),
         ) {
