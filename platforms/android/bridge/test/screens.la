@@ -1,0 +1,150 @@
+// A screen as the JSON Kotlin draws: what each node becomes, the ids taps
+// and typing come back with, and what's left out. Pure: trees are read from
+// CBOR as a guest's would be, with no guest.
+import bridge.screens { Target, json_of, stopped_json, targets };
+import core.guest.nodes { Described };
+import core.guest.tree { read_tree };
+import cbor { Value, encode };
+import std.json;
+import testkit { boxed, kv, leaf, parent, press, t, words };
+
+/** 2000-01-01T00:00Z, in milliseconds. */
+const NOW: i64 = 946_684_800_000;
+
+fun read(shape: Value): Described = read_tree(encode(shape)).expect("the fixture is a valid tree");
+
+/** The JSON for `shape`, parsed back. */
+fun shown(shape: Value): json.Value = json.parse(json_of(read(shape), NOW)).expect(
+    "the bridge writes JSON",
+);
+
+/** `v` at the path of keys and indexes in `path`, each a key or a number. */
+fun at(v: json.Value, path: string[]): json.Value {
+    let mut here = v;
+    for step of path {
+        here = match parse_i64(step) {
+            .Some(i) => json.at(here, i),
+            .None => json.get(here, step),
+        }.expect("the path is in the JSON: {path.join(".")}");
+    }
+    here
+}
+
+fun text_at(v: json.Value, path: string[]): string = json.as_text(at(v, path)).expect(
+    "text at {path.join(".")}",
+);
+
+fun number_at(v: json.Value, path: string[]): i64 = json.as_i64(at(v, path)).expect(
+    "a number at {path.join(".")}",
+);
+
+fun has(v: json.Value, path: string[], key: string): bool = json.get(at(v, path), key).is_some();
+
+@test
+fun a_counter_becomes_boxes_and_texts() {
+    let s = shown(boxed([], [words("Count: 0"), press("Add", "add")]));
+    assert_eq(text_at(s, ["root", "k"]), "box");
+    assert_eq(text_at(s, ["root", "axis"]), "column");
+    assert_eq(text_at(s, ["root", "kids", "0", "k"]), "text");
+    assert_eq(text_at(s, ["root", "kids", "0", "text"]), "Count: 0");
+    assert_eq(number_at(s, ["root", "kids", "1", "press"]), 0);
+    assert_eq(text_at(s, ["root", "kids", "1", "kids", "0", "text"]), "Add");
+    // The root isn't pressable, and neither is a text.
+    assert_eq(has(s, ["root"], "press"), false);
+    assert_eq(has(s, ["root", "kids", "0"], "press"), false);
+}
+
+@test
+fun ids_follow_reading_order_for_presses_and_typing() {
+    let typing = leaf("input", [
+        ("value", t("Ada")),
+        ("placeholder", t("Your name")),
+        ("on_change", t("name")),
+    ]);
+    let shape = boxed([], [press("A", "a"), typing, boxed([], [press("B", "b")])]);
+    let s = shown(shape);
+    assert_eq(number_at(s, ["root", "kids", "0", "press"]), 0);
+    assert_eq(text_at(s, ["root", "kids", "1", "k"]), "field");
+    assert_eq(number_at(s, ["root", "kids", "1", "id"]), 1);
+    assert_eq(text_at(s, ["root", "kids", "1", "value"]), "Ada");
+    assert_eq(text_at(s, ["root", "kids", "1", "placeholder"]), "Your name");
+    assert_eq(number_at(s, ["root", "kids", "2", "kids", "0", "press"]), 2);
+    // The bridge finds each id's message in the same order.
+    let found = targets(read(shape).root).map(fun(x: Target) = match x {
+        .Press(.Text(m)) => "press {m}",
+        .Change(.Text(m)) => "change {m}",
+        _ => "other",
+    });
+    assert_eq(found, ["press a", "change name", "press b"]);
+}
+
+@test
+fun a_disabled_box_has_no_press_and_takes_no_id() {
+    let off = parent("box", [("on_press", t("reset")), ("disabled", Value.Bool(true))], [
+        words("Reset"),
+    ]);
+    let shape = boxed([], [off, press("Add", "add")]);
+    let s = shown(shape);
+    assert_eq(has(s, ["root", "kids", "0"], "press"), false);
+    assert_eq(json.as_bool(at(s, ["root", "kids", "0", "disabled"])), Some(true));
+    assert_eq(number_at(s, ["root", "kids", "1", "press"]), 0);
+    assert_eq(targets(read(shape).root).len, 1);
+}
+
+@test
+fun a_field_that_sends_nothing_has_no_id() {
+    let s = shown(boxed([], [leaf("input", [("value", t(""))]), press("Add", "add")]));
+    assert_eq(has(s, ["root", "kids", "0"], "id"), false);
+    assert_eq(number_at(s, ["root", "kids", "1", "press"]), 0);
+}
+
+@test
+fun texts_keep_quotes_and_line_breaks() {
+    let s = shown(boxed([], [words("say \"hi\"\nthen \\ go")]));
+    assert_eq(text_at(s, ["root", "kids", "0", "text"]), "say \"hi\"\nthen \\ go");
+}
+
+@test
+fun parts_are_filled_with_no_name() {
+    let parts = Value.Array([t("Hello, "), kv([("name", t("first"))]), t("!")]);
+    let s = shown(boxed([], [leaf("text", [("parts", parts)])]));
+    assert_eq(text_at(s, ["root", "kids", "0", "text"]), "Hello, !");
+}
+
+@test
+fun what_isnt_drawn_yet_is_none() {
+    let s = shown(boxed([], [leaf("frobnicate", [])]));
+    assert_eq(text_at(s, ["root", "kids", "0", "k"]), "none");
+}
+
+@test
+fun rapidkoi_s_names_and_an_app_s_colours_carry_over() {
+    let style = kv([
+        ("direction", t("row")),
+        ("gap", t("md")),
+        ("padding", t("sm")),
+        ("background", t("accent")),
+        ("color", t("#ff000080")),
+        ("corner", t("medium")),
+    ]);
+    let title = leaf("text", [
+        ("text", t("Counter")),
+        ("style", kv([("size", t("title")), ("weight", t("bold"))])),
+    ]);
+    let s = shown(parent("box", [("style", style), ("title", t("Counter"))], [title]));
+    assert_eq(text_at(s, ["title"]), "Counter");
+    assert_eq(text_at(s, ["root", "axis"]), "row");
+    assert_eq(text_at(s, ["root", "gap"]), "md");
+    assert_eq(text_at(s, ["root", "padding", "0"]), "sm");
+    assert_eq(text_at(s, ["root", "background"]), "accent");
+    assert_eq(text_at(s, ["root", "color"]), "#ff000080");
+    assert_eq(text_at(s, ["root", "corner"]), "medium");
+    assert_eq(text_at(s, ["root", "kids", "0", "size"]), "title");
+    assert_eq(text_at(s, ["root", "kids", "0", "weight"]), "bold");
+}
+
+@test
+fun a_stopped_page_says_why() {
+    let s = json.parse(stopped_json("This app crashed (x)")).unwrap();
+    assert_eq(text_at(s, ["stopped"]), "This app crashed (x)");
+}

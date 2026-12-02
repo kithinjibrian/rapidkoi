@@ -1,0 +1,146 @@
+/**
+ * One app running for Android (PRP-082): its guest, its state and its last
+ * screen, or why it stopped. Kotlin holds a page as a `Held<Page>`, which
+ * never changes, so each step makes a new page; every page of one app
+ * shares its guest, which is closed once: when a step stops it, or by
+ * `close` when its tab closes.
+ *
+ * Runs a guest as the desktop's `guest.running` does, which builds the
+ * shell's own screen instead: the start event from an empty state, the
+ * opened event, then `view`; any failure closes the guest and keeps why.
+ * What an update asks for, links to or waits on is dropped: Android
+ * answers none of it yet.
+ */
+import wasmtime { Engine };
+import core.bundles.bundle { read };
+import core.bundles.rules { reason as bundle_reason };
+import core.data.folders { read_path };
+import core.guest.contract { read_update };
+import core.guest.events { Happened, event_for };
+import core.guest.guest { Guest, compile, open, reason };
+import core.guest.nodes { ContractError, Described };
+import core.guest.tree { read_tree };
+import screens { Target, targets };
+
+/** An app's page: running with its state and screen, or stopped with why. */
+enum Page {
+    Running(Guest, u8[], Described),
+    Stopped(string),
+}
+
+/**
+ * Opens the bundle at `path` and starts its app.
+ *
+ * @returns the running page; or a stopped one saying why: the file can't be
+ *     read, isn't a bundle, speaks another contract, doesn't compile, or its
+ *     start fails
+ */
+fun open_page(fs: Fs, path: string): Page {
+    let bytes = match read_path(fs, path) {
+        .Ok(b) => b,
+        .Err(e) => {
+            return Page.Stopped("Couldn't read {path}: {e}");
+        }
+    };
+    let app = match read(bytes) {
+        .Ok(b) => b,
+        .Err(e) => {
+            return Page.Stopped(bundle_reason(e));
+        }
+    };
+    let engine = Engine.new();
+    let started = compile(engine, app.module).and_then(fun(m) = open(engine, m));
+    let g = match started {
+        .Ok(g) => g,
+        .Err(e) => {
+            return Page.Stopped(reason(e));
+        }
+    };
+    match settle(g, [], Happened.Init, "init").and_then(
+        fun(state: u8[]) = settle(g, state, Happened.Open, "opened"),
+    ) {
+        .Ok(state) => shown(g, state),
+        .Err(why) => Page.Stopped(why),
+    }
+}
+
+/** Presses the box numbered `id` on the page's screen; any other id, or a stopped page, changes nothing. */
+fun press(p: Page, id: i64): Page = match aimed(p, id) {
+    .Some(.Press(msg)) => step(p, Happened.Message(msg, None)),
+    _ => p,
+};
+
+/** Sends the typing box numbered `id` its new `text`; any other id, or a stopped page, changes nothing. */
+fun change(p: Page, id: i64, text: string): Page = match aimed(p, id) {
+    .Some(.Change(msg)) => step(p, Happened.Message(msg, Some(text))),
+    _ => p,
+};
+
+/** Closes a running page's guest; a stopped page's is already closed. */
+fun close(p: Page) {
+    if let .Running(g, _, _) = p {
+        g.close();
+    }
+}
+
+/** What `id` does on a running page's screen. */
+fun aimed(p: Page, id: i64): Option<Target> = match p {
+    .Running(_, _, d) => {
+        let all = targets(d.root);
+        if id >= 0 && id < all.len { Some(all[id]) } else { None }
+    }
+    .Stopped(_) => None,
+};
+
+/** Sends a running page's guest an event, then reads its new screen. */
+fun step(p: Page, h: Happened): Page = match p {
+    .Running(g, state, _) => match settle(g, state, h, "update") {
+        .Ok(next) => shown(g, next),
+        .Err(why) => Page.Stopped(why),
+    },
+    .Stopped(_) => p,
+};
+
+/**
+ * Makes one `handle` call and reads its result, keeping only the new state;
+ * on any failure it closes the guest and returns why.
+ */
+fun settle(g: Guest, state: u8[], h: Happened, what: string): Result<u8[], string> {
+    let bytes = match g.handle(state, event_for(h)) {
+        .Ok(b) => b,
+        .Err(e) => {
+            g.close();
+            return Err(reason(e));
+        }
+    };
+    match read_update(bytes) {
+        .Ok(u) => Ok(u.state),
+        .Err(e) => {
+            g.close();
+            Err(broken("{what} result", e))
+        }
+    }
+}
+
+/** Calls `view` on `state` and reads the screen; on any failure, closes the guest. */
+fun shown(g: Guest, state: u8[]): Page {
+    let read_screen = g.view(state).map_err(reason).and_then(
+        fun(bytes: u8[]) = read_tree(bytes).map_err(
+            fun(e: ContractError) = broken("screen description", e),
+        ),
+    );
+    match read_screen {
+        .Ok(d) => Page.Running(g, state, d),
+        .Err(why) => {
+            g.close();
+            Page.Stopped(why)
+        }
+    }
+}
+
+/** Why a result was refused, as the desktop says it. */
+fun broken(what: string, e: ContractError): string = match e {
+    .Invalid(path, problem) => "This app's {what} is broken ({path}: {problem})",
+    .TooLong(_, n) => "This app's {what} is too large ({n} bytes)",
+    .Decode(d) => "This app's {what} is broken (bad CBOR: {d.debug()})",
+};

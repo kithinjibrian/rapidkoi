@@ -1,0 +1,113 @@
+// Running an app for Android: opening a bundle from a file, pressing,
+// typing, and every way it stops. Stand-in guests are WebAssembly text from
+// testkit, packed into bundles in the test's own folder.
+import bridge.page { Page, change, close, open_page, press };
+import core.bundles.bundle { Bundle, Manifest, write };
+import wasmtime { wat_to_wasm };
+import testkit { TestFs, counting, crashing, png };
+
+/** Packs `wat` into a bundle at `name` in `dir`, and returns its path. */
+fun packed(dir: Dir, name: string, wat: string): string {
+    let b = Bundle {
+        manifest: Manifest {
+            contract: 11,
+            name: "Counting",
+            version: "0.1.0",
+            description: None,
+            state_version: 1,
+            icon: Some("icon.png"),
+            banners: [],
+            servers: [],
+            permissions: [],
+            controls: None,
+            primary_color: None,
+            widgets: [],
+        },
+        module: wat_to_wasm(wat).expect("the fixture is valid text"),
+        assets: [("icon.png", png(128, 128))],
+    };
+    dir.write_bytes(name, write(b).expect("the fixture is a valid bundle")).unwrap();
+    "{dir.path().unwrap()}/{name}"
+}
+
+/** The text of the first `Count: …` word on a running page's screen. */
+fun count_on(p: Page): string = match p {
+    .Running(_, _, d) => match d.root {
+        .Boxed(_, _, _, _, kids) => match kids[0] {
+            .Words(s, _, _) => s,
+            _ => "not words",
+        },
+        _ => "not a box",
+    },
+    .Stopped(why) => "stopped: {why}",
+};
+
+/** Why a page stopped, or "running". */
+fun why(p: Page): string = match p {
+    .Stopped(w) => w,
+    .Running(_, _, _) => "running",
+};
+
+@test
+fun an_app_opens_and_counts_when_pressed(dir: Dir) {
+    let path = packed(dir, "counting.rkb", counting());
+    let first = open_page(TestFs { root: dir }, path);
+    assert_eq(count_on(first), "Count: 0");
+    // `Add` is the screen's only pressable box: id 0.
+    let second = press(first, 0);
+    assert_eq(count_on(second), "Count: 1");
+    assert_eq(count_on(press(second, 0)), "Count: 2");
+    // A page never changes: the first still shows what it showed.
+    assert_eq(count_on(first), "Count: 0");
+    close(second);
+}
+
+@test
+fun an_id_the_screen_hasnt_got_changes_nothing(dir: Dir) {
+    let p = open_page(TestFs { root: dir }, packed(dir, "counting.rkb", counting()));
+    for id of [-1, 1, 99] {
+        assert_eq(count_on(press(p, id)), "Count: 0");
+        assert_eq(count_on(change(p, id, "x")), "Count: 0");
+    }
+    // The button is pressed, not typed into.
+    assert_eq(count_on(change(p, 0, "x")), "Count: 0");
+    close(p);
+}
+
+@test
+fun a_missing_file_stops_with_why(dir: Dir) {
+    let at = dir.path().unwrap();
+    assert(why(open_page(TestFs { root: dir }, "{at}/none.rkb")).starts_with("Couldn't read"));
+}
+
+@test
+fun bytes_that_arent_a_bundle_stop(dir: Dir) {
+    dir.write_bytes("bad.rkb", [1, 2, 3]).unwrap();
+    let p = open_page(TestFs { root: dir }, "{dir.path().unwrap()}/bad.rkb");
+    assert(why(p) != "running");
+}
+
+@test
+fun an_app_for_another_contract_stops(dir: Dir) {
+    let old = counting().split("(i32.const 11)").join("(i32.const 10)");
+    let p = open_page(TestFs { root: dir }, packed(dir, "old.rkb", old));
+    assert_eq(why(p), "This app needs to be rebuilt for this Rapidkoi");
+}
+
+@test
+fun an_app_that_crashes_on_a_press_stops(dir: Dir) {
+    // `crashing` answers its start, then traps on anything else.
+    let p = open_page(TestFs { root: dir }, packed(dir, "crash.rkb", crashing()));
+    assert_eq(why(p), "running");
+    let after = press(p, 0);
+    assert(why(after).starts_with("This app crashed"));
+    // A stopped page stays as it is.
+    assert_eq(why(press(after, 0)), why(after));
+}
+
+@test
+fun an_app_that_never_answers_a_press_stops(dir: Dir) {
+    let spinning = crashing().split("unreachable").join("(loop $spin (br $spin))");
+    let p = open_page(TestFs { root: dir }, packed(dir, "spin.rkb", spinning));
+    assert_eq(why(press(p, 0)), "This app stopped responding");
+}

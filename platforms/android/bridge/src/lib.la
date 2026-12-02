@@ -2,11 +2,14 @@
  * The door from Rapidkoi for Android into core: each `extern fun` here is
  * a function the app calls through JNI, as `app.rapidkoi.core.Core`
  * (`lughac build --shared --jni`). Only what crosses JNI crosses here:
- * numbers, `bool`, `char`, strings and handles; the capabilities an
+ * numbers, `bool`, `char`, strings and handles, and held values (an app's
+ * `Page`, kept between calls until Kotlin releases it); the capabilities an
  * export names are the runtime's to give, not the app's to pass.
  */
 import core.data.store { Store, StoreError, load, open_data, reason, save, store_at };
 import core.guest.limits { CONTRACT_VERSION };
+import page { Page, open_page, close, press as pressed, change as changed };
+import screens { json_of, stopped_json };
 
 /** The file holding how many times the app has started. */
 const STARTS: string = "starts";
@@ -34,6 +37,35 @@ extern fun count_start(fs: Fs, folder: string): string {
         .Ok(n) => "started {n} times",
         .Err(e) => "the data folder couldn't be used: {reason(e)}",
     }
+}
+
+/**
+ * Opens the app bundled at `path`, absolute, and starts it: its page,
+ * running, or stopped with why. Kotlin releases the handle when it's done
+ * with it, and calls `close_app` first when the app's tab closes.
+ */
+extern fun open_app(fs: Fs, path: string): Held<Page> = Held.new(open_page(fs, path));
+
+/**
+ * Presses the box numbered `id` on `p`'s screen: the new page. `p` stays as
+ * it was; Kotlin releases it once it holds the new one.
+ */
+extern fun press(p: Held<Page>, id: i64): Held<Page> = Held.new(pressed(p.value(), id));
+
+/** Sends the typing box numbered `id` on `p`'s screen its new `text`: the new page. */
+extern fun change(p: Held<Page>, id: i64, text: string): Held<Page> = Held.new(
+    changed(p.value(), id, text),
+);
+
+/** `p`'s screen as JSON for Kotlin to draw, its times read from `clock`; or why it stopped. */
+extern fun screen(clock: Clock, p: Held<Page>): string = match p.value() {
+    .Running(_, _, d) => json_of(d, clock.now_ms()),
+    .Stopped(why) => stopped_json(why),
+};
+
+/** Closes `p`'s app, when its tab closes: every page of it then stops answering. */
+extern fun close_app(p: Held<Page>) {
+    close(p.value());
 }
 
 /**

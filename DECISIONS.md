@@ -430,6 +430,19 @@ Its first use is sync: what earlier entries call "the relay" (DECISION-068 to 07
 
 ## OPEN — Requires human input before implementation
 
+### DECISION-113 — A running guest can't be held: lugha-wasmtime's handles aren't sendable (lugha-wasmtime)
+
+**Status:** open
+**Raised:** 2026-12-02, building PRP-082 (the counter on Android)
+
+**Question:** `Held<T>` needs `T: Sendable`, since Kotlin may call in from any thread. A running app's `Page` holds core's `Guest`, whose wasmtime `Store`, `Instance` and `Memory` each keep a `live: Ref<bool>` that their copies share, so `close()` frees a handle once. A `Ref` is never sendable, so the bridge can't build (E0451: "`Running.0.store.live` is `Ref<bool>`"). Every lugha-wasmtime handle does this (`Engine`, `Store`, `Module`, `Linker`, `Memory`, a host call's `Caller`). The same flag shared across threads would also be a race. How does lugha-wasmtime keep "closed once" while its handles can cross threads?
+
+**Recommended (Claude):** in lugha-wasmtime: keep each handle's live flag on the C side, a small heap cell its copies share, set and read atomically through a `[link] c` file of its own, so the handles hold only C pointers and are sendable. Wasmtime's own objects may move between threads as long as one thread uses a store at a time, which the bridge keeps (one call at a time per app). The alternative is in lughac: a sendable cell type (the runtime's cells, which only the standard library may use today) for libraries to use instead of `Ref`.
+
+**Blocks:** PRP-082 (the counter on Android), and any guest kept in a `Held`.
+
+---
+
 ### DECISION-081 — Who Rapidkoi is for first, among developers
 
 **Status:** open
@@ -456,7 +469,7 @@ Its first use is sync: what earlier entries call "the relay" (DECISION-068 to 07
 
 ### DECISION-112 — Android keeps a running app between Kotlin's calls through lughac (lughac)
 
-**Status:** deferred (waiting on lughac); the owner chose the way, 2026-12-02
+**Status:** deferred (waiting on lughac); the owner chose the way, 2026-12-02. lughac 0.18.30 has it (`Held<T>`); what's held must be sendable, which a guest isn't yet: DECISION-113.
 **Raised:** 2026-12-02, starting the PRP to run the counter app on the phone
 **Revisit when:** an exported function can give Kotlin a handle to a Lugha value and take it back in a later call.
 
