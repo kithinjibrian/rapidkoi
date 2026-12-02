@@ -454,6 +454,18 @@ Its first use is sync: what earlier entries call "the relay" (DECISION-068 to 07
 
 ## DEFERRED — Acknowledged, not yet needed
 
+### DECISION-111 — Android's bridge can't give core capabilities (lughac)
+
+**Status:** deferred (waiting on lughac: PRP-316 in `../lugha`, drafted 2026-12-02)
+**Raised:** 2026-12-02, linking core into Rapidkoi for Android (after PRP-080): a function Kotlin calls into Lugha can't take a capability (E0485), so core can't reach files, the network, the clock or randomness from the bridge.
+**Revisit when:** lughac ships PRP-316.
+
+**Question:** How does core get its capabilities inside an Android app?
+
+**Meanwhile:** the bridge calls only pure core (the contract version). Not worked around: no capability is faked or passed as anything else. The owner's direction: no context bundling them; each is its own parameter of the exported function, filled in by the runtime as `main`'s are.
+
+---
+
 ### DECISION-110 — A package for fake capabilities (generic code)
 
 **Status:** deferred (raised by PRP-078; to propose separately)
