@@ -9,6 +9,7 @@ Never deleted. Older entries are never modified.
 ## [Unreleased]
 
 ### Added
+- Rapidkoi for Android runs its first app (PRP-082): the Counter pin opens the counter, built into the APK, running in core with wasmtime, its screen drawn with Compose in Rapidkoi's theme. Add, Reset and typing a name work; its asks (notifications, identity, its widget) aren't answered yet. Each tab's app runs in a scope of its own, so one app failing ends only its tab. On Android the shell now hides when the finger lifts from an app's page, so the press reaches the app.
 - Rapidkoi for Android opens core's data folder (PRP-081): at each start, core counts the start in `starts`, in the data folder inside the app's own storage (`filesDir/rapidkoi`, owner-only), and the app logs `core: started N times`. Core reaches files through the `Fs` lughac now gives a function the app calls.
 - Rapidkoi for Android links core (PRP-080): `platforms/android/bridge/`, a Lugha package built by lughac for 32-bit and 64-bit ARM Android, which the app calls at start; it logs the contract version core speaks (`adb logcat -s Rapidkoi`). Runs on 32-bit-only Android Go phones.
 - Rapidkoi for Android, the shell alone (PRP-079): the sidebar dock, the page, the address bar with the bell and ☰, and the menu, in Kotlin with Jetpack Compose and Rapidkoi's dark theme, in `platforms/android/`. The shell hides at a touch in an app's page and comes back from its handle or Back. No app runs yet: core isn't linked.

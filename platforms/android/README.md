@@ -2,8 +2,9 @@
 
 Rapidkoi's shell on Android, in Kotlin with Jetpack Compose: the sidebar,
 the page, the address bar and the menu, as designed on the canvas "Rapidkoi
-for Android" (PRP-079). No app runs yet: the shell works on a stand-in
-state. Core is linked through `bridge/`, a Lugha package lughac builds for
+for Android" (PRP-079). The shell works on a stand-in state, but for one
+app: the Counter pin runs the counter, built into the APK, in core
+(PRP-082). Core is linked through `bridge/`, a Lugha package lughac builds for
 32-bit and 64-bit ARM (PRP-080); at start the app logs the contract
 version core speaks, and the start count core keeps in its data folder
 inside the app's storage (PRP-081): `adb logcat -s Rapidkoi`.
@@ -16,6 +17,17 @@ else set `ANDROID_HOME`),
 `lughac` on `PATH`, and the Android NDK r29 (`sh tests/ndk.sh
 ~/Android/ndk` in Lugha's repository; `build.sh` finds it there, else set
 `ANDROID_NDK_HOME`).
+
+Core runs apps with wasmtime's C library, built once for both ABIs
+(about 2 minutes each; it needs Rust and `cmake`, else the SDK's):
+
+```bash
+./wasmtime.sh                   # into ~/.cache/rapidkoi/wasmtime-49.0.3/<abi>/
+```
+
+The counter is committed as `app/src/main/assets/apps/counter.rkb`;
+`../../scripts/counter-android.sh` builds and packs it again from
+`../rapidkoi-rust` at the pinned tag (after building `./rapidkoi-tools`).
 
 The first time, make the Gradle wrapper (with Gradle 8.11 or newer
 installed), and commit it:
@@ -61,10 +73,13 @@ Without the four variables, `bundleRelease` builds an unsigned bundle.
 
 - `app/src/main/java/app/rapidkoi/ShellState.kt`: the state, its messages
   and `update`, with the show-and-hide rule. No Android imports.
-- `Shell.kt`: the screens, drawn from the state. `Theme.kt`: Rapidkoi's
-  colours and sizes. `MainActivity.kt`: wiring.
+- `Shell.kt`: the screens, drawn from the state. `Screen.kt`: an app's
+  screen, read from the bridge's JSON and drawn. `Theme.kt`: Rapidkoi's
+  colours and sizes. `Apps.kt`: the apps running in core, a scope per
+  tab, called on a thread of their own. `MainActivity.kt`: wiring.
 - `app/src/main/res/drawable/`: the desktop's icons as vector drawables.
 - `bridge/`: the Lugha door into core, `lughac build --shared --jni`
   for `armeabi-v7a` and `arm64-v8a` (Gradle's `lughaBridge-*` tasks), seen
-  from Kotlin as `app.rapidkoi.core.Core`. Its test: `lughac test
-  bridge/test/`.
+  from Kotlin as `app.rapidkoi.core.Core`. An app runs as an actor
+  (`app.la`) holding its page (`page.la`); its screen goes to Kotlin as
+  JSON (`screens.la`). Its tests: `lughac test bridge/test/`.

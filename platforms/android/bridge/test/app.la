@@ -1,0 +1,29 @@
+// An app kept running between Kotlin's calls: one actor owns its guest,
+// and every call is a message to it, in order.
+import bridge.app { App };
+import support { packed };
+import testkit { TestFs, counting };
+
+@test
+fun an_app_keeps_counting_between_calls(dir: Dir, root: Scope) {
+    let path = packed(dir, "counting.rkb", counting());
+    let running = root.spawn(App.start(TestFs { root: dir }, path));
+    assert(running.screen(0).contains("Count: 0"));
+    // `Add` is the screen's only pressable box: id 0.
+    running.press(0);
+    running.press(0);
+    assert(running.screen(0).contains("Count: 2"));
+    // An id the screen hasn't got changes nothing.
+    running.change(7, "x");
+    assert(running.screen(0).contains("Count: 2"));
+    running.close();
+    running.stop();
+}
+
+@test
+fun an_app_that_cant_start_shows_why(dir: Dir, root: Scope) {
+    let running = root.spawn(App.start(TestFs { root: dir }, "{dir.path().unwrap()}/none.rkb"));
+    assert(running.screen(0).contains("\"stopped\":\"Couldn't read"));
+    running.close();
+    running.stop();
+}

@@ -106,4 +106,27 @@ class ShellStateTest {
         assertEquals(2, again.tabs.size)
         assertEquals(pin.host, again.front().host)
     }
+
+    @Test
+    fun a_tab_shows_the_screen_its_app_gave_and_drops_it_when_closed() {
+        val counter = start.after(Msg.OpenPin(COUNTER_HOST))
+        val id = counter.front().id
+        assertNull(counter.front().screen)
+        val drawn = Screen.Drawn("Counter", Node.Text("Count: 0", null, null, null))
+        val shown = counter.after(Msg.Shown(id, drawn))
+        assertEquals(drawn, shown.front().screen)
+        val stopped = shown.after(Msg.Shown(id, Screen.Stopped("This app crashed")))
+        assertEquals(Screen.Stopped("This app crashed"), stopped.front().screen)
+        // A screen for a tab that has closed is dropped.
+        val closed = shown.after(Msg.Close(id))
+        assertEquals(closed, closed.after(Msg.Shown(id, drawn)))
+        assertTrue(closed.tabs.none { it.id == id })
+    }
+
+    @Test
+    fun presses_and_changes_are_the_apps_and_leave_the_shell_as_it_was() {
+        val counter = start.after(Msg.OpenPin(COUNTER_HOST))
+        val id = counter.front().id
+        assertEquals(counter, counter.after(Msg.Press(id, 0), Msg.Change(id, 1, "Ada")))
+    }
 }

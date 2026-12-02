@@ -2,14 +2,14 @@
  * The door from Rapidkoi for Android into core: each `extern fun` here is
  * a function the app calls through JNI, as `app.rapidkoi.core.Core`
  * (`lughac build --shared --jni`). Only what crosses JNI crosses here:
- * numbers, `bool`, `char`, strings and handles, and held values (an app's
- * `Page`, kept between calls until Kotlin releases it); the capabilities an
- * export names are the runtime's to give, not the app's to pass.
+ * numbers, `bool`, `char`, strings and handles, held values (an app's
+ * actor, kept between calls until Kotlin releases it) and scopes Kotlin
+ * opened (`Core.openScope`, `Core.closeScope`); the capabilities an export
+ * names are the runtime's to give, not the app's to pass.
  */
 import core.data.store { Store, StoreError, load, open_data, reason, save, store_at };
 import core.guest.limits { CONTRACT_VERSION };
-import page { Page, open_page, close, press as pressed, change as changed };
-import screens { json_of, stopped_json };
+import app { App };
 
 /** The file holding how many times the app has started. */
 const STARTS: string = "starts";
@@ -40,32 +40,36 @@ extern fun count_start(fs: Fs, folder: string): string {
 }
 
 /**
- * Opens the app bundled at `path`, absolute, and starts it: its page,
- * running, or stopped with why. Kotlin releases the handle when it's done
- * with it, and calls `close_app` first when the app's tab closes.
+ * Opens the app bundled at `path`, absolute, in the scope `s` Kotlin
+ * opened for its tab, and starts it in an actor that keeps it running
+ * between calls. Kotlin calls `close_app`, releases the handle and closes
+ * the scope when the tab closes.
  */
-extern fun open_app(fs: Fs, path: string): Held<Page> = Held.new(open_page(fs, path));
-
-/**
- * Presses the box numbered `id` on `p`'s screen: the new page. `p` stays as
- * it was; Kotlin releases it once it holds the new one.
- */
-extern fun press(p: Held<Page>, id: i64): Held<Page> = Held.new(pressed(p.value(), id));
-
-/** Sends the typing box numbered `id` on `p`'s screen its new `text`: the new page. */
-extern fun change(p: Held<Page>, id: i64, text: string): Held<Page> = Held.new(
-    changed(p.value(), id, text),
+extern fun open_app(s: Scope, fs: Fs, path: string): Held<App> = Held.new(
+    s.spawn(App.start(fs, path)),
 );
 
-/** `p`'s screen as JSON for Kotlin to draw, its times read from `clock`; or why it stopped. */
-extern fun screen(clock: Clock, p: Held<Page>): string = match p.value() {
-    .Running(_, _, d) => json_of(d, clock.now_ms()),
-    .Stopped(why) => stopped_json(why),
-};
+/** Presses the box numbered `id` on the app's screen. */
+extern fun press(a: Held<App>, id: i64) {
+    a.value().press(id);
+}
 
-/** Closes `p`'s app, when its tab closes: every page of it then stops answering. */
-extern fun close_app(p: Held<Page>) {
-    close(p.value());
+/** Sends the typing box numbered `id` on the app's screen its new `text`. */
+extern fun change(a: Held<App>, id: i64, text: string) {
+    a.value().change(id, text);
+}
+
+/**
+ * The app's screen as JSON for Kotlin to draw, its times read from
+ * `clock`, after every press and change sent before it; or why it stopped.
+ */
+extern fun screen(clock: Clock, a: Held<App>): string = a.value().screen(clock.now_ms());
+
+/** Closes the app's guest and ends its actor, when its tab closes. */
+extern fun close_app(a: Held<App>) {
+    let running = a.value();
+    running.close();
+    running.stop();
 }
 
 /**

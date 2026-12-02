@@ -430,19 +430,6 @@ Its first use is sync: what earlier entries call "the relay" (DECISION-068 to 07
 
 ## OPEN — Requires human input before implementation
 
-### DECISION-113 — A running guest can't be held: lugha-wasmtime's handles aren't sendable (lugha-wasmtime)
-
-**Status:** open
-**Raised:** 2026-12-02, building PRP-082 (the counter on Android)
-
-**Question:** `Held<T>` needs `T: Sendable`, since Kotlin may call in from any thread. A running app's `Page` holds core's `Guest`, whose wasmtime `Store`, `Instance` and `Memory` each keep a `live: Ref<bool>` that their copies share, so `close()` frees a handle once. A `Ref` is never sendable, so the bridge can't build (E0451: "`Running.0.store.live` is `Ref<bool>`"). Every lugha-wasmtime handle does this (`Engine`, `Store`, `Module`, `Linker`, `Memory`, a host call's `Caller`). The same flag shared across threads would also be a race. How does lugha-wasmtime keep "closed once" while its handles can cross threads?
-
-**Recommended (Claude):** in lugha-wasmtime: keep each handle's live flag on the C side, a small heap cell its copies share, set and read atomically through a `[link] c` file of its own, so the handles hold only C pointers and are sendable. Wasmtime's own objects may move between threads as long as one thread uses a store at a time, which the bridge keeps (one call at a time per app). The alternative is in lughac: a sendable cell type (the runtime's cells, which only the standard library may use today) for libraries to use instead of `Ref`.
-
-**Blocks:** PRP-082 (the counter on Android), and any guest kept in a `Held`.
-
----
-
 ### DECISION-081 — Who Rapidkoi is for first, among developers
 
 **Status:** open
@@ -466,20 +453,6 @@ Its first use is sync: what earlier entries call "the relay" (DECISION-068 to 07
 ---
 
 ## DEFERRED — Acknowledged, not yet needed
-
-### DECISION-112 — Android keeps a running app between Kotlin's calls through lughac (lughac)
-
-**Status:** deferred (waiting on lughac); the owner chose the way, 2026-12-02. lughac 0.18.30 has it (`Held<T>`); what's held must be sendable, which a guest isn't yet: DECISION-113.
-**Raised:** 2026-12-02, starting the PRP to run the counter app on the phone
-**Revisit when:** an exported function can give Kotlin a handle to a Lugha value and take it back in a later call.
-
-**Question:** A running guest (its wasmtime store and instance) is a Lugha value, and Kotlin's calls into the bridge can't keep one: an export keeps nothing between calls, and only C pointers cross JNI as handles. How does the bridge keep an app running from one tap to the next?
-
-**Decision:** the owner (2026-12-02: "lughac: handles to Lugha values"): lughac gains it, in its own PRP: an export may give Kotlin an opaque handle to a Lugha value, kept alive until Kotlin closes it, and take it back in later calls. Not stateless runs (compiling the module on every tap, 50–125 ms on the phone), and not a cache of compiled code: the shell will need live guests for databases, timers and sessions.
-
-**Blocks:** the PRP running the counter app on Android.
-
----
 
 ### DECISION-111 — Android's bridge gives core its capabilities through lughac
 
@@ -832,6 +805,30 @@ Its first use is sync: what earlier entries call "the relay" (DECISION-068 to 07
 ---
 
 ## RESOLVED
+
+### DECISION-113 — A running guest can't be held: lugha-wasmtime's handles aren't sendable (lughac)
+
+**Status:** resolved: lughac 0.18.32 and 0.18.33 (installed 2026-12-02)
+**Raised:** 2026-12-02, building PRP-082 (the counter on Android)
+
+**Question:** `Held<T>` needs `T: Sendable`, since Kotlin may call in from any thread. A running app's `Page` holds core's `Guest`, whose wasmtime `Store`, `Instance` and `Memory` each keep a `live: Ref<bool>` that their copies share, so `close()` frees a handle once. A `Ref` is never sendable, so the bridge can't build (E0451: "`Running.0.store.live` is `Ref<bool>`"). How does the bridge keep a running guest between Kotlin's calls?
+
+**Decision:** the owner (2026-12-02), after discussion: the guest never crosses threads, so it needn't be sendable. One actor owns it, and Kotlin holds only the actor's handle. Two lughac changes made that possible:
+- **Scopes C opens and closes** (lughac 0.18.32, lugha's PRP-321): Kotlin opens a scope (`openScope()`), passes it to exports taking `s: Scope`, and closes it (`closeScope(s)`), which stops what runs there and answers the first failure as text. So work an export starts outlives the call.
+- **Actors build their own state** (lughac 0.18.33, lugha's PRP-322): `s.spawn(Running.start(bytes))` runs `start` in the actor's own task, so its fields may hold the guest, `Ref`s and all; only `bytes` crosses.
+
+The bridge's export starts the actor in Kotlin's scope and returns `Held<Running>` (an actor's handle is sendable); later exports send it messages. Not a sendable cell for libraries (lugha-wasmtime unchanged): a guest is used by one task at a time anyway, and the actor states that in the code.
+
+**Outcome:** lugha-wasmtime and core need no change.
+
+### DECISION-112 — Android keeps a running app between Kotlin's calls through lughac (lughac)
+
+**Status:** resolved: lughac 0.18.30 (`Held<T>`), with DECISION-113's scopes and actors (0.18.32, 0.18.33)
+**Raised:** 2026-12-02, starting the PRP to run the counter app on the phone
+
+**Question:** A running guest (its wasmtime store and instance) is a Lugha value, and Kotlin's calls into the bridge can't keep one: an export keeps nothing between calls, and only C pointers cross JNI as handles. How does the bridge keep an app running from one tap to the next?
+
+**Decision:** the owner (2026-12-02: "lughac: handles to Lugha values"): lughac gains it, in its own PRP: an export may give Kotlin an opaque handle to a Lugha value, kept alive until Kotlin closes it, and take it back in later calls. Not stateless runs (compiling the module on every tap, 50–125 ms on the phone), and not a cache of compiled code: the shell will need live guests for databases, timers and sessions. The value held is the running app's actor (DECISION-113).
 
 ### DECISION-108 — A use of freed memory in `account.generation_for` (lughac)
 

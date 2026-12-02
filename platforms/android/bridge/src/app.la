@@ -1,0 +1,32 @@
+/**
+ * One app kept running for Android between Kotlin's calls (PRP-082,
+ * DECISION-113): an actor whose constructor opens the app, so its guest
+ * (wasmtime's handles, which can't cross tasks) is made, used and closed
+ * on the actor's own task. Kotlin holds only the actor's handle; each of
+ * its calls is a message, handled one at a time, in order.
+ */
+import page { Page, open_page, close as closed, press as pressed, change as changed };
+import screens { json_of, stopped_json };
+
+actor App {
+    page: Page,
+    /** Opens the app bundled at `path`: running, or stopped with why. */
+    fun start(fs: Fs, path: string): Self = Self { page: open_page(fs, path) };
+    /** Presses the box numbered `id` on the screen. */
+    fun press(mut self, id: i64) {
+        self.page = pressed(self.page, id);
+    }
+    /** Sends the typing box numbered `id` its new `text`. */
+    fun change(mut self, id: i64, text: string) {
+        self.page = changed(self.page, id, text);
+    }
+    /** The screen as JSON for Kotlin to draw, its times at `now`; or why it stopped. */
+    fun screen(self, now: i64): string = match self.page {
+        .Running(_, _, d) => json_of(d, now),
+        .Stopped(why) => stopped_json(why),
+    };
+    /** Closes the app's guest, when its tab closes. */
+    fun close(self) {
+        closed(self.page);
+    }
+}

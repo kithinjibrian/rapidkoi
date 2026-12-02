@@ -5,15 +5,22 @@ package app.rapidkoi
  * desktop's window is. The Compose screens only draw it and send its
  * messages.
  *
- * It runs on a stand-in: no app runs yet, so an app's tab is its host and
- * an empty page. Core replaces the stand-in when it's linked.
+ * It runs on a stand-in, but for one app: the counter, built into the APK,
+ * runs in core (`Apps`) and its tab shows its screen; any other app's tab
+ * is its host and an empty page.
  */
+
+/** The counter's host: the one app Android runs so far (PRP-082). */
+const val COUNTER_HOST = "counter.dafifi.net"
 
 /** An app kept in the sidebar's top part: its name, its host, its colour. */
 data class Pin(val name: String, val host: String, val colour: Long)
 
-/** An open tab: an app by its host, or an empty tab (`host` null). */
-data class Tab(val id: Int, val host: String?)
+/**
+ * An open tab: an app by its host, or an empty tab (`host` null), and the
+ * screen its app last gave, if it runs one.
+ */
+data class Tab(val id: Int, val host: String?, val screen: Screen? = null)
 
 /** Everything the shell shows. */
 data class ShellState(
@@ -79,6 +86,15 @@ sealed interface Msg {
     data object OpenMenu : Msg
 
     data object CloseMenu : Msg
+
+    /** Tab `tab`'s app gave a screen, or stopped. */
+    data class Shown(val tab: Int, val screen: Screen) : Msg
+
+    /** The box numbered `id` on tab `tab`'s screen was pressed: the app's to answer. */
+    data class Press(val tab: Int, val id: Int) : Msg
+
+    /** The typing box numbered `id` on tab `tab`'s screen now holds `text`: the app's to answer. */
+    data class Change(val tab: Int, val id: Int, val text: String) : Msg
 }
 
 /** The tab in front. */
@@ -118,6 +134,10 @@ fun update(s: ShellState, msg: Msg): ShellState = when (msg) {
     }
     Msg.OpenMenu -> s.copy(menu = true)
     Msg.CloseMenu -> s.copy(menu = false)
+    // A screen for a tab that has closed meanwhile goes nowhere.
+    is Msg.Shown -> s.copy(tabs = s.tabs.map { if (it.id == msg.tab) it.copy(screen = msg.screen) else it })
+    // The app answers with a new screen (`Apps`), not the shell.
+    is Msg.Press, is Msg.Change -> s
 }
 
 /**

@@ -9,6 +9,8 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.listSaver
@@ -68,8 +70,10 @@ private fun greetCore(files: File) {
     }
 }
 
-/** Rapidkoi's one activity. Wiring only: the state and its rules are `ShellState`, the screens `Shell`. */
+/** Rapidkoi's one activity. Wiring only: the state and its rules are `ShellState`, the screens `Shell`, the apps `Apps`. */
 class MainActivity : ComponentActivity() {
+    private val apps: Apps by viewModels()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Android's own bars take the frame's colour, the sidebar's, with no
@@ -83,7 +87,21 @@ class MainActivity : ComponentActivity() {
         greetCore(filesDir)
         setContent {
             var state by rememberSaveable(stateSaver = ShellSaver) { mutableStateOf(ShellState.initial()) }
-            val send = { msg: Msg -> state = update(state, msg) }
+            val send = { msg: Msg ->
+                when (msg) {
+                    is Msg.Press -> apps.press(msg.tab, msg.id)
+                    is Msg.Change -> apps.change(msg.tab, msg.id, msg.text)
+                    else -> {}
+                }
+                state = update(state, msg)
+                apps.sync(state)
+            }
+            // The apps' screens, as they arrive; and the apps in step with a
+            // state Android brought back.
+            LaunchedEffect(Unit) {
+                apps.sync(state)
+                for (msg in apps.shown) send(msg)
+            }
             // The shell takes Back only to close the menu or show itself;
             // otherwise Back is Android's.
             BackHandler(enabled = handlesBack(state)) { send(Msg.Back) }

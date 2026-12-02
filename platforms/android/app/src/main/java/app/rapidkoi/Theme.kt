@@ -19,6 +19,12 @@ object Colours {
     val faint = Color(0xFF8C8C8C)
     val scrim = Color(0x99000000)
 
+    /** Secondary text: the text colour, fainter. */
+    val dim = Color(0x8CE8E8E8)
+    val danger = Color(0xFFC01C28)
+    val onDanger = Color(0xFFFFFFFF)
+    val caution = Color(0xFFF5B942)
+
     /** An open app's circle that isn't pinned takes these in turn, as the desktop's instances do. */
     val instances = listOf(
         Color(0xFFFF7700),
@@ -43,11 +49,21 @@ object Sizes {
     val spaceSm = 8.dp
     val spaceMd = 12.dp
     val spaceLg = 24.dp
+    val spaceXl = 36.dp
     val pageCorner = 20.dp
+
+    /** Apps' corner names: `small`, `medium` (a button's) and `large`; anything else is round. */
+    val cornerSmall = 4.dp
+    val cornerMedium = 6.dp
+    val cornerLarge = 12.dp
     val ring = 2.dp
     val closeBadge = 22.dp
     val icon = 20.dp
     val smallIcon = 18.dp
     val body = 15.sp
     val small = 13.sp
+
+    /** Apps' `title` and `heading`: the desktop's 18 and 14 points over its 11-point body, at Android's body. */
+    val title = 24.sp
+    val heading = 19.sp
 }

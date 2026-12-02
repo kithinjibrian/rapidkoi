@@ -10,6 +10,12 @@ plugins {
 val lughaAbis = mapOf("armeabi-v7a" to "armv7-linux-androideabi", "arm64-v8a" to "aarch64-linux-android")
 val lughaOut = layout.buildDirectory.dir("generated/lugha").get().asFile
 val bridge = rootProject.file("bridge")
+// wasmtime's C library for each ABI, which the bridge links and the APK
+// carries, built once by ../wasmtime.sh (PRP-082) into the same folder.
+val wasmtime = File(
+    System.getenv("RAPIDKOI_WASMTIME")
+        ?: "${System.getProperty("user.home")}/.cache/rapidkoi/wasmtime-49.0.3",
+)
 
 val lughaBuilds = lughaAbis.map { (abi, target) ->
     tasks.register<Exec>("lughaBridge-$abi") {
@@ -28,7 +34,12 @@ val lughaBuilds = lughaAbis.map { (abi, target) ->
             if (System.getenv("ANDROID_NDK_HOME").isNullOrEmpty()) {
                 throw GradleException("ANDROID_NDK_HOME isn't set: point it at the Android NDK r29")
             }
+            if (!wasmtime.resolve("$abi/libwasmtime.so").isFile) {
+                throw GradleException("wasmtime for $abi isn't built: run platforms/android/wasmtime.sh")
+            }
         }
+        // Where lughac finds the `[link]` libraries built for this target.
+        environment("LUGHA_LIBS_" + target.uppercase().replace('-', '_'), wasmtime.resolve(abi).absolutePath)
         commandLine(
             "lughac", "build", "--target", target, "--shared",
             "--jni", "app.rapidkoi.core.Core",
@@ -44,6 +55,10 @@ val lughaLibs = tasks.register<Sync>("lughaBridgeLibs") {
     for (abi in lughaAbis.keys) {
         from(lughaOut.resolve("work/$abi")) {
             include("libbridge.so")
+            into(abi)
+        }
+        from(wasmtime.resolve(abi)) {
+            include("libwasmtime.so")
             into(abi)
         }
     }
@@ -142,4 +157,6 @@ dependencies {
     implementation(libs.compose.material3)
     implementation(libs.activity.compose)
     testImplementation(libs.junit)
+    // Android has org.json built in; its JVM stand-in for unit tests throws.
+    testImplementation(libs.json)
 }

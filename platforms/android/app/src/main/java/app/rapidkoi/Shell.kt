@@ -4,6 +4,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -45,6 +47,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -67,26 +70,27 @@ fun Shell(s: ShellState, send: (Msg) -> Unit) {
     val front = s.front()
     // Inside the system bars: nothing of Rapidkoi's goes under them.
     Box(Modifier.fillMaxSize().background(Colours.frame).systemBarsPadding()) {
-        if (s.shown) {
-            Row(Modifier.fillMaxSize().imePadding()) {
-                Sidebar(s, send)
-                Column(Modifier.weight(1f)) {
-                    Page(
-                        front,
-                        send,
-                        Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            // The page runs square to the top and right edges.
-                            .clip(RoundedCornerShape(topStart = Sizes.pageCorner, bottomStart = Sizes.pageCorner)),
-                    )
-                    AddressBar(s, front, send)
-                }
-            }
-        } else {
-            Column(Modifier.fillMaxSize().background(Colours.page)) {
-                Page(front, send, Modifier.weight(1f).fillMaxWidth())
-                Handle(front, send)
+        // One tree whether the shell is shown or hidden, so the page, and
+        // what's typed or scrolled in it, stays as the shell comes and goes.
+        Row(Modifier.fillMaxSize().imePadding().then(if (s.shown) Modifier else Modifier.background(Colours.page))) {
+            if (s.shown) Sidebar(s, send)
+            Column(Modifier.weight(1f)) {
+                Page(
+                    front,
+                    send,
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        // The page runs square to the top and right edges.
+                        .then(
+                            if (s.shown) {
+                                Modifier.clip(RoundedCornerShape(topStart = Sizes.pageCorner, bottomStart = Sizes.pageCorner))
+                            } else {
+                                Modifier
+                            },
+                        ),
+                )
+                if (s.shown) AddressBar(s, front, send) else Handle(front, send)
             }
         }
         if (s.menu) {
@@ -95,17 +99,30 @@ fun Shell(s: ShellState, send: (Msg) -> Unit) {
     }
 }
 
-/** The app in front's page: empty until core runs apps. A touch in an app's page hides the shell. */
+/**
+ * The app in front's page: its screen once its app gave one, else empty. A
+ * touch in an app's page hides the shell when the finger lifts, after the
+ * app has had the press.
+ */
 @Composable
 private fun Page(front: Tab, send: (Msg) -> Unit, modifier: Modifier) {
     Box(
         modifier
             .background(Colours.page)
             .pointerInput(front.id) {
-                detectTapGestures(onPress = { send(Msg.TouchPage) })
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    // The app's boxes take the touch; this only watches it end.
+                    do {
+                        val e = awaitPointerEvent(PointerEventPass.Final)
+                    } while (e.changes.any { it.pressed })
+                    send(Msg.TouchPage)
+                }
             }
             .semantics { if (front.host != null) contentDescription = front.host },
-    )
+    ) {
+        front.screen?.let { AppScreen(front.id, it, send, Modifier.fillMaxSize()) }
+    }
 }
 
 /** The dock: pinned apps, a line, the open apps and +, and All apps at the bottom. */
