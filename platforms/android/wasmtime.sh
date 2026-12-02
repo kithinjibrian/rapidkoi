@@ -22,6 +22,19 @@ if [ ! -x "$bin/llvm-strip" ]; then
     exit 1
 fi
 
+# wasmtime's C API runs cmake for its headers: the Android SDK's, when
+# there's none on PATH.
+if ! command -v cmake >/dev/null 2>&1; then
+    sdk=${ANDROID_HOME:-$HOME/Android/Sdk}
+    for c in "$sdk"/cmake/*/bin; do
+        [ -x "$c/cmake" ] && PATH=$c:$PATH
+    done
+    if ! command -v cmake >/dev/null 2>&1; then
+        echo "wasmtime.sh: no cmake: install it, or the Android SDK's (sdkmanager \"cmake;4.1.2\")" >&2
+        exit 1
+    fi
+fi
+
 src=$out/src
 if [ ! -d "$src/.git" ]; then
     mkdir -p "$out"
