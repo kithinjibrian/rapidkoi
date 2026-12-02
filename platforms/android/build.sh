@@ -12,6 +12,12 @@
 set -eu
 cd "$(dirname "$0")"
 
+# The NDK lughac builds the core bridge with: lugha's pinned r29, where its
+# tests/ndk.sh puts it, unless ANDROID_NDK_HOME says otherwise.
+if [ -z "${ANDROID_NDK_HOME:-}" ] && [ -d "$HOME/Android/ndk/android-ndk-r29" ]; then
+    export ANDROID_NDK_HOME="$HOME/Android/ndk/android-ndk-r29"
+fi
+
 case "${1:-}" in
 debug)
     ./gradlew --no-daemon assembleDebug

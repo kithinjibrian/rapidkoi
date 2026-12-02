@@ -4,6 +4,62 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+// The Lugha bridge into core (../bridge), built by lughac for each ABI before
+// the app: `lughac build --shared --jni` makes its library and the Kotlin
+// `app.rapidkoi.core.Core` that loads it. Nothing it makes is committed.
+val lughaAbis = mapOf("armeabi-v7a" to "armv7-linux-androideabi", "arm64-v8a" to "aarch64-linux-android")
+val lughaOut = layout.buildDirectory.dir("generated/lugha").get().asFile
+val bridge = rootProject.file("bridge")
+
+val lughaBuilds = lughaAbis.map { (abi, target) ->
+    tasks.register<Exec>("lughaBridge-$abi") {
+        val work = lughaOut.resolve("work/$abi")
+        inputs.dir(bridge.resolve("src"))
+        inputs.dir(rootProject.file("../../packages/core/src"))
+        outputs.dir(work)
+        workingDir = work
+        doFirst {
+            work.mkdirs()
+            // Said plainly rather than as Gradle's "problem starting process".
+            val onPath = System.getenv("PATH").orEmpty().split(File.pathSeparator).any { File(it, "lughac").canExecute() }
+            if (!onPath) {
+                throw GradleException("lughac isn't on PATH: install it from Lugha's repository (cargo install --path .)")
+            }
+            if (System.getenv("ANDROID_NDK_HOME").isNullOrEmpty()) {
+                throw GradleException("ANDROID_NDK_HOME isn't set: point it at the Android NDK r29")
+            }
+        }
+        commandLine(
+            "lughac", "build", "--target", target, "--shared",
+            "--jni", "app.rapidkoi.core.Core",
+            bridge.resolve("src/lib.la").absolutePath,
+            "-o", work.resolve("libbridge.so").absolutePath,
+        )
+    }
+}
+
+val lughaLibs = tasks.register<Sync>("lughaBridgeLibs") {
+    dependsOn(lughaBuilds)
+    into(lughaOut.resolve("jniLibs"))
+    for (abi in lughaAbis.keys) {
+        from(lughaOut.resolve("work/$abi")) {
+            include("libbridge.so")
+            into(abi)
+        }
+    }
+}
+
+val lughaKotlin = tasks.register<Sync>("lughaBridgeKotlin") {
+    dependsOn(lughaBuilds)
+    // The Kotlin door is the same for every ABI.
+    from(lughaOut.resolve("work/armeabi-v7a")) { include("**/*.kt") }
+    into(lughaOut.resolve("kotlin"))
+}
+
+tasks.named("preBuild") {
+    dependsOn(lughaLibs, lughaKotlin)
+}
+
 android {
     namespace = "app.rapidkoi"
     compileSdk = 36
@@ -21,6 +77,12 @@ android {
         // release build's is higher. Built by hand, it's 2.
         versionCode = System.getenv("RAPIDKOI_VERSION_CODE")?.toIntOrNull() ?: 2
         versionName = "0.1.0"
+
+        // Core runs on 32-bit Android (the owner's phone) and 64-bit Android
+        // (which Google Play requires of any app with native code).
+        ndk {
+            abiFilters += lughaAbis.keys
+        }
     }
 
     // The release is signed with the owner's upload key when the four
@@ -63,6 +125,10 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+
+    // The bridge's library and its Kotlin door, built by lughac below.
+    sourceSets["main"].jniLibs.srcDir(lughaOut.resolve("jniLibs"))
+    sourceSets["main"].java.srcDir(lughaOut.resolve("kotlin"))
 
     buildFeatures {
         compose = true

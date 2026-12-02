@@ -9,6 +9,7 @@ Never deleted. Older entries are never modified.
 ## [Unreleased]
 
 ### Added
+- Rapidkoi for Android links core (PRP-080): `platforms/android/bridge/`, a Lugha package built by lughac for 32-bit and 64-bit ARM Android, which the app calls at start; it logs the contract version core speaks (`adb logcat -s Rapidkoi`). Runs on 32-bit-only Android Go phones.
 - Rapidkoi for Android, the shell alone (PRP-079): the sidebar dock, the page, the address bar with the bell and ☰, and the menu, in Kotlin with Jetpack Compose and Rapidkoi's dark theme, in `platforms/android/`. The shell hides at a touch in an app's page and comes back from its handle or Back. No app runs yet: core isn't linked.
 
 ### Changed

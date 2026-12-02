@@ -1,6 +1,6 @@
 ## FEATURE: Rapidkoi for Android links core: one call across, a hello world proving Lugha runs inside the app
 
-**Status:** draft, 2026-12-02, for review. The owner: "we can link the core but do the least. just a hello world to make sure everything is working." Builds on PRP-079 (its branch, not yet merged).
+**Status:** approved 2026-12-02. The owner: "we can link the core but do the least. just a hello world to make sure everything is working." Builds on PRP-079 (its branch, not yet merged).
 
 ## OBJECTIVE
 When Rapidkoi starts on a phone, it calls into core once and logs what came back:

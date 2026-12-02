@@ -1,6 +1,8 @@
 package app.rapidkoi
 
 import android.os.Bundle
+import android.util.Log
+import app.rapidkoi.core.Core
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -46,6 +48,23 @@ val ShellSaver = listSaver<ShellState, Any>(
     },
 )
 
+/**
+ * Calls core once, through the Lugha bridge, and logs what came back: the
+ * contract version core speaks, as `adb logcat -s Rapidkoi` shows. A
+ * library that won't load, or a panic in it, is logged and the shell runs on.
+ */
+private fun greetCore() {
+    try {
+        Log.i("Rapidkoi", "core: contract ${Core.contractVersion()}")
+    } catch (e: LinkageError) {
+        // UnsatisfiedLinkError, or the object's loader failing, which arrives
+        // as ExceptionInInitializerError: both are LinkageErrors.
+        Log.e("Rapidkoi", "core didn't load", e)
+    } catch (e: Core.Panic) {
+        Log.e("Rapidkoi", "core panicked", e)
+    }
+}
+
 /** Rapidkoi's one activity. Wiring only: the state and its rules are `ShellState`, the screens `Shell`. */
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -58,6 +77,7 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(frame),
         )
         window.isNavigationBarContrastEnforced = false
+        greetCore()
         setContent {
             var state by rememberSaveable(stateSaver = ShellSaver) { mutableStateOf(ShellState.initial()) }
             val send = { msg: Msg -> state = update(state, msg) }

@@ -2,14 +2,18 @@
 
 Rapidkoi's shell on Android, in Kotlin with Jetpack Compose: the sidebar,
 the page, the address bar and the menu, as designed on the canvas "Rapidkoi
-for Android". Core isn't linked yet, so no app runs: the shell works on a
-stand-in state (PRP-079).
+for Android" (PRP-079). No app runs yet: the shell works on a stand-in
+state. Core is linked through `bridge/`, a Lugha package lughac builds for
+32-bit and 64-bit ARM (PRP-080); at start the app calls it once and logs
+the contract version it speaks: `adb logcat -s Rapidkoi`.
 
 ## Building
 
-You need JDK 17 and the Android SDK with platform 36 and its build-tools
-(or Android Studio, which brings both), and `ANDROID_HOME` pointing at the
-SDK.
+You need JDK 17, the Android SDK with platform 36 and its build-tools (or
+Android Studio, which brings both) and `ANDROID_HOME` pointing at the SDK,
+`lughac` on `PATH`, and the Android NDK r29 (`sh tests/ndk.sh
+~/Android/ndk` in Lugha's repository; `build.sh` finds it there, else set
+`ANDROID_NDK_HOME`).
 
 The first time, make the Gradle wrapper (with Gradle 8.11 or newer
 installed), and commit it:
@@ -58,3 +62,7 @@ Without the four variables, `bundleRelease` builds an unsigned bundle.
 - `Shell.kt`: the screens, drawn from the state. `Theme.kt`: Rapidkoi's
   colours and sizes. `MainActivity.kt`: wiring.
 - `app/src/main/res/drawable/`: the desktop's icons as vector drawables.
+- `bridge/`: the Lugha door into core, `lughac build --shared --jni`
+  for `armeabi-v7a` and `arm64-v8a` (Gradle's `lughaBridge-*` tasks), seen
+  from Kotlin as `app.rapidkoi.core.Core`. Its test: `lughac test
+  bridge/test/`.
