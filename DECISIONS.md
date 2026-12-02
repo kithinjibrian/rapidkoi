@@ -806,6 +806,15 @@ Its first use is sync: what earlier entries call "the relay" (DECISION-068 to 07
 
 ## RESOLVED
 
+### DECISION-114 — Android opens apps that ask for storage, before it answers them
+
+**Status:** resolved (2026-12-02)
+**Raised:** 2026-12-02, PRP-083's discovery (Android opens apps from their address)
+
+**Question:** once any address opens on Android, the Notes pin loads `notes.dafifi.net`, which needs storage Android doesn't answer yet: it would run but save nothing, with nothing saying so. Open such an app anyway, or refuse it with a sentence until storage lands?
+
+**Decision:** the owner (2026-12-02): open it anyway. Its storage asks go unanswered, as every ask does on Android so far (PRP-082). Only the owner tries it until storage on Android, the PRP after this one, and refusing would add a sentence to the screen and keep Notes from being tried at all.
+
 ### DECISION-113 — A running guest can't be held: lugha-wasmtime's handles aren't sendable (lughac)
 
 **Status:** resolved: lughac 0.18.32 and 0.18.33 (installed 2026-12-02)

@@ -1,0 +1,67 @@
+/**
+ * The keys Rapidkoi for Android trusts (PRP-083): one actor for the whole
+ * library holds the keyring core checks sites against, read from the data
+ * folder's trust file when it starts and written back after each change.
+ * One actor, so two tabs' loads never write the file at once.
+ *
+ * Doesn't check sites: that's core's (`trust.verify`), called by `opening`.
+ */
+import core.data.parts { TRUST };
+import core.data.remembered { MAX_TRUST_FILE, Recalled, recall, read_trust, trust_file };
+import core.data.store { Store, open_data, save, skipping, store_at };
+import core.trust.verify {
+    Identity,
+    Keyring,
+    Record,
+    changes,
+    identities,
+    keyring,
+    keyring_of,
+    known_for,
+    record as remember,
+};
+
+actor Trust {
+    ring: Keyring,
+    /** Where the trust file is written; `None` when the data folder can't be used, and nothing is kept. */
+    store: Option<Store>,
+    /** Reads the trust file in the data folder at `folder`, absolute: a missing or broken one is an empty keyring. */
+    fun start(fs: Fs, folder: string): Self {
+        let (ring, written) = match open_data(fs, folder) {
+            .Ok(dir) => read_from(store_at(dir, folder)),
+            .Err(_) => (keyring(), None),
+        };
+        Self { ring: ring, store: written }
+    }
+    /** The identities trusted for `host`, for a load to check its site against. */
+    fun known(self, host: string): Identity[] = known_for(self.ring, host);
+    /**
+     * Records what a load's check found, and writes the trust file when it
+     * changed. A failed write is dropped: the keyring holds it for this
+     * run, and the next change writes the whole file again.
+     */
+    fun record(self, r: Record) {
+        let before = changes(self.ring);
+        remember(self.ring, r);
+        if changes(self.ring) != before {
+            if let .Some(s) = self.store {
+                save(s, TRUST.file, trust_file(identities(self.ring))).unwrap_or(());
+            }
+        }
+    }
+}
+
+/** The keyring in `s`'s trust file, and the store to write it back to. */
+fun read_from(s: Store): (Keyring, Option<Store>) = match recall(
+    s,
+    TRUST.file,
+    MAX_TRUST_FILE,
+    read_trust,
+) {
+    .Read(ids) => (keyring_of(ids), Some(s)),
+    // A broken file was set aside by `recall`, so a new one can be written.
+    .Fresh | .Broken(_, _) => (keyring(), Some(s)),
+    // A newer Rapidkoi's file, or one that couldn't be read at all, is
+    // never written over.
+    .Newer(_) | .Failed(_) => (keyring(), Some(skipping(s, TRUST.file))),
+};

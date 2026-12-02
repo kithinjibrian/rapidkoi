@@ -109,7 +109,7 @@ class ShellStateTest {
 
     @Test
     fun a_tab_shows_the_screen_its_app_gave_and_drops_it_when_closed() {
-        val counter = start.after(Msg.OpenPin(COUNTER_HOST))
+        val counter = start.after(Msg.OpenPin("counter.dafifi.net"))
         val id = counter.front().id
         assertNull(counter.front().screen)
         val drawn = Screen.Drawn("Counter", Node.Text("Count: 0", null, null, null))
@@ -125,8 +125,16 @@ class ShellStateTest {
 
     @Test
     fun presses_and_changes_are_the_apps_and_leave_the_shell_as_it_was() {
-        val counter = start.after(Msg.OpenPin(COUNTER_HOST))
+        val counter = start.after(Msg.OpenPin("counter.dafifi.net"))
         val id = counter.front().id
         assertEquals(counter, counter.after(Msg.Press(id, 0), Msg.Change(id, 1, "Ada")))
+    }
+
+    @Test
+    fun every_tab_with_a_host_runs_its_app_and_an_empty_tab_doesnt() {
+        val two = start.after(Msg.Type("notes.dafifi.net"), Msg.Go, Msg.NewTab, Msg.Type("counter.dafifi.net"), Msg.Go, Msg.NewTab)
+        val (notes, counter) = two.tabs.take(2).map { it.id }
+        assertEquals(mapOf(notes to "notes.dafifi.net", counter to "counter.dafifi.net"), appTabs(two))
+        assertEquals(emptyMap<Int, String>(), appTabs(start))
     }
 }

@@ -9,7 +9,9 @@
  */
 import core.data.store { Store, StoreError, load, open_data, reason, save, store_at };
 import core.guest.limits { CONTRACT_VERSION };
+import core.net.dialing { reaching };
 import app { App };
+import trust { Trust };
 
 /** The file holding how many times the app has started. */
 const STARTS: string = "starts";
@@ -40,13 +42,32 @@ extern fun count_start(fs: Fs, folder: string): string {
 }
 
 /**
- * Opens the app bundled at `path`, absolute, in the scope `s` Kotlin
- * opened for its tab, and starts it in an actor that keeps it running
- * between calls. Kotlin calls `close_app`, releases the handle and closes
- * the scope when the tab closes.
+ * Starts the keys Rapidkoi trusts, read from the data folder at `folder`,
+ * absolute, in the scope `s` Kotlin opened for them: once, at start. Every
+ * app's load checks its site against them and records what it found.
  */
-extern fun open_app(s: Scope, fs: Fs, path: string): Held<App> = Held.new(
-    s.spawn(App.start(fs, path)),
+extern fun open_trust(s: Scope, fs: Fs, folder: string): Held<Trust> = Held.new(
+    s.spawn(Trust.start(fs, folder)),
+);
+
+/**
+ * Opens the app at `address` (`rapidkoi://host`) in the scope `s` Kotlin
+ * opened for its tab, and starts it in an actor that keeps it running
+ * between calls: fetched and checked by core, its copy kept in the data
+ * folder `folder`. Blocks until it's open or has stopped. Kotlin calls
+ * `close_app`, releases the handle and closes the scope when the tab
+ * closes.
+ */
+extern fun open_app(
+    s: Scope,
+    keys: Held<Trust>,
+    fs: Fs,
+    net: Net,
+    clock: Clock,
+    folder: string,
+    address: string,
+): Held<App> = Held.new(
+    s.spawn(App.start(keys.value(), fs, reaching(net, clock), folder, address)),
 );
 
 /** Presses the box numbered `id` on the app's screen. */

@@ -16,6 +16,12 @@ val wasmtime = File(
     System.getenv("RAPIDKOI_WASMTIME")
         ?: "${System.getProperty("user.home")}/.cache/rapidkoi/wasmtime-49.0.3",
 )
+// OpenSSL for each ABI, which lughac links statically into the bridge for
+// fetching and checking sites, built once by ../openssl.sh (PRP-083).
+val openssl = File(
+    System.getenv("RAPIDKOI_OPENSSL")
+        ?: "${System.getProperty("user.home")}/.cache/rapidkoi/openssl-3.5.4",
+)
 
 val lughaBuilds = lughaAbis.map { (abi, target) ->
     tasks.register<Exec>("lughaBridge-$abi") {
@@ -37,9 +43,14 @@ val lughaBuilds = lughaAbis.map { (abi, target) ->
             if (!wasmtime.resolve("$abi/libwasmtime.so").isFile) {
                 throw GradleException("wasmtime for $abi isn't built: run platforms/android/wasmtime.sh")
             }
+            if (!openssl.resolve("$abi/lib/libssl.a").isFile) {
+                throw GradleException("OpenSSL for $abi isn't built: run platforms/android/openssl.sh")
+            }
         }
         // Where lughac finds the `[link]` libraries built for this target.
         environment("LUGHA_LIBS_" + target.uppercase().replace('-', '_'), wasmtime.resolve(abi).absolutePath)
+        // The OpenSSL lughac links for this target.
+        environment("LUGHA_OPENSSL_" + target.uppercase().replace('-', '_'), openssl.resolve(abi).absolutePath)
         commandLine(
             "lughac", "build", "--target", target, "--shared",
             "--jni", "app.rapidkoi.core.Core",

@@ -1,17 +1,32 @@
 /**
  * One app kept running for Android between Kotlin's calls (PRP-082,
- * DECISION-113): an actor whose constructor opens the app, so its guest
- * (wasmtime's handles, which can't cross tasks) is made, used and closed
- * on the actor's own task. Kotlin holds only the actor's handle; each of
- * its calls is a message, handled one at a time, in order.
+ * DECISION-113): an actor whose constructor opens the app from its address
+ * (PRP-083), so its guest (wasmtime's handles, which can't cross tasks) is
+ * made, used and closed on the actor's own task. Kotlin holds only the
+ * actor's handle; each of its calls is a message, handled one at a time,
+ * in order.
  */
-import page { Page, open_page, close as closed, press as pressed, change as changed };
+import wasmtime { Engine };
+import core.net.dialing { Network };
+import opening { opened };
+import page { Page, start as started, close as closed, press as pressed, change as changed };
 import screens { json_of, stopped_json };
+import trust { Trust };
 
 actor App {
     page: Page,
-    /** Opens the app bundled at `path`: running, or stopped with why. */
-    fun start(fs: Fs, path: string): Self = Self { page: open_page(fs, path) };
+    /**
+     * Opens the app at `address`, checked against `keys`, keeping its copy
+     * in the data folder `data`: running, or stopped with why.
+     */
+    fun start(keys: Trust, fs: Fs, reach: Network, data: string, address: string): Self {
+        let engine = Engine.new();
+        let first = match opened(engine, keys, fs, reach, data, address) {
+            .Ok(app) => started(engine, app.module),
+            .Err(why) => Page.Stopped(why),
+        };
+        Self { page: first }
+    }
     /** Presses the box numbered `id` on the screen. */
     fun press(mut self, id: i64) {
         self.page = pressed(self.page, id);

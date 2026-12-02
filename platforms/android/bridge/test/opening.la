@@ -1,0 +1,90 @@
+// Opening an app from its address for Android, over real local sockets: a
+// development server on this computer serving a bundle with no key, as core
+// opens one unchecked, and each way an open fails. Checking signed sites is
+// core's, tested in `packages/shell/test/fetching.la`. One port per test.
+import wasmtime { Engine };
+import core.net.dialing { reaching };
+import bridge.opening { opened };
+import bridge.trust { Trust };
+import support { bundled, serving };
+import testkit { TestFs, counting };
+import std.task { sleep };
+
+/** What opening `at` came to: "opened", or why not. */
+fun opening_of(dir: Dir, root: Scope, net: Net, clock: Clock, at: string): string {
+    let keys = root.spawn(Trust.start(TestFs { root: dir }, dir.path().unwrap()));
+    let outcome = match opened(
+        Engine.new(),
+        keys,
+        TestFs { root: dir },
+        reaching(net, clock),
+        dir.path().unwrap(),
+        at,
+    ) {
+        .Ok(_) => "opened",
+        .Err(why) => why,
+    };
+    keys.stop();
+    outcome
+}
+
+/** What opening a development server's `body`, answered with `status`, came to. */
+fun served(
+    dir: Dir,
+    root: Scope,
+    net: Net,
+    clock: Clock,
+    port: i64,
+    status: i64,
+    body: u8[],
+): string {
+    let r = scope s {
+        let server = s.spawn(serving(net, port, status, body));
+        sleep(100);
+        let outcome = opening_of(dir, root, net, clock, "rapidkoi://localhost:{port}");
+        server.cancel("done");
+        outcome
+    };
+    r.unwrap()
+}
+
+@test
+fun a_development_servers_app_opens(dir: Dir, root: Scope, net: Net, clock: Clock) {
+    assert_eq(served(dir, root, net, clock, 18791, 200, bundled(counting(), 11)), "opened");
+}
+
+@test
+fun bytes_that_arent_a_bundle_say_why(dir: Dir, root: Scope, net: Net, clock: Clock) {
+    let why = served(dir, root, net, clock, 18792, 200, [1, 2, 3]);
+    assert(why != "opened" && why != "");
+}
+
+@test
+fun an_app_for_another_contract_says_why(dir: Dir, root: Scope, net: Net, clock: Clock) {
+    assert_eq(
+        served(dir, root, net, clock, 18793, 200, bundled(counting(), 10)),
+        "This app needs to be rebuilt for this Rapidkoi",
+    );
+}
+
+@test
+fun a_server_answering_an_error_says_so(dir: Dir, root: Scope, net: Net, clock: Clock) {
+    assert_eq(served(dir, root, net, clock, 18794, 404, []), "The development server answered 404");
+}
+
+@test
+fun nobody_listening_says_it_couldnt_reach(dir: Dir, root: Scope, net: Net, clock: Clock) {
+    assert(
+        opening_of(dir, root, net, clock, "rapidkoi://localhost:18795").starts_with(
+            "Couldn't reach rapidkoi://localhost:18795",
+        ),
+    );
+}
+
+@test
+fun an_address_that_isnt_one_says_why(dir: Dir, root: Scope, net: Net, clock: Clock) {
+    assert_eq(
+        opening_of(dir, root, net, clock, "not an address"),
+        "This isn't a rapidkoi://, https:// or http:// address",
+    );
+}

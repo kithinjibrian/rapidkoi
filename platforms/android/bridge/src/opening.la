@@ -1,0 +1,61 @@
+/**
+ * Opening an app from its address for Android (PRP-083): fetched and
+ * checked by core exactly as on the desktop (`net.keeping`), its site
+ * asked first and its kept copy opened when the site can't be reached; the
+ * trust its check found recorded in the library's `Trust`; then its bundle
+ * checked and compiled. Blocks on the network, so it runs in the app's
+ * actor, never on Android's main thread.
+ */
+import wasmtime { Engine };
+import core.bundles.loader { Loaded, checked_fetched, compiled_with, why };
+import core.data.store { open_data, store_at };
+import core.guest.guest { compile };
+import core.guest.limits { FETCH_TIMEOUT_MS };
+import core.net.address { parse, reason as address_reason, shown };
+import core.net.dialing { Network };
+import core.net.keeping { Keeping, open_app };
+import core.trust.publishers { apps_at };
+import core.trust.verify { keyring };
+import trust { Trust };
+
+/**
+ * Fetches, checks and compiles the app at `at`.
+ *
+ * @param data the data folder, absolute, where copies are kept
+ * @returns the compiled app; or why not, in core's words: the address
+ *     isn't one, the site can't be reached and nothing is kept, it fails a
+ *     check, or its bundle breaks a rule or speaks another contract
+ */
+fun opened(
+    engine: Engine,
+    keys: Trust,
+    fs: Fs,
+    reach: Network,
+    data: string,
+    at: string,
+): Result<Loaded, string> {
+    let a = parse(at).map_err(address_reason)?;
+    let host = shown(a);
+    let known = keys.known(host);
+    // The only app known at the address is the one its copy is kept for;
+    // with none or several, the site says which.
+    let apps = apps_at(known, host);
+    let origin = if apps.len == 1 { Some(apps[0].origin) } else { None };
+    // Without a data folder nothing is kept, and the site is all there is.
+    let kept = open_data(fs, data).ok().map(
+        fun(dir: Dir) = Keeping {
+            store: store_at(dir, data),
+            held: [],
+            cache_first: false,
+            origin: origin,
+        },
+    );
+    let f = open_app(a, known, reach, FETCH_TIMEOUT_MS, kept);
+    if let .Signed(_, r, _, _) = f {
+        keys.record(r);
+    }
+    // Trust is recorded above, in `Trust`: this keyring only takes the
+    // record `checked_fetched` makes, and is dropped.
+    let checked = checked_fetched(keyring(), f).map_err(why)?;
+    compiled_with(checked, fun(bytes: u8[]) = compile(engine, bytes)).map_err(why)
+}

@@ -1,16 +1,21 @@
 /**
- * Helpers the bridge's tests share: a stand-in app packed into a bundle
- * in the test's own folder. The stand-in apps themselves are in `testkit`.
+ * Helpers the bridge's tests share: a stand-in app as a bundle's bytes or
+ * started from its compiled module, and a plain-HTTP development server on
+ * this computer serving a bundle, as core opens one with no key. The
+ * stand-in apps themselves are in `testkit`.
  */
+import wasmtime { Engine, wat_to_wasm };
 import core.bundles.bundle { Bundle, Manifest, write };
-import wasmtime { wat_to_wasm };
+import core.guest.guest { compile };
+import std.http { Request, Response };
 import testkit { png };
+import bridge.page { Page, start };
 
-/** Packs `wat` into a bundle at `name` in `dir`, and returns its path. */
-fun packed(dir: Dir, name: string, wat: string): string {
+/** `wat` packed into a bundle's bytes, its manifest for `contract`. */
+fun bundled(wat: string, contract: i64): u8[] {
     let b = Bundle {
         manifest: Manifest {
-            contract: 11,
+            contract: contract,
             name: "Counting",
             version: "0.1.0",
             description: None,
@@ -26,6 +31,29 @@ fun packed(dir: Dir, name: string, wat: string): string {
         module: wat_to_wasm(wat).expect("the fixture is valid text"),
         assets: [("icon.png", png(128, 128))],
     };
-    dir.write_bytes(name, write(b).expect("the fixture is a valid bundle")).unwrap();
-    "{dir.path().unwrap()}/{name}"
+    write(b).expect("the fixture is a valid bundle")
 }
+
+/** The app in `wat`, compiled and started on a page. */
+fun started(wat: string): Page {
+    let engine = Engine.new();
+    let module = compile(engine, wat_to_wasm(wat).expect("the fixture is valid text")).expect(
+        "the fixture compiles",
+    );
+    start(engine, module)
+}
+
+/**
+ * Serves `body` at 127.0.0.1:`port` as a development server does, until
+ * cancelled: run it in a scope with `spawn`. Only the bundle's path
+ * answers; the site has no key file, so core fetches the bundle unchecked.
+ */
+fun serving(net: Net, port: i64, status: i64, body: u8[]): Result<(), string> = http.serve(
+    net,
+    "127.0.0.1:{port}",
+    fun(r: Request): Response = if r.path == "/.well-known/rapidkoi/app.rkb" {
+        http.bytes(status, body)
+    } else {
+        http.text(404, "")
+    },
+);

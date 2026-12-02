@@ -10,13 +10,10 @@
  * What an update asks for, links to or waits on is dropped: Android
  * answers none of it yet.
  */
-import wasmtime { Engine };
-import core.bundles.bundle { read };
-import core.bundles.rules { reason as bundle_reason };
-import core.data.folders { read_path };
+import wasmtime { Engine, Module };
 import core.guest.contract { read_update };
 import core.guest.events { Happened, event_for };
-import core.guest.guest { Guest, compile, open, reason };
+import core.guest.guest { Guest, open, reason };
 import core.guest.nodes { ContractError, Described };
 import core.guest.tree { read_tree };
 import screens { Target, targets };
@@ -28,28 +25,14 @@ enum Page {
 }
 
 /**
- * Opens the bundle at `path` and starts its app.
+ * Starts the app in `module`, compiled by `engine`: its start event, its
+ * opened event, then its screen.
  *
- * @returns the running page; or a stopped one saying why: the file can't be
- *     read, isn't a bundle, speaks another contract, doesn't compile, or its
- *     start fails
+ * @returns the running page; or a stopped one saying why: it can't be
+ *     opened, or its start fails
  */
-fun open_page(fs: Fs, path: string): Page {
-    let bytes = match read_path(fs, path) {
-        .Ok(b) => b,
-        .Err(e) => {
-            return Page.Stopped("Couldn't read {path}: {e}");
-        }
-    };
-    let app = match read(bytes) {
-        .Ok(b) => b,
-        .Err(e) => {
-            return Page.Stopped(bundle_reason(e));
-        }
-    };
-    let engine = Engine.new();
-    let started = compile(engine, app.module).and_then(fun(m) = open(engine, m));
-    let g = match started {
+fun start(engine: Engine, module: Module): Page {
+    let g = match open(engine, module) {
         .Ok(g) => g,
         .Err(e) => {
             return Page.Stopped(reason(e));

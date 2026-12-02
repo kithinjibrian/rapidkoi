@@ -1,29 +1,55 @@
-// An app kept running between Kotlin's calls: one actor owns its guest,
-// and every call is a message to it, in order.
+// An app kept running between Kotlin's calls: one actor opens it from its
+// address and owns its guest, and every call is a message to it, in order.
+import core.net.dialing { reaching };
 import bridge.app { App };
-import support { packed };
+import bridge.trust { Trust };
+import support { bundled, serving };
 import testkit { TestFs, counting };
+import std.task { sleep };
 
-@test
-fun an_app_keeps_counting_between_calls(dir: Dir, root: Scope) {
-    let path = packed(dir, "counting.rkb", counting());
-    let running = root.spawn(App.start(TestFs { root: dir }, path));
-    assert(running.screen(0).contains("Count: 0"));
-    // `Add` is the screen's only pressable box: id 0.
-    running.press(0);
-    running.press(0);
-    assert(running.screen(0).contains("Count: 2"));
-    // An id the screen hasn't got changes nothing.
-    running.change(7, "x");
-    assert(running.screen(0).contains("Count: 2"));
-    running.close();
-    running.stop();
+/** The app at `at`, in an actor in `root`, with a trust actor of its own. */
+fun running_at(dir: Dir, root: Scope, net: Net, clock: Clock, at: string): (App, Trust) {
+    let folder = dir.path().unwrap();
+    let keys = root.spawn(Trust.start(TestFs { root: dir }, folder));
+    let opened = root.spawn(App.start(
+        keys,
+        TestFs { root: dir },
+        reaching(net, clock),
+        folder,
+        at,
+    ));
+    (opened, keys)
 }
 
 @test
-fun an_app_that_cant_start_shows_why(dir: Dir, root: Scope) {
-    let running = root.spawn(App.start(TestFs { root: dir }, "{dir.path().unwrap()}/none.rkb"));
-    assert(running.screen(0).contains("\"stopped\":\"Couldn't read"));
+fun an_app_keeps_counting_between_calls(dir: Dir, root: Scope, net: Net, clock: Clock) {
+    let r = scope s {
+        let server = s.spawn(serving(net, 18796, 200, bundled(counting(), 11)));
+        sleep(100);
+        let (running, keys) = running_at(dir, root, net, clock, "rapidkoi://localhost:18796");
+        assert(running.screen(0).contains("Count: 0"));
+        // It opened in its own task, waited for by the first call: once
+        // open, it runs on without the server.
+        server.cancel("done");
+        // `Add` is the screen's only pressable box: id 0.
+        running.press(0);
+        running.press(0);
+        assert(running.screen(0).contains("Count: 2"));
+        // An id the screen hasn't got changes nothing.
+        running.change(7, "x");
+        assert(running.screen(0).contains("Count: 2"));
+        running.close();
+        running.stop();
+        keys.stop();
+    };
+    r.unwrap();
+}
+
+@test
+fun an_app_that_cant_open_shows_why(dir: Dir, root: Scope, net: Net, clock: Clock) {
+    let (running, keys) = running_at(dir, root, net, clock, "rapidkoi://localhost:18797");
+    assert(running.screen(0).contains("\"stopped\":\"Couldn't reach"));
     running.close();
     running.stop();
+    keys.stop();
 }

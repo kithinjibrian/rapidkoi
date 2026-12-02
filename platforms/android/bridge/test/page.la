@@ -1,9 +1,9 @@
-// Running an app for Android: opening a bundle from a file, pressing,
-// typing, and every way it stops. Stand-in guests are WebAssembly text from
-// testkit, packed into bundles in the test's own folder.
-import bridge.page { Page, change, close, open_page, press };
-import support { packed };
-import testkit { TestFs, counting, crashing };
+// Running an app for Android: starting its module, pressing, typing, and
+// every way it stops once running. Stand-in guests are WebAssembly text
+// from testkit. Opening a bundle from its address is `opening.la`'s.
+import bridge.page { Page, change, close, press };
+import support { started };
+import testkit { counting, crashing };
 
 /** The text of the first `Count: …` word on a running page's screen. */
 fun count_on(p: Page): string = match p {
@@ -24,9 +24,8 @@ fun why(p: Page): string = match p {
 };
 
 @test
-fun an_app_opens_and_counts_when_pressed(dir: Dir) {
-    let path = packed(dir, "counting.rkb", counting());
-    let first = open_page(TestFs { root: dir }, path);
+fun an_app_opens_and_counts_when_pressed() {
+    let first = started(counting());
     assert_eq(count_on(first), "Count: 0");
     // `Add` is the screen's only pressable box: id 0.
     let second = press(first, 0);
@@ -38,8 +37,8 @@ fun an_app_opens_and_counts_when_pressed(dir: Dir) {
 }
 
 @test
-fun an_id_the_screen_hasnt_got_changes_nothing(dir: Dir) {
-    let p = open_page(TestFs { root: dir }, packed(dir, "counting.rkb", counting()));
+fun an_id_the_screen_hasnt_got_changes_nothing() {
+    let p = started(counting());
     for id of [-1, 1, 99] {
         assert_eq(count_on(press(p, id)), "Count: 0");
         assert_eq(count_on(change(p, id, "x")), "Count: 0");
@@ -50,29 +49,9 @@ fun an_id_the_screen_hasnt_got_changes_nothing(dir: Dir) {
 }
 
 @test
-fun a_missing_file_stops_with_why(dir: Dir) {
-    let at = dir.path().unwrap();
-    assert(why(open_page(TestFs { root: dir }, "{at}/none.rkb")).starts_with("Couldn't read"));
-}
-
-@test
-fun bytes_that_arent_a_bundle_stop(dir: Dir) {
-    dir.write_bytes("bad.rkb", [1, 2, 3]).unwrap();
-    let p = open_page(TestFs { root: dir }, "{dir.path().unwrap()}/bad.rkb");
-    assert(why(p) != "running");
-}
-
-@test
-fun an_app_for_another_contract_stops(dir: Dir) {
-    let old = counting().split("(i32.const 11)").join("(i32.const 10)");
-    let p = open_page(TestFs { root: dir }, packed(dir, "old.rkb", old));
-    assert_eq(why(p), "This app needs to be rebuilt for this Rapidkoi");
-}
-
-@test
-fun an_app_that_crashes_on_a_press_stops(dir: Dir) {
+fun an_app_that_crashes_on_a_press_stops() {
     // `crashing` answers its start, then traps on anything else.
-    let p = open_page(TestFs { root: dir }, packed(dir, "crash.rkb", crashing()));
+    let p = started(crashing());
     assert_eq(why(p), "running");
     let after = press(p, 0);
     assert(why(after).starts_with("This app crashed"));
@@ -81,9 +60,9 @@ fun an_app_that_crashes_on_a_press_stops(dir: Dir) {
 }
 
 @test
-fun an_app_that_never_answers_a_press_stops(dir: Dir) {
+fun an_app_that_never_answers_a_press_stops() {
     // The loop never ends, but the function must still type as returning an i64.
     let spinning = crashing().split("unreachable").join("(loop $spin (br $spin)) (i64.const 0)");
-    let p = open_page(TestFs { root: dir }, packed(dir, "spin.rkb", spinning));
+    let p = started(spinning);
     assert_eq(why(press(p, 0)), "This app stopped responding");
 }

@@ -5,13 +5,9 @@ package app.rapidkoi
  * desktop's window is. The Compose screens only draw it and send its
  * messages.
  *
- * It runs on a stand-in, but for one app: the counter, built into the APK,
- * runs in core (`Apps`) and its tab shows its screen; any other app's tab
- * is its host and an empty page.
+ * It runs on a stand-in, but for its apps: each tab's app opens from its
+ * address and runs in core (`Apps`), and its tab shows its screen.
  */
-
-/** The counter's host: the one app Android runs so far (PRP-082). */
-const val COUNTER_HOST = "counter.dafifi.net"
 
 /** An app kept in the sidebar's top part: its name, its host, its colour. */
 data class Pin(val name: String, val host: String, val colour: Long)
@@ -96,6 +92,9 @@ sealed interface Msg {
     /** The typing box numbered `id` on tab `tab`'s screen now holds `text`: the app's to answer. */
     data class Change(val tab: Int, val id: Int, val text: String) : Msg
 }
+
+/** The tabs whose app runs in core: every tab with a host, its host by its id. */
+fun appTabs(s: ShellState): Map<Int, String> = s.tabs.mapNotNull { t -> t.host?.let { t.id to it } }.toMap()
 
 /** The tab in front. */
 fun ShellState.front(): Tab = tabs.first { it.id == current }

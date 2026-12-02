@@ -33,6 +33,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -100,9 +101,9 @@ fun Shell(s: ShellState, send: (Msg) -> Unit) {
 }
 
 /**
- * The app in front's page: its screen once its app gave one, else empty. A
- * touch in an app's page hides the shell when the finger lifts, after the
- * app has had the press.
+ * The app in front's page: its screen once its app gave one, a spinner
+ * while it opens, and empty for an empty tab. A touch in an app's page
+ * hides the shell when the finger lifts, after the app has had the press.
  */
 @Composable
 private fun Page(front: Tab, send: (Msg) -> Unit, modifier: Modifier) {
@@ -121,7 +122,12 @@ private fun Page(front: Tab, send: (Msg) -> Unit, modifier: Modifier) {
             }
             .semantics { if (front.host != null) contentDescription = front.host },
     ) {
-        front.screen?.let { AppScreen(front.id, it, send, Modifier.fillMaxSize()) }
+        val screen = front.screen
+        when {
+            screen != null -> AppScreen(front.id, screen, send, Modifier.fillMaxSize())
+            // Its app is being fetched and checked.
+            front.host != null -> CircularProgressIndicator(Modifier.align(Alignment.Center), color = Colours.accent)
+        }
     }
 }
 

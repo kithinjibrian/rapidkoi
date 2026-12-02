@@ -1,0 +1,65 @@
+// The keys Rapidkoi for Android trusts: recorded, written to the data
+// folder's trust file, and read back by the next start. Writes only in the
+// test's own folder.
+import core.trust.verify { Identity, Record };
+import bridge.trust { Trust };
+import testkit { TestFs };
+
+/** A first use of `host` with a key of 32 `b`s. */
+fun first_use(host: string, b: u8): Record = Record {
+    from: None,
+    now: Identity {
+        host: host,
+        key: [b; 32],
+        sequence: 1,
+        separate: false,
+        since: 946684800000,
+        origin: [b; 32],
+        name: None,
+        default: false,
+    },
+};
+
+fun started(dir: Dir, root: Scope): Trust {
+    let folder = dir.path().unwrap();
+    root.spawn(Trust.start(TestFs { root: dir }, folder))
+}
+
+@test
+fun a_recorded_key_is_trusted_and_written(dir: Dir, root: Scope) {
+    let keys = started(dir, root);
+    assert_eq(keys.known("counter.dafifi.net").len, 0);
+    keys.record(first_use("counter.dafifi.net", 7));
+    let known = keys.known("counter.dafifi.net");
+    assert_eq(known.len, 1);
+    assert_eq(known[0].key, [7 as u8; 32]);
+    // Only that host's keys.
+    assert_eq(keys.known("notes.dafifi.net").len, 0);
+    keys.stop();
+    assert(dir.is_file("trust"));
+}
+
+@test
+fun the_next_start_reads_what_was_trusted(dir: Dir, root: Scope) {
+    let first = started(dir, root);
+    first.record(first_use("counter.dafifi.net", 7));
+    first.record(first_use("notes.dafifi.net", 9));
+    first.stop();
+    let again = started(dir, root);
+    assert_eq(again.known("counter.dafifi.net")[0].key, [7 as u8; 32]);
+    assert_eq(again.known("notes.dafifi.net")[0].key, [9 as u8; 32]);
+    again.stop();
+}
+
+@test
+fun a_broken_trust_file_is_an_empty_keyring(dir: Dir, root: Scope) {
+    dir.write_bytes("trust", [1, 2, 3]).unwrap();
+    let keys = started(dir, root);
+    assert_eq(keys.known("counter.dafifi.net").len, 0);
+    // It was set aside, so what's trusted now is written.
+    keys.record(first_use("counter.dafifi.net", 7));
+    keys.stop();
+    let again = started(dir, root);
+    assert_eq(again.known("counter.dafifi.net").len, 1);
+    again.stop();
+}
