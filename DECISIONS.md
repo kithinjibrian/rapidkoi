@@ -454,6 +454,20 @@ Its first use is sync: what earlier entries call "the relay" (DECISION-068 to 07
 
 ## DEFERRED — Acknowledged, not yet needed
 
+### DECISION-112 — Android keeps a running app between Kotlin's calls through lughac (lughac)
+
+**Status:** deferred (waiting on lughac); the owner chose the way, 2026-12-02
+**Raised:** 2026-12-02, starting the PRP to run the counter app on the phone
+**Revisit when:** an exported function can give Kotlin a handle to a Lugha value and take it back in a later call.
+
+**Question:** A running guest (its wasmtime store and instance) is a Lugha value, and Kotlin's calls into the bridge can't keep one: an export keeps nothing between calls, and only C pointers cross JNI as handles. How does the bridge keep an app running from one tap to the next?
+
+**Decision:** the owner (2026-12-02: "lughac: handles to Lugha values"): lughac gains it, in its own PRP: an export may give Kotlin an opaque handle to a Lugha value, kept alive until Kotlin closes it, and take it back in later calls. Not stateless runs (compiling the module on every tap, 50–125 ms on the phone), and not a cache of compiled code: the shell will need live guests for databases, timers and sessions.
+
+**Blocks:** the PRP running the counter app on Android.
+
+---
+
 ### DECISION-111 — Android's bridge gives core its capabilities through lughac
 
 **Status:** resolved 2026-12-02 (lughac milestone 300, its PRP-316; used by PRP-081)
