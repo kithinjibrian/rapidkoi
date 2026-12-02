@@ -18,6 +18,12 @@ if [ -z "${ANDROID_NDK_HOME:-}" ] && [ -d "$HOME/Android/ndk/android-ndk-r29" ];
     export ANDROID_NDK_HOME="$HOME/Android/ndk/android-ndk-r29"
 fi
 
+# The Android SDK: where Android Studio installs it, unless ANDROID_HOME
+# or local.properties says otherwise.
+if [ -z "${ANDROID_HOME:-}" ] && [ ! -f local.properties ] && [ -d "$HOME/Android/Sdk" ]; then
+    export ANDROID_HOME="$HOME/Android/Sdk"
+fi
+
 case "${1:-}" in
 debug)
     ./gradlew --no-daemon assembleDebug

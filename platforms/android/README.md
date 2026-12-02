@@ -11,7 +11,8 @@ inside the app's storage (PRP-081): `adb logcat -s Rapidkoi`.
 ## Building
 
 You need JDK 17, the Android SDK with platform 36 and its build-tools (or
-Android Studio, which brings both) and `ANDROID_HOME` pointing at the SDK,
+Android Studio, which brings both; `build.sh` finds it in `~/Android/Sdk`,
+else set `ANDROID_HOME`),
 `lughac` on `PATH`, and the Android NDK r29 (`sh tests/ndk.sh
 ~/Android/ndk` in Lugha's repository; `build.sh` finds it there, else set
 `ANDROID_NDK_HOME`).
