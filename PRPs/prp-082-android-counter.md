@@ -1,6 +1,6 @@
 ## FEATURE: Rapidkoi for Android runs its first app: the Counter pin opens the counter, built into the APK, and it counts when tapped
 
-**Status:** draft 2026-12-02, waiting for the owner's approval. Asked for by the owner (2026-12-02): run the counter on the 32-bit phone (Samsung SM-A032F, `armeabi-v7a`). Builds on PRP-079 (the shell), PRP-080 and PRP-081 (the bridge into core). Unblocked by lughac 0.18.30's `Held<T>` (DECISION-112).
+**Status:** approved 2026-12-02. Asked for by the owner (2026-12-02): run the counter on the 32-bit phone (Samsung SM-A032F, `armeabi-v7a`). Builds on PRP-079 (the shell), PRP-080 and PRP-081 (the bridge into core). Unblocked by lughac 0.18.30's `Held<T>` (DECISION-112).
 
 ## OBJECTIVE
 On the phone, the person taps the **Counter** pin in the sidebar. Its tab opens and shows the counter, drawn with Compose from the screen core read:
