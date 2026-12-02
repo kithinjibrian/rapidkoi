@@ -4,8 +4,9 @@ Rapidkoi's shell on Android, in Kotlin with Jetpack Compose: the sidebar,
 the page, the address bar and the menu, as designed on the canvas "Rapidkoi
 for Android" (PRP-079). No app runs yet: the shell works on a stand-in
 state. Core is linked through `bridge/`, a Lugha package lughac builds for
-32-bit and 64-bit ARM (PRP-080); at start the app calls it once and logs
-the contract version it speaks: `adb logcat -s Rapidkoi`.
+32-bit and 64-bit ARM (PRP-080); at start the app logs the contract
+version core speaks, and the start count core keeps in its data folder
+inside the app's storage (PRP-081): `adb logcat -s Rapidkoi`.
 
 ## Building
 

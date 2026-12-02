@@ -2,9 +2,17 @@
  * The door from Rapidkoi for Android into core: each `extern fun` here is
  * a function the app calls through JNI, as `app.rapidkoi.core.Core`
  * (`lughac build --shared --jni`). Only what crosses JNI crosses here:
- * numbers, `bool`, `char`, strings and handles.
+ * numbers, `bool`, `char`, strings and handles; the capabilities an
+ * export names are the runtime's to give, not the app's to pass.
  */
+import core.data.store { Store, StoreError, load, open_data, reason, save, store_at };
 import core.guest.limits { CONTRACT_VERSION };
+
+/** The file holding how many times the app has started. */
+const STARTS: string = "starts";
+
+/** The most a start count's file may hold: a number, far below this. */
+const STARTS_MAX: i64 = 32;
 
 /**
  * The contract version core speaks, so the app knows core's own code runs
@@ -12,4 +20,47 @@ import core.guest.limits { CONTRACT_VERSION };
  */
 extern fun contract_version(): i64 {
     CONTRACT_VERSION as i64
+}
+
+/**
+ * Opens the data folder at `folder`, absolute, and counts this start in
+ * it, for the app's log: `started N times`, or why the folder couldn't
+ * be used.
+ */
+extern fun count_start(fs: Fs, folder: string): string {
+    let counted = open_data(fs, folder).and_then(fun(dir: Dir) = started(store_at(dir, folder)));
+    match counted {
+        .Ok(1) => "started 1 time",
+        .Ok(n) => "started {n} times",
+        .Err(e) => "the data folder couldn't be used: {reason(e)}",
+    }
+}
+
+/**
+ * Adds one to the start count kept in `s` and saves it. No file, or one
+ * that isn't a whole number from 0 up, counts as 0, so a broken file
+ * starts the count again rather than stopping the app.
+ *
+ * @returns the new count; `Err(Io)` when the file couldn't be read or saved
+ */
+fun started(s: Store): Result<i64, StoreError> {
+    let before = match load(s, STARTS, STARTS_MAX) {
+        .Ok(.Some(bytes)) => count_in(bytes),
+        .Ok(.None) | .Err(.TooLarge(_, _)) => 0,
+        .Err(e) => {
+            return Err(e);
+        }
+    };
+    let now = before + 1;
+    save(s, STARTS, "{now}".to_bytes())?;
+    Ok(now)
+}
+
+/** The count `bytes` hold, or 0 when they aren't a whole number from 0 up. */
+fun count_in(bytes: u8[]): i64 {
+    let text = string_from_utf8(bytes).unwrap_or("");
+    match parse_i64(text) {
+        .Some(n) if n >= 0 => n,
+        _ => 0,
+    }
 }

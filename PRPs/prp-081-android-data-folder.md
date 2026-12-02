@@ -1,6 +1,6 @@
 ## FEATURE: Rapidkoi for Android opens core's data folder: core counts the app's starts, proving files work on the phone
 
-**Status:** draft, for review. The owner: "okay let's link the core", the next step after PRP-080, now that lughac lets an exported function take capabilities (its milestone 300, lughac's PRP-316; DECISION-111). Builds on PRP-080 (its branch, not yet merged).
+**Status:** approved and built 2026-12-02. Checked on the owner's phone: the count rose 1 to 4 over four starts and was 1 again after clearing the app's storage; the folder is 0700 and the file 0600. The owner: "okay let's link the core", the next step after PRP-080, now that lughac lets an exported function take capabilities (its milestone 300, lughac's PRP-316; DECISION-111). Builds on PRP-080 (its branch, not yet merged).
 
 ## OBJECTIVE
 Each time Rapidkoi starts on a phone, core opens its data folder inside the app's own storage, reads how many times it has started, adds one and saves it, and the app logs the count:

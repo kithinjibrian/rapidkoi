@@ -2,6 +2,7 @@ package app.rapidkoi
 
 import android.os.Bundle
 import android.util.Log
+import java.io.File
 import app.rapidkoi.core.Core
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -49,13 +50,15 @@ val ShellSaver = listSaver<ShellState, Any>(
 )
 
 /**
- * Calls core once, through the Lugha bridge, and logs what came back: the
- * contract version core speaks, as `adb logcat -s Rapidkoi` shows. A
- * library that won't load, or a panic in it, is logged and the shell runs on.
+ * Calls core through the Lugha bridge and logs what came back, as
+ * `adb logcat -s Rapidkoi` shows: the contract version core speaks, then
+ * this start counted in core's data folder, `files`/rapidkoi. A library
+ * that won't load, or a panic in it, is logged and the shell runs on.
  */
-private fun greetCore() {
+private fun greetCore(files: File) {
     try {
         Log.i("Rapidkoi", "core: contract ${Core.contractVersion()}")
+        Log.i("Rapidkoi", "core: ${Core.countStart(File(files, "rapidkoi").absolutePath)}")
     } catch (e: LinkageError) {
         // UnsatisfiedLinkError, or the object's loader failing, which arrives
         // as ExceptionInInitializerError: both are LinkageErrors.
@@ -77,7 +80,7 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(frame),
         )
         window.isNavigationBarContrastEnforced = false
-        greetCore()
+        greetCore(filesDir)
         setContent {
             var state by rememberSaveable(stateSaver = ShellSaver) { mutableStateOf(ShellState.initial()) }
             val send = { msg: Msg -> state = update(state, msg) }

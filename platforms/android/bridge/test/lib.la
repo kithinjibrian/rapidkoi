@@ -1,7 +1,28 @@
 // The door into core: what the Android app reads through it.
-import bridge { contract_version };
+import bridge { contract_version, started };
+import core.data.store { Store, save, store_at };
+
+fun store_of(dir: Dir): Store = store_at(dir, dir.path().unwrap());
 
 @test
 fun the_contract_version_is_cores() {
     assert_eq(contract_version(), 11);
+}
+
+@test
+fun each_start_adds_one_and_is_kept(dir: Dir) {
+    let s = store_of(dir);
+    assert_eq(started(s), Ok(1));
+    assert_eq(started(s), Ok(2));
+    // A new store over the same folder reads what the last one saved.
+    assert_eq(started(store_of(dir)), Ok(3));
+}
+
+@test
+fun a_count_that_isnt_one_starts_again(dir: Dir) {
+    let s = store_of(dir);
+    for held of ["x", "-4", "", "1234567890123456789012345678901234567890"] {
+        assert(save(s, "starts", held.to_bytes()).is_ok());
+        assert_eq(started(s), Ok(1));
+    }
 }

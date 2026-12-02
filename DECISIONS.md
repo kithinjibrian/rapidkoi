@@ -454,15 +454,14 @@ Its first use is sync: what earlier entries call "the relay" (DECISION-068 to 07
 
 ## DEFERRED — Acknowledged, not yet needed
 
-### DECISION-111 — Android's bridge can't give core capabilities (lughac)
+### DECISION-111 — Android's bridge gives core its capabilities through lughac
 
-**Status:** deferred (waiting on lughac: PRP-316 in `../lugha`, drafted 2026-12-02)
-**Raised:** 2026-12-02, linking core into Rapidkoi for Android (after PRP-080): a function Kotlin calls into Lugha can't take a capability (E0485), so core can't reach files, the network, the clock or randomness from the bridge.
-**Revisit when:** lughac ships PRP-316.
+**Status:** resolved 2026-12-02 (lughac milestone 300, its PRP-316; used by PRP-081)
+**Raised:** 2026-12-02, linking core into Rapidkoi for Android (after PRP-080): a function Kotlin called into Lugha couldn't take a capability (E0485), so core couldn't reach files, the network, the clock or randomness from the bridge.
 
-**Question:** How does core get its capabilities inside an Android app?
+**Decision:** each exported function in the bridge names the capabilities it needs as its own parameters, as `main` does, and lughac's runtime makes them when Kotlin calls; Kotlin passes only the rest. No context bundles them (the owner: grouping capabilities is discouraged). Exports stay thin: they open what they need from the capability and hand it to functions a plain `@test` can call with its own folder.
 
-**Meanwhile:** the bridge calls only pure core (the contract version). Not worked around: no capability is faked or passed as anything else. The owner's direction: no context bundling them; each is its own parameter of the exported function, filled in by the runtime as `main`'s are.
+**Why:** the signature shows what each call into core can reach, and nothing was worked around: lughac was fixed upstream.
 
 ---
 
