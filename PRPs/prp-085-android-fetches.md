@@ -17,7 +17,7 @@ What an app may reach, and what a request may carry, are checked exactly as on t
   - lughac: an export may name `Net` and `Clock` and is given them (milestone 300); a call from Kotlin may block, on Kotlin's thread (`open_app` already does).
 - **Changes:**
   - `packages/core/src/net/requests.la` (new): the generic part of the shell's `requests.la`. Its test moves to `packages/core/test/requests.la` where it needs no window.
-  - `packages/shell/src/net/requests.la`: keeps `allowed`'s reading of the model, `ask` and `arrive`; imports the rest.
+  - `packages/shell/src/net/requests.la` becomes `net/fetches.la` (a module can't share its last name with core's it imports, E0314): it keeps `allowed`'s reading of the model, `ask` and `arrive`, and imports the rest. Its test becomes `test/fetches.la`.
   - `platforms/android/bridge/src/`: `app.la`, `lib.la`, a new `fetches.la` if `app.la` would pass 500 lines; tests.
   - `platforms/android/app/`: `Apps.kt`.
   - CHANGELOG, `platforms/android/README.md`.
@@ -69,7 +69,7 @@ What an app may reach, and what a request may carry, are checked exactly as on t
 
 ## TESTS
 - [ ] Core `test/requests.la`: `allowed_for` for signed (with and without `off`), unsigned local and unsigned file apps; `send` to a loopback server (a GET, a POST, a redirect not followed, a slow server's sentence, a too-large body's sentence); `failure`'s sentences.
-- [ ] Shell: `test/requests.la` passes, with only what needs the window left in it.
+- [ ] Shell: `test/fetches.la` (was `test/requests.la`) passes, with only what needs the window left in it.
 - [ ] Bridge `test/app.la`:
   - an app fetching from its own host (loopback): `sending` is 1, `fetch` sends it, a round gives the answer, and the screen shows it;
   - a fetch to an undeclared server is refused with the desktop's sentence and nothing is sent;

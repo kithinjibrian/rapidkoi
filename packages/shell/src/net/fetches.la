@@ -1,0 +1,124 @@
+/**
+ * Apps' requests to servers in the window: what a page may reach
+ * (`allowed`), asking for one (`ask`: checked, then sent in a task, at most
+ * `MAX_IN_FLIGHT` at once per page), and the result arriving (`arrive`:
+ * dropped for a closed tab or an older load, else answered through the
+ * app's `handle`). Nothing is sent from `update`. A body may be one of the
+ * app's blobs, read in the task once the request has passed its checks.
+ *
+ * The checks, the sending and the sentences are core's (`core.net.requests`).
+ */
+import kivuli { Cmd };
+import cbor { Value };
+import core.net.network { Request, Reply, Allowed, NetworkError, check_request, reason };
+import core.net.requests { allowed_for, send, blob_body };
+import window.tabs { AppPage, handle };
+import window.window { Model, with_tab, app };
+import core.people.people { person };
+import core.guest.contract { reply };
+import ui.render;
+import window.actions { Msg };
+import core.guest.limits { MAX_IN_FLIGHT, MAX_BODY_DOWN, REQUEST_TIMEOUT_MS };
+import data.databasenames { db_in };
+
+/**
+ * Returns what a page may reach: a signed app its host and declared
+ * servers, minus what you switched off; an unsigned one (a file, or a
+ * development server) only the `localhost` servers it declares, and its
+ * own development server.
+ */
+fun allowed(m: Model, p: AppPage): Allowed {
+    let declared = match p.manifest {
+        .Some(man) => man.servers,
+        .None => [],
+    };
+    let off = match p.trust {
+        .Some(t) => person(m.people, t.host, t.origin).off,
+        .None => [],
+    };
+    allowed_for(p.trust, p.path, declared, off)
+}
+
+/**
+ * Asks for one request for tab `id`: refused at once (with the sentence
+ * the app gets), or counted in flight and returned as a task. With a blob's
+ * key, that blob is the body, read in the task after the checks. Nothing
+ * happens when the tab is gone.
+ *
+ * @returns the model; the answer to give now, if refused; the task
+ */
+fun ask(
+    m: Model,
+    id: i64,
+    msg: Value,
+    r: Request,
+    blob: Option<string>,
+): (Model, Option<Value>, Cmd<Msg>) {
+    let p = match app(m, id) {
+        .Some(p) => p,
+        .None => {
+            return (m, None, Cmd.none());
+        }
+    };
+    let nothing: Cmd<Msg> = Cmd.none();
+    let refuse = fun(e: NetworkError) = (m, Some(reply(Reply.Failed(reason(e, p.name)))), nothing);
+    let checked = match check_request(r, allowed(m, p)) {
+        .Ok(c) => c,
+        .Err(e) => {
+            return refuse(e);
+        }
+    };
+    if p.in_flight >= MAX_IN_FLIGHT {
+        return refuse(NetworkError.TooMany);
+    }
+    let load = p.load;
+    // The task gets plain data only: the checked request, the window's
+    // network and the blob's database.
+    let net = m.network;
+    let fs = m.world.fs;
+    let source = match blob {
+        .Some(key) => match db_in(m.store, p) {
+            .Some((s, db)) => Some((s, db, key)),
+            .None => {
+                return (m, Some(reply(Reply.Failed("This app keeps no files here"))), nothing);
+            }
+        },
+        .None => None,
+    };
+    let task = Cmd.task<Reply>(
+        fun(): Reply = match source {
+            .Some((s, db, key)) => match blob_body(fs, s, db, key) {
+                .Ok(body) => send(
+                    Request { body: body, ..checked },
+                    net,
+                    REQUEST_TIMEOUT_MS,
+                    MAX_BODY_DOWN,
+                ),
+                .Err(why) => Reply.Failed(why),
+            },
+            .None => send(checked, net, REQUEST_TIMEOUT_MS, MAX_BODY_DOWN),
+        },
+        fun(got: Reply) = Msg.Responded(id, load, msg, got),
+    );
+    let counted = with_tab(
+        m,
+        id,
+        fun(page: AppPage) = AppPage { in_flight: page.in_flight + 1, ..page },
+    );
+    (counted, None, task)
+}
+
+/**
+ * Takes a request's result: dropped when its tab closed or loaded again
+ * since; otherwise answered to the app, which may ask again.
+ */
+fun arrive(m: Model, id: i64, load: i64, msg: Value, got: Reply): Model = match app(m, id) {
+    .Some(p) if p.load == load => with_tab(m, id, fun(page: AppPage) {
+        let less = AppPage {
+            in_flight: if page.in_flight > 0 { page.in_flight - 1 } else { 0 },
+            ..page,
+        };
+        handle(less, render.Msg.Answer(msg, reply(got)))
+    }),
+    _ => m,
+};

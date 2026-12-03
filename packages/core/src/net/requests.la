@@ -1,0 +1,143 @@
+/**
+ * Apps' requests to servers, on every platform (PRP-085): what an app may
+ * reach (`allowed_for`), sending a checked request (`send`: no cookie
+ * jar, no redirects followed, bounded in time and response size), its
+ * failures as sentences (`failure`), and one of the app's blobs as a body
+ * (`blob_body`, `whole`, `body_of`). Each platform asks, counts and answers
+ * in its own way; the checks and the sending are these.
+ *
+ * What a request may carry and where it may go is checked by
+ * `net.network`; how a name is looked up and connected to is `net.dialing`.
+ */
+import std.http { Limits };
+import net.network { Request, Reply, Allowed, NetworkError, reason };
+import net.dialing { Network, dial };
+import net.address { parse, shown };
+import trust.verify { Trust };
+import data.databases { Call, Queried, call };
+import data.store { Store };
+import guest.effectkinds { BlobRead };
+import guest.limits { MAX_BODY_DOWN, MAX_BLOB };
+
+/**
+ * What an app may reach: a signed app its host and the servers it
+ * declared, minus what the person switched off; an unsigned one (a file,
+ * or a development server) only the `localhost` servers it declares, and
+ * its own development server.
+ *
+ * @param trust who signed it; `None` when unsigned
+ * @param path where it was opened from: its address, or a file's path
+ * @param declared the servers its manifest names
+ * @param off the servers the person switched off for it
+ */
+public fun allowed_for(
+    trust: Option<Trust>,
+    path: string,
+    declared: string[],
+    off: string[],
+): Allowed {
+    let at = parse(path);
+    // A path that isn't a remote address is a file or a server on this
+    // computer.
+    let local = match at {
+        .Ok(a) => !a.remote,
+        .Err(_) => true,
+    };
+    match trust {
+        .Some(t) => Allowed { own: Some(t.host), servers: declared, off: off, local: local },
+        .None => Allowed {
+            own: match at {
+                .Ok(a) if !a.remote => Some(shown(a)),
+                _ => None,
+            },
+            servers: declared.filter(fun(s: string) = s.starts_with("localhost:")),
+            off: [],
+            local: true,
+        },
+    }
+}
+
+/**
+ * Sends one checked request and waits for it. It blocks: run it in a task,
+ * or on a thread of its own.
+ *
+ * @param r a request `network.check_request` returned
+ * @param net the system's roots (and, in tests only, an extra CA)
+ * @param timeout_ms how long it may take, in milliseconds
+ * @param max_body the largest response body, in bytes
+ * @returns the response, a redirect included, since redirects aren't
+ *     followed; or why it failed, as a sentence
+ */
+public fun send(r: Request, net: Network, timeout_ms: i64, max_body: i64): Reply {
+    let at = match parse(r.url) {
+        .Ok(at) => at,
+        .Err(_) => {
+            return Reply.Failed(reason(NetworkError.BadUrl, ""));
+        }
+    };
+    let host = shown(at);
+    let bounds = Limits { body: max_body, timeout_ms: timeout_ms, ..http.limits() };
+    let mut headers: Map<string, string> = Map {};
+    for (k, v) of r.headers {
+        headers[k] = v;
+    }
+    // A remote name is looked up once and every address checked before
+    // anything is sent, and only those addresses are connected to, so a
+    // second DNS answer can't point it somewhere else. A refusal sends
+    // nothing.
+    match dial(at, r.method, r.url, headers, r.body, bounds, net) {
+        .Ok(got) => Reply.Got(got.status, got.headers, got.body),
+        .Err(.Refused(e)) => Reply.Failed(reason(e, "")),
+        .Err(.Failed(why)) => Reply.Failed(failure(host, why, timeout_ms)),
+    }
+}
+
+/** A plain sentence for a failed request, worded as `fetching.failure` words a failed load. */
+public fun failure(host: string, why: string, timeout_ms: i64): string = if why == "timed out" {
+    let n = timeout_ms / 1000;
+    "{host} didn't answer in {n} {if n == 1 { "second" } else { "seconds" }}"
+} else if why == "response too large" {
+    "The response from {host} was larger than {MAX_BODY_DOWN / (1024 * 1024)} MB"
+} else if why.contains("certificate verify failed") {
+    "{host}'s certificate couldn't be verified: {why}"
+} else {
+    "Couldn't reach {host}: {why}"
+};
+
+/**
+ * The call reading the blob `key` whole, to send as a request's body: up
+ * to `MAX_BLOB` bytes, the most a blob may hold. That's more than an inline
+ * body's `MAX_BODY_UP` on purpose: an inline body travels in the app's
+ * result and is held with it, while a blob comes from disk and never passes
+ * through the app, so a photo or a file can be uploaded.
+ */
+public fun whole(key: string): Call = Call.BlobGet(BlobRead {
+    key: key,
+    from: 0,
+    len: MAX_BLOB,
+    hash: None,
+});
+
+/**
+ * The bytes a `whole` call got.
+ *
+ * @returns the bytes, or the sentence the app gets (no such key, a
+ *     database that couldn't be read)
+ */
+public fun body_of(got: Queried): Result<u8[], string> = match got {
+    .Answer(v, _) => match v.get("bytes") {
+        .Some(.Bytes(b)) => Ok(b),
+        _ => Err("This app's files couldn't be read"),
+    },
+    .Failed(why) => Err(why),
+};
+
+/**
+ * Reads the blob `key` from the database `db` in `s`, whole, to send as a
+ * request's body. Touches the disk, so run it in a task.
+ *
+ * @returns the bytes, or the sentence the app gets
+ */
+public fun blob_body(fs: Fs, s: Store, db: string, key: string): Result<u8[], string> = body_of(
+    call(fs, s, db, whole(key)),
+);
