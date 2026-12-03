@@ -1,11 +1,10 @@
-// Apps' requests: sending one (live, on local ports), and the window's rules
-// around it: refusals answered at once, at most 4 in flight, results for
-// closed tabs dropped, the switches. An echo guest's state becomes the answer
+// Apps' requests in the window (sending one is core's, `core.net.requests`):
+// refusals answered at once, at most 4 in flight, results for closed tabs
+// dropped, the switches, a blob as the body. An echo guest's state becomes the answer
 // it got, so each test reads exactly what Rapidkoi sent. Blobs are kept in
 // each test's own folder.
-import rapidkoi.net.requests { send, arrive };
-import core.net.network { Request, Reply };
-import core.net.dialing { Network };
+import rapidkoi.net.fetches { arrive };
+import core.net.network { Reply };
 import rapidkoi.shell { update };
 import rapidkoi.window.window { Model, with_pages };
 import rapidkoi.guest.effects { answer_all };
@@ -18,24 +17,15 @@ import cbor { Value, Entry, encode, decode, Limits };
 import std.http { Request as Incoming, Response };
 import std.task { sleep };
 import wasmtime { Engine, Module };
-import testkit { echo_init, t, kv, event_in, LOCALHOST_PEM, LOCALHOST_KEY };
-import support { settle, stand_in, world_in, store_of, reached, trusting };
+import testkit { echo_init, t, kv, event_in };
+import support { settle, stand_in, world_in, store_of, reached };
 import core.data.store { store_at };
 import core.data.databases { Call, call, clear };
 import rapidkoi.data.databasenames { name_for };
 import core.guest.effectkinds { BatchStep };
 
-/** A test server: `/echo` answers with the method and body, `/moved` redirects, `/slow` waits, `/big` is 2000 bytes. */
+/** A test server answering with the method and body. */
 fun serving(r: Incoming): Response {
-    if r.path == "/moved" {
-        return Response { headers: Map { "location": "/echo" }, ..http.text(301, "") };
-    }
-    if r.path == "/slow" {
-        sleep(1500);
-    }
-    if r.path == "/big" {
-        return http.bytes(200, [120; 2000]);
-    }
     let note = r.header("x-note").unwrap_or("");
     Response {
         headers: Map { "x-got": note, "content-type": "text/plain" },
@@ -43,124 +33,8 @@ fun serving(r: Incoming): Response {
     }
 }
 
-fun req(method: string, url: string): Request = Request {
-    method: method,
-    url: url,
-    headers: [],
-    body: [],
-};
-
-fun failed(r: Reply): string = match r {
-    .Failed(why) => why,
-    .Got(status, _, _) => "got {status}",
-};
-
 /** The event Rapidkoi sends with an answer. */
 fun answer(msg: Value, value: Value): u8[] = event_for(Happened.Answer(msg, value));
-
-@test
-fun a_get_and_a_post_come_back_whole(net: Net, clock: Clock) {
-    let r = scope s {
-        let server = s.spawn(http.serve(net, "127.0.0.1:18901", serving));
-        sleep(100);
-        got_back(reached(net, clock));
-        server.cancel("done");
-    };
-    r.unwrap();
-}
-
-fun got_back(plain: Network) {
-    match send(req("GET", "http://localhost:18901/echo"), plain, 5000, 1000) {
-        .Got(status, headers, body) => {
-            assert_eq(status, 200);
-            assert_eq(headers.get("content-type"), Some("text/plain"));
-            assert_eq(body, "GET ".to_bytes());
-        }
-        .Failed(why) => panic(why),
-    }
-    let post = Request {
-        headers: [("x-note", "hi")],
-        body: "a body".to_bytes(),
-        ..req("POST", "http://localhost:18901/echo"),
-    };
-    match send(post, plain, 5000, 1000) {
-        .Got(status, headers, body) => {
-            assert_eq((status, headers.get("x-got")), (200, Some("hi")));
-            assert_eq(body, "POST a body".to_bytes());
-        }
-        .Failed(why) => panic(why),
-    }
-}
-
-@test
-fun a_redirect_comes_back_not_followed(net: Net, clock: Clock) {
-    let r = scope s {
-        let server = s.spawn(http.serve(net, "127.0.0.1:18902", serving));
-        sleep(100);
-        match send(req("GET", "http://localhost:18902/moved"), reached(net, clock), 5000, 1000) {
-            .Got(status, headers, _) => assert_eq(
-                (status, headers.get("location")),
-                (301, Some("/echo")),
-            ),
-            .Failed(why) => panic(why),
-        }
-        server.cancel("done");
-    };
-    r.unwrap();
-}
-
-// Integration: the slow server and the timeout need real time, and a plain
-// test's sleeps take none.
-@test(integration)
-fun slow_large_and_absent_servers_are_sentences(net: Net, clock: Clock) {
-    let plain = reached(net, clock);
-    let r = scope s {
-        let server = s.spawn(http.serve(net, "127.0.0.1:18903", serving));
-        sleep(100);
-        assert_eq(
-            failed(send(req("GET", "http://localhost:18903/slow"), plain, 1000, 1000)),
-            "localhost:18903 didn't answer in 1 second",
-        );
-        assert_eq(
-            failed(send(req("GET", "http://localhost:18903/big"), plain, 5000, 1000)),
-            "The response from localhost:18903 was larger than 8 MB",
-        );
-        assert_eq(
-            failed(send(req("GET", "http://localhost:18909/"), plain, 5000, 1000)).starts_with(
-                "Couldn't reach localhost:18909",
-            ),
-            true,
-        );
-        server.cancel("done");
-    };
-    r.unwrap();
-}
-
-@test
-fun https_is_checked_against_the_trusted_roots(net: Net, clock: Clock) {
-    let r = scope s {
-        let server = s.spawn(http.serve_tls(
-            net,
-            "127.0.0.1:18904",
-            LOCALHOST_PEM,
-            LOCALHOST_KEY,
-            serving,
-        ));
-        sleep(150);
-        match send(req("GET", "https://localhost:18904/echo"), trusting(net, clock), 5000, 1000) {
-            .Got(status, _, _) => assert_eq(status, 200),
-            .Failed(why) => panic(why),
-        }
-        assert_eq(
-            failed(
-                send(req("GET", "https://localhost:18904/echo"), reached(net, clock), 5000, 1000),
-            ).starts_with("localhost:18904's certificate couldn't be verified"),
-            true,
-        );
-        server.cancel("done");
-    };
-    r.unwrap();
-}
 
 // The window's side: an echo page asking for fetches when it starts.
 
@@ -288,15 +162,6 @@ fun a_switched_off_server_is_refused_for_that_app() {
     };
     let (m, _) = answer_all(off);
     assert_eq(error(m), "You turned off notes.acme.com for notes");
-}
-
-@test
-fun a_fetch_to_a_name_pointing_here_is_refused(net: Net, clock: Clock) {
-    let pointing = Network { hosts: [("api.test", ["192.168.1.1"])], ..reached(net, clock) };
-    assert_eq(
-        failed(send(req("GET", "https://api.test/notes"), pointing, 5000, 1000)),
-        "api.test points to this computer or your local network, so Rapidkoi won't connect to it",
-    );
 }
 
 /** A PUT of a stored blob to `url`. */

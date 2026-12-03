@@ -1,13 +1,16 @@
 // An app kept running between Kotlin's calls: one actor opens it from its
 // address and owns its guest, and every call is a message to it, in order.
 // Its asks for its data wait for rounds Kotlin asks for, answered through
-// the library's `Data` in the test's own folder.
+// the library's `Data` in the test's own folder; its requests are taken
+// out of the actor to be sent, and their replies wait for a round.
 import cbor { Value };
 import core.data.databases { Call, name_of };
 import core.guest.effectkinds { Query };
 import core.guest.limits { MAX_ROWS };
 import core.net.dialing { reaching };
-import bridge.app { App };
+import core.net.network { Reply };
+import std.http { Request as Incoming, Response };
+import bridge.app { App, sent };
 import bridge.data { Data };
 import bridge.trust { Trust };
 import support { bundled, serving };
@@ -125,7 +128,7 @@ fun an_apps_asks_wait_for_a_round_that_answers_them(dir: Dir, root: Scope, net: 
         let running = running_at(dir, root, l, net, clock, at);
         assert_eq(running.waiting(), true);
         // The answers asked for nothing more.
-        assert_eq(running.answer(), false);
+        assert_eq(running.answer(0), false);
         assert_eq(running.waiting(), false);
         server.cancel("done");
         running.close();
@@ -147,7 +150,7 @@ fun asks_past_the_limit_are_refused(dir: Dir, root: Scope, net: Net, clock: Cloc
         sleep(100);
         let running = running_at(dir, root, l, net, clock, at);
         // Its last ask was refused, so nothing more waits.
-        assert_eq(running.answer(), false);
+        assert_eq(running.answer(0), false);
         server.cancel("done");
         running.close();
         running.stop();
@@ -160,5 +163,103 @@ fun asks_past_the_limit_are_refused(dir: Dir, root: Scope, net: Net, clock: Cloc
         ]),
         true,
     );
+    stopped(l);
+}
+
+/** A development server for the app in `body`, whose `/echo` answers with the method. */
+fun echoing(net: Net, port: i64, body: u8[]): Result<(), string> = http.serve(
+    net,
+    "127.0.0.1:{port}",
+    fun(r: Incoming): Response = if r.path == "/.well-known/rapidkoi/app.rkb" {
+        http.bytes(200, body)
+    } else if r.path == "/echo" {
+        http.text(200, r.method)
+    } else {
+        http.text(404, "")
+    },
+);
+
+/** A `fetch` ask for `url`. */
+fun fetch(url: string): Value = kv([
+    ("kind", t("fetch")),
+    ("msg", t("got")),
+    ("method", t("GET")),
+    ("url", t(url)),
+]);
+
+@test
+fun a_request_is_sent_outside_the_app_and_answered_in_a_round(
+    dir: Dir,
+    root: Scope,
+    net: Net,
+    clock: Clock,
+) {
+    let l = library(dir, root);
+    let at = "rapidkoi://localhost:18800";
+    let fetcher = asking_at_start([fetch("http://localhost:18800/echo")]);
+    let r = scope s {
+        let server = s.spawn(echoing(net, 18800, bundled(fetcher, 11)));
+        sleep(100);
+        let running = running_at(dir, root, l, net, clock, at);
+        // It waits to be sent, not for a round.
+        assert_eq((running.sending(), running.waiting()), (1, false));
+        let o = running.take().unwrap();
+        assert_eq(running.take().is_none(), true);
+        let got = sent(o, reaching(net, clock));
+        match got {
+            .Got(status, _, body) => assert_eq((status, body), (200, "GET".to_bytes())),
+            .Failed(why) => panic(why),
+        }
+        running.arrived(o.msg, got);
+        assert_eq((running.sending(), running.waiting()), (0, true));
+        assert_eq(running.answer(0), false);
+        server.cancel("done");
+        running.close();
+        running.stop();
+    };
+    r.unwrap();
+    stopped(l);
+}
+
+@test
+fun a_request_refused_is_answered_in_the_round_and_nothing_is_sent(
+    dir: Dir,
+    root: Scope,
+    net: Net,
+    clock: Clock,
+) {
+    let l = library(dir, root);
+    let fetcher = asking_at_start([fetch("https://api.acme.com/")]);
+    let r = scope s {
+        let server = s.spawn(serving(net, 18801, 200, bundled(fetcher, 11)));
+        sleep(100);
+        let running = running_at(dir, root, l, net, clock, "rapidkoi://localhost:18801");
+        assert_eq((running.sending(), running.waiting()), (0, true));
+        assert_eq(running.answer(0), false);
+        server.cancel("done");
+        running.close();
+        running.stop();
+    };
+    r.unwrap();
+    stopped(l);
+}
+
+@test
+fun a_reply_after_the_app_closed_is_dropped(dir: Dir, root: Scope, net: Net, clock: Clock) {
+    let l = library(dir, root);
+    let fetcher = asking_at_start([fetch("http://localhost:18802/echo")]);
+    let r = scope s {
+        let server = s.spawn(serving(net, 18802, 200, bundled(fetcher, 11)));
+        sleep(100);
+        let running = running_at(dir, root, l, net, clock, "rapidkoi://localhost:18802");
+        let o = running.take().unwrap();
+        server.cancel("done");
+        running.close();
+        running.arrived(o.msg, Reply.Failed("late"));
+        // Its page has stopped, so the round drops it.
+        assert_eq(running.answer(0), false);
+        running.stop();
+    };
+    r.unwrap();
     stopped(l);
 }

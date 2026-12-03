@@ -1,0 +1,230 @@
+// Apps' requests, on every platform: what an app may reach, sending one
+// (live, on local ports), its failures as sentences, and a blob as its body.
+import core.net.requests { allowed_for, send, failure, blob_body };
+import core.net.network { Request, Reply };
+import core.net.dialing { Network };
+import core.trust.verify { Trust, Standing };
+import core.data.databases { Call, call };
+import core.guest.effectkinds { BatchStep };
+import std.http { Request as Incoming, Response };
+import std.task { sleep };
+import testkit { TestFs, LOCALHOST_PEM, LOCALHOST_KEY };
+import support { reached, trusting, store_of };
+
+/** A test server: `/echo` answers with the method and body, `/moved` redirects, `/slow` waits, `/big` is 2000 bytes. */
+fun serving(r: Incoming): Response {
+    if r.path == "/moved" {
+        return Response { headers: Map { "location": "/echo" }, ..http.text(301, "") };
+    }
+    if r.path == "/slow" {
+        sleep(1500);
+    }
+    if r.path == "/big" {
+        return http.bytes(200, [120; 2000]);
+    }
+    let note = r.header("x-note").unwrap_or("");
+    Response {
+        headers: Map { "x-got": note, "content-type": "text/plain" },
+        ..http.text(200, "{r.method} {r.text().unwrap_or("")}"),
+    }
+}
+
+fun req(method: string, url: string): Request = Request {
+    method: method,
+    url: url,
+    headers: [],
+    body: [],
+};
+
+fun failed(r: Reply): string = match r {
+    .Failed(why) => why,
+    .Got(status, _, _) => "got {status}",
+};
+
+fun signed(host: string): Option<Trust> = Some(Trust {
+    host: host,
+    key: [3; 32],
+    standing: Standing.Verified,
+    build: [0; 32],
+    separate: false,
+    since: 0,
+    origin: [3; 32],
+});
+
+@test
+fun a_signed_app_reaches_its_host_and_declared_servers_minus_what_is_off() {
+    let a = allowed_for(
+        signed("notes.acme.com"),
+        "rapidkoi://notes.acme.com",
+        ["api.acme.com", "img.acme.com"],
+        ["img.acme.com"],
+    );
+    assert_eq(a.own, Some("notes.acme.com"));
+    assert_eq(a.servers, ["api.acme.com", "img.acme.com"]);
+    assert_eq(a.off, ["img.acme.com"]);
+    assert_eq(a.local, false);
+}
+
+@test
+fun an_unsigned_app_reaches_only_this_computer() {
+    // A development server: its own address, and only the `localhost`
+    // servers it declares.
+    let dev = allowed_for(
+        None,
+        "rapidkoi://localhost:8000",
+        ["localhost:9000", "api.acme.com"],
+        [],
+    );
+    assert_eq(dev.own, Some("localhost:8000"));
+    assert_eq(dev.servers, ["localhost:9000"]);
+    assert_eq(dev.local, true);
+    // A file has no address of its own.
+    let file = allowed_for(None, "/home/me/notes.rkb", ["api.acme.com"], []);
+    assert_eq(file.own, None);
+    assert_eq(file.servers, []);
+    assert_eq(file.local, true);
+}
+
+@test
+fun a_get_and_a_post_come_back_whole(net: Net, clock: Clock) {
+    let r = scope s {
+        let server = s.spawn(http.serve(net, "127.0.0.1:18951", serving));
+        sleep(100);
+        got_back(reached(net, clock));
+        server.cancel("done");
+    };
+    r.unwrap();
+}
+
+fun got_back(plain: Network) {
+    match send(req("GET", "http://localhost:18951/echo"), plain, 5000, 1000) {
+        .Got(status, headers, body) => {
+            assert_eq(status, 200);
+            assert_eq(headers.get("content-type"), Some("text/plain"));
+            assert_eq(body, "GET ".to_bytes());
+        }
+        .Failed(why) => panic(why),
+    }
+    let post = Request {
+        headers: [("x-note", "hi")],
+        body: "a body".to_bytes(),
+        ..req("POST", "http://localhost:18951/echo"),
+    };
+    match send(post, plain, 5000, 1000) {
+        .Got(status, headers, body) => {
+            assert_eq((status, headers.get("x-got")), (200, Some("hi")));
+            assert_eq(body, "POST a body".to_bytes());
+        }
+        .Failed(why) => panic(why),
+    }
+}
+
+@test
+fun a_redirect_comes_back_not_followed(net: Net, clock: Clock) {
+    let r = scope s {
+        let server = s.spawn(http.serve(net, "127.0.0.1:18952", serving));
+        sleep(100);
+        match send(req("GET", "http://localhost:18952/moved"), reached(net, clock), 5000, 1000) {
+            .Got(status, headers, _) => assert_eq(
+                (status, headers.get("location")),
+                (301, Some("/echo")),
+            ),
+            .Failed(why) => panic(why),
+        }
+        server.cancel("done");
+    };
+    r.unwrap();
+}
+
+// Integration: the slow server and the timeout need real time, and a plain
+// test's sleeps take none.
+@test(integration)
+fun slow_large_and_absent_servers_are_sentences(net: Net, clock: Clock) {
+    let plain = reached(net, clock);
+    let r = scope s {
+        let server = s.spawn(http.serve(net, "127.0.0.1:18953", serving));
+        sleep(100);
+        assert_eq(
+            failed(send(req("GET", "http://localhost:18953/slow"), plain, 1000, 1000)),
+            "localhost:18953 didn't answer in 1 second",
+        );
+        assert_eq(
+            failed(send(req("GET", "http://localhost:18953/big"), plain, 5000, 1000)),
+            "The response from localhost:18953 was larger than 8 MB",
+        );
+        assert_eq(
+            failed(send(req("GET", "http://localhost:18959/"), plain, 5000, 1000)).starts_with(
+                "Couldn't reach localhost:18959",
+            ),
+            true,
+        );
+        server.cancel("done");
+    };
+    r.unwrap();
+}
+
+@test
+fun https_is_checked_against_the_trusted_roots(net: Net, clock: Clock) {
+    let r = scope s {
+        let server = s.spawn(http.serve_tls(
+            net,
+            "127.0.0.1:18954",
+            LOCALHOST_PEM,
+            LOCALHOST_KEY,
+            serving,
+        ));
+        sleep(150);
+        match send(req("GET", "https://localhost:18954/echo"), trusting(net, clock), 5000, 1000) {
+            .Got(status, _, _) => assert_eq(status, 200),
+            .Failed(why) => panic(why),
+        }
+        assert_eq(
+            failed(
+                send(req("GET", "https://localhost:18954/echo"), reached(net, clock), 5000, 1000),
+            ).starts_with("localhost:18954's certificate couldn't be verified"),
+            true,
+        );
+        server.cancel("done");
+    };
+    r.unwrap();
+}
+
+@test
+fun a_fetch_to_a_name_pointing_here_is_refused(net: Net, clock: Clock) {
+    let pointing = Network { hosts: [("api.test", ["192.168.1.1"])], ..reached(net, clock) };
+    assert_eq(
+        failed(send(req("GET", "https://api.test/notes"), pointing, 5000, 1000)),
+        "api.test points to this computer or your local network, so Rapidkoi won't connect to it",
+    );
+}
+
+@test
+fun failures_are_worded_for_the_host() {
+    assert_eq(failure("a.com", "timed out", 30_000), "a.com didn't answer in 30 seconds");
+    assert_eq(
+        failure("a.com", "response too large", 30_000),
+        "The response from a.com was larger than 8 MB",
+    );
+    assert_eq(
+        failure("a.com", "certificate verify failed: expired", 30_000),
+        "a.com's certificate couldn't be verified: certificate verify failed: expired",
+    );
+    assert_eq(failure("a.com", "refused", 30_000), "Couldn't reach a.com: refused");
+}
+
+@test
+fun a_stored_blob_is_a_body_and_a_missing_one_a_sentence(dir: Dir) {
+    let s = store_of(dir);
+    let fs = TestFs { root: dir };
+    match call(
+        fs,
+        s,
+        "notes",
+        Call.Write([BatchStep.BlobSet("note-1", "hello".to_bytes(), None)]),
+    ) {
+        .Answer(_, _) => {}
+        .Failed(why) => panic(why),
+    }
+    assert_eq(blob_body(fs, s, "notes", "note-1"), Ok("hello".to_bytes()));
+    assert_eq(blob_body(fs, s, "notes", "gone"), Err("This app has no blob with that key"));
+}

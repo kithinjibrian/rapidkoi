@@ -21,10 +21,12 @@ import org.json.JSONException
  * screen's, and a slow load never holds up another tab; each answer
  * arrives in [shown] as a [Msg.Shown].
  *
- * An app's asks for its own data (PRP-084) are answered in rounds: after
- * each call, while some wait, the tab queues a round behind whatever the
- * person did meanwhile, and each round's screen is shown. A tab coming to
- * the front hears what its app's other tabs changed.
+ * An app's asks (PRP-084, PRP-085: its data, the time, its requests) are
+ * answered in rounds: after each call, while some wait, the tab queues a
+ * round behind whatever the person did meanwhile, and each round's screen
+ * is shown. Its requests are sent on [requests], shared by the tabs, so a
+ * slow server never holds up a tab; each reply queues a round. A tab
+ * coming to the front hears what its app's other tabs changed.
  *
  * It outlives the activity, so a rotation keeps the apps running; a new
  * process opens them again.
@@ -47,6 +49,9 @@ class Apps(application: Application) : AndroidViewModel(application) {
         Keys(scope, Core.openTrust(scope, folder), Core.openData(scope, folder))
     }
     private val keys: Keys by opening
+
+    /** Where apps' requests are sent: each waits on its server, up to 30 seconds. */
+    private val requests: ExecutorService = Executors.newCachedThreadPool()
 
     /** The tabs whose app runs, by id. Touched on the main thread only. */
     private val tabs = HashMap<Int, Tab>()
@@ -96,6 +101,8 @@ class Apps(application: Application) : AndroidViewModel(application) {
         val ending = tabs.values.toList()
         tabs.clear()
         ending.forEach { it.stop() }
+        // Requests out finish; their replies find their apps gone.
+        requests.shutdown()
         if (!opening.isInitialized()) return
         // The keys go last, once every tab's app has stopped using them.
         Thread {
@@ -134,6 +141,7 @@ class Apps(application: Application) : AndroidViewModel(application) {
                 if (app == 0L) open()
                 step(app)
                 shown.trySend(Msg.Shown(id, parseScreen(Core.screen(app))))
+                repeat(Core.sending(app).toInt()) { send(app) }
                 if (Core.waiting(app)) round()
             } catch (e: Core.Panic) {
                 failedWith(e)
@@ -154,6 +162,26 @@ class Apps(application: Application) : AndroidViewModel(application) {
                 call { Core.answer(it) }
             } catch (e: RejectedExecutionException) {
                 Log.i("Rapidkoi", "$host's tab closed before its round")
+            }
+        }
+
+        /**
+         * Sends one of the app `held`'s requests on [requests]; its reply
+         * queues a round. One that finds none waiting (another thread took
+         * it) does nothing. A tab closed meanwhile has released its app:
+         * the reply is dropped.
+         */
+        private fun send(held: Long) {
+            try {
+                requests.execute {
+                    try {
+                        if (Core.fetch(held)) round()
+                    } catch (e: Core.Panic) {
+                        Log.i("Rapidkoi", "$host's reply was dropped: ${e.message}")
+                    }
+                }
+            } catch (e: RejectedExecutionException) {
+                Log.i("Rapidkoi", "Rapidkoi closed before $host's request")
             }
         }
 
