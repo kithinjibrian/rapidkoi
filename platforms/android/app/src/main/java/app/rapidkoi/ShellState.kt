@@ -5,12 +5,13 @@ package app.rapidkoi
  * desktop's window is. The Compose screens only draw it and send its
  * messages.
  *
- * It runs on a stand-in, but for its apps: each tab's app opens from its
- * address and runs in core (`Apps`), and its tab shows its screen.
+ * Each tab's app opens from its address and runs in core (`Apps`), and
+ * its tab shows its screen. Your pins are core's too: they arrive as
+ * [Msg.Pinned], and pinning or unpinning asks core (PRP-086).
  */
 
-/** An app kept in the sidebar's top part: its name, its host, its colour. */
-data class Pin(val name: String, val host: String, val colour: Long)
+/** A pinned app, in the sidebar's top part: its name, its host, its colour (ARGB), or null when it names none. */
+data class Pin(val name: String, val host: String, val colour: Long?)
 
 /**
  * An open tab: an app by its host, or an empty tab (`host` null), and the
@@ -33,14 +34,13 @@ data class ShellState(
     val shown: Boolean,
     /** Whether the menu's sheet is open. */
     val menu: Boolean,
+    /** The host whose sidebar circle was long-pressed, its menu open; null when none is. */
+    val holding: String? = null,
 ) {
     companion object {
-        /** A new window: one empty tab, the shell shown, two stand-in pins. */
+        /** A new window: one empty tab, the shell shown, no pins until core's arrive. */
         fun initial(): ShellState = ShellState(
-            pins = listOf(
-                Pin("Notes", "notes.dafifi.net", 0xFFFF7700),
-                Pin("Counter", "counter.dafifi.net", 0xFF4C9AFF),
-            ),
+            pins = emptyList(),
             tabs = listOf(Tab(0, null)),
             current = 0,
             next = 1,
@@ -91,10 +91,31 @@ sealed interface Msg {
 
     /** The typing box numbered `id` on tab `tab`'s screen now holds `text`: the app's to answer. */
     data class Change(val tab: Int, val id: Int, val text: String) : Msg
+
+    /** Your pins, as core keeps them. */
+    data class Pinned(val pins: List<Pin>) : Msg
+
+    /** The app at `host` was long-pressed in the sidebar: its menu opens. */
+    data class Hold(val host: String) : Msg
+
+    /** The long-press menu closed with nothing chosen. */
+    data object LetGo : Msg
+
+    /** Pin, in the menu of the open app at `host`: core's to do. */
+    data class PinApp(val host: String) : Msg
+
+    /** Unpin, in the menu of the pin at `host`: core's to do. */
+    data class Unpin(val host: String) : Msg
 }
 
 /** The tabs whose app runs in core: every tab with a host, its host by its id. */
 fun appTabs(s: ShellState): Map<Int, String> = s.tabs.mapNotNull { t -> t.host?.let { t.id to it } }.toMap()
+
+/** Whether the app at `host` is pinned. */
+fun ShellState.isPinned(host: String): Boolean = pins.any { it.host == host }
+
+/** What the long-press menu of the app at `host` offers: Unpin for a pin, else Pin. */
+fun holdChoice(s: ShellState, host: String): Msg = if (s.isPinned(host)) Msg.Unpin(host) else Msg.PinApp(host)
 
 /** The tab in front. */
 fun ShellState.front(): Tab = tabs.first { it.id == current }
@@ -137,6 +158,10 @@ fun update(s: ShellState, msg: Msg): ShellState = when (msg) {
     is Msg.Shown -> s.copy(tabs = s.tabs.map { if (it.id == msg.tab) it.copy(screen = msg.screen) else it })
     // The app answers with a new screen (`Apps`), not the shell.
     is Msg.Press, is Msg.Change -> s
+    is Msg.Pinned -> s.copy(pins = msg.pins)
+    is Msg.Hold -> s.copy(holding = msg.host)
+    // Core pins or unpins, and the pins it then keeps arrive as `Pinned`.
+    Msg.LetGo, is Msg.PinApp, is Msg.Unpin -> s.copy(holding = null)
 }
 
 /**

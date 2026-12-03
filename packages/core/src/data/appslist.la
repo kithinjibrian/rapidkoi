@@ -1,0 +1,234 @@
+/**
+ * Your apps, on every platform: every app you've opened, kept until you
+ * Forget it, so All apps can list it and you never need its address again
+ * (DECISION-094). There is one entry per app, by its path and first key,
+ * with its name, icon and colour, its host when signed, and when you first
+ * and last opened it. The new tab and All apps aren't listed.
+ *
+ * Also their `apps` file, read as hostile, every field checked, as the
+ * other files in the data folder are. Doesn't load or save it: that's
+ * `data.remembered` and `data.store`.
+ */
+import std.crypto { equal };
+import cbor { Value };
+import data.remembered {
+    Unreadable,
+    Face,
+    MAX_ADDRESS,
+    LAST_SEEN,
+    file,
+    root,
+    icon,
+    entry,
+    text,
+    blob,
+    colour_in,
+    named,
+};
+
+/** The most apps kept: past it, the one opened longest ago goes. */
+public const MAX_APPS: i64 = 500;
+
+/** The file's cap in bytes: each app's icon is kept with it. */
+public const MAX_APPS_FILE: i64 = 64 * 1024 * 1024;
+
+/** The longest host kept: a DNS name's. */
+const MAX_HOST: i64 = 253;
+
+/** One of your apps. */
+public struct App {
+    /** Where it came from, as its tabs name it. */
+    public path: string,
+    /** Which app at its address, by first key; `None` when unsigned. */
+    public origin: Option<u8[]>,
+    /** The host that signed it; `None` when unsigned. */
+    public host: Option<string>,
+    /** Its name, icon and colour, as last seen. */
+    public face: Face,
+    /** When you first opened it, in milliseconds since 1970; 0 when not known. */
+    public first: i64,
+    /** When you last opened it, in milliseconds since 1970; 0 when not known. */
+    public last: i64,
+} with Eq
+
+/** Every app you've opened. */
+public struct Apps {
+    public items: App[],
+} with Eq
+
+/** Returns no apps. */
+public fun no_apps(): Apps = Apps { items: [] };
+
+/**
+ * Whether an app at `path` is listed. The new tab and All apps aren't,
+ * since they are where you find apps.
+ */
+public fun listable(path: string): bool = path != "builtin:newtab" && path != "builtin:allapps";
+
+/**
+ * Records an app opened. A new one is added; one already kept keeps its
+ * first time and takes the new last time, name, icon and colour.
+ */
+public fun opened(a: Apps, x: App): Apps {
+    if !listable(x.path) {
+        return a;
+    }
+    let mut items: App[] = [];
+    let mut first = x.first;
+    for y of a.items {
+        if same(y, x.path, x.origin) {
+            first = y.first;
+        } else {
+            items.push(y);
+        }
+    }
+    items.push(App { first: first, ..x });
+    Apps { items: newest(items) }
+}
+
+/**
+ * Removes an app when you Forget it. At an address with several apps, only
+ * the one with that first key goes.
+ */
+public fun forgotten(a: Apps, path: string, origin: Option<u8[]>): Apps = Apps {
+    items: a.items.filter(fun(y: App) = !same(y, path, origin)),
+};
+
+/** Returns your apps A–Z by name, ignoring case, and apps with the same name by path. */
+public fun listed(a: Apps): App[] = a.items.sort_by(fun(x: App, y: App) {
+    let (p, q) = (lower(x.face.name), lower(y.face.name));
+    p < q || p == q && x.path < y.path
+});
+
+/** Whether `y` is the app at `path` with first key `origin`. */
+public fun same(y: App, path: string, origin: Option<u8[]>): bool = y.path == path && match (
+    y.origin,
+    origin,
+) {
+    (.Some(a), .Some(b)) => equal(a, b),
+    (.None, .None) => true,
+    _ => false,
+};
+
+/** Keeps at most `MAX_APPS`, dropping the ones opened longest ago. */
+fun newest(items: App[]): App[] {
+    if items.len <= MAX_APPS {
+        return items;
+    }
+    let by_last = items.sort_by(fun(x: App, y: App) = x.last > y.last);
+    let mut kept: App[] = [];
+    for i in 0..MAX_APPS {
+        kept.push(by_last[i]);
+    }
+    kept
+}
+
+/** ASCII lower case, for ordering names. */
+fun lower(s: string): string {
+    let mut out = "";
+    for c of s.chars() {
+        out = out + "{c.to_lower()}";
+    }
+    out
+}
+
+/** Encodes the apps file. */
+public fun apps_file(
+    a: Apps,
+): u8[] = file("apps", "apps", Value.Map([entry("items", Value.Array(a.items.map(fun(x: App) {
+    let mut fields = [
+        entry("path", Value.Text(x.path)),
+        entry("name", Value.Text(x.face.name)),
+        entry("first", Value.int(x.first)),
+        entry("last", Value.int(x.last)),
+    ];
+    if let .Some(o) = x.origin {
+        fields.push(entry("origin", Value.Bytes(o)));
+    }
+    if let .Some(h) = x.host {
+        fields.push(entry("host", Value.Text(h)));
+    }
+    if let .Some(i) = x.face.icon {
+        fields.push(entry("icon", Value.Bytes(i)));
+    }
+    if let .Some(c) = x.face.colour {
+        fields.push(entry("colour", Value.Text(c)));
+    }
+    Value.Map(fields)
+})))]));
+
+/**
+ * Reads the apps file: at most `MAX_APPS`, each once by path and first
+ * key, with a path of at most 4,096 bytes, a name, times within years
+ * 1970 to 9999, a 32-byte origin and a host of 1–253 bytes. An icon
+ * breaking the icon rules, or a colour that isn't `#rrggbb`, is dropped.
+ *
+ * @returns the apps; `Err(Newer)` for a newer Rapidkoi's file,
+ *     `Err(Broken)` when anything else is wrong with it
+ */
+public fun read_apps(bytes: u8[]): Result<Apps, Unreadable> {
+    // Every key, value and container is an item: an app is its map and up
+    // to eight fields; the file is its map, three fields and the apps' map
+    // with its list.
+    let v = root(bytes, "apps", 5, 17 * MAX_APPS + 9, MAX_APPS_FILE)?.get("apps").ok_or(
+        Unreadable.Broken("there are no apps"),
+    )?;
+    let xs = match v.get("items") {
+        .Some(.Array(xs)) if xs.len <= MAX_APPS => xs,
+        _ => {
+            return Err(Unreadable.Broken("its apps aren't a list of at most {MAX_APPS}"));
+        }
+    };
+    let mut items: App[] = [];
+    for x of xs {
+        let a = app_in(x)?;
+        if items.any(fun(y: App) = y.path == a.path && y.origin == a.origin) {
+            return Err(Unreadable.Broken("an app is listed twice"));
+        }
+        items.push(a);
+    }
+    Ok(Apps { items: items })
+}
+
+/** One app, every field checked. */
+fun app_in(x: Value): Result<App, Unreadable> {
+    let path = text(x, "path").unwrap_or("");
+    if path == "" || path.len > MAX_ADDRESS {
+        return Err(Unreadable.Broken("an app's path is empty or too long"));
+    }
+    let origin = match blob(x, "origin") {
+        .Some(o) if o.len == 32 => Some(o),
+        .None => None,
+        _ => {
+            return Err(Unreadable.Broken("an app's key isn't 32 bytes"));
+        }
+    };
+    let host = match x.get("host") {
+        .None => None,
+        .Some(.Text(h)) if h != "" && h.len <= MAX_HOST => Some(h),
+        _ => {
+            return Err(Unreadable.Broken("an app's host is empty or too long"));
+        }
+    };
+    Ok(App {
+        path: path,
+        origin: origin,
+        host: host,
+        face: Face {
+            path: path,
+            name: named(x)?,
+            icon: icon(blob(x, "icon")),
+            colour: colour_in(x),
+        },
+        first: time_in(x, "first")?,
+        last: time_in(x, "last")?,
+    })
+}
+
+/** A time at `field`: milliseconds since 1970, at most `LAST_SEEN`. */
+fun time_in(x: Value, field: string): Result<i64, Unreadable> = match x.get(field).and_then(
+    fun(n: Value) = n.as_i64(),
+) {
+    .Some(n) if n >= 0 && n <= LAST_SEEN => Ok(n),
+    _ => Err(Unreadable.Broken("an app's {field} time isn't one")),
+};

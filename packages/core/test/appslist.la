@@ -1,7 +1,19 @@
-// The apps file: your apps round-trip with each one's face, host and times,
-// and hostile fields are refused. No guest, no display.
-import rapidkoi.data.yourappsfile { apps_file, read_apps };
-import rapidkoi.window.yourapps { App, Apps };
+// Your apps (`data.appslist`): every app you open is kept once, by its path
+// and first key, with when you first and last opened it, until Forget;
+// listed A–Z; the new tab and All apps never listed. Their file
+// round-trips with each one's face, host and times, and hostile fields are
+// refused.
+import core.data.appslist {
+    App,
+    Apps,
+    no_apps,
+    opened,
+    forgotten,
+    listed,
+    listable,
+    apps_file,
+    read_apps,
+};
 import core.data.remembered { Face };
 import cbor { Value, encode };
 import testkit { png, t, kv };
@@ -98,4 +110,67 @@ fun the_fullest_apps_file_reads_back() {
     }
     let back = read_apps(apps_file(Apps { items: items })).unwrap();
     assert_eq(back.items == items, true);
+}
+
+fun app(path: string, name: string, at: i64): App = App {
+    path: path,
+    origin: None,
+    host: None,
+    face: Face { path: path, name: name, icon: None, colour: None },
+    first: at,
+    last: at,
+};
+
+fun names(a: Apps): string[] = listed(a).map(fun(x: App) = x.face.name);
+
+@test
+fun an_app_opened_is_kept_once_with_when() {
+    let a = opened(
+        opened(no_apps(), app("notes.rkb", "Notes", 1)),
+        app("counter.rkb", "Counter", 2),
+    );
+    assert_eq(a.items.len, 2);
+    // Opening it again updates its last time and its face, and keeps its first.
+    let again = opened(a, app("notes.rkb", "Notes 2", 5));
+    assert_eq(again.items.len, 2);
+    let notes = again.items.filter(fun(x: App) = x.path == "notes.rkb")[0];
+    assert_eq((notes.first, notes.last, notes.face.name), (1, 5, "Notes 2"));
+}
+
+@test
+fun two_apps_at_one_address_are_two() {
+    // One address can serve several apps, so each is told apart by its first key.
+    let signed = App { origin: Some([1; 32]), ..app("rapidkoi://a.example", "A", 1) };
+    let other = App { origin: Some([2; 32]), ..app("rapidkoi://a.example", "A", 2) };
+    let a = opened(opened(no_apps(), signed), other);
+    assert_eq(a.items.len, 2);
+    assert_eq(forgotten(a, "rapidkoi://a.example", Some([1; 32])).items.len, 1);
+}
+
+@test
+fun forget_removes_it() {
+    let a = opened(no_apps(), app("notes.rkb", "Notes", 1));
+    assert_eq(forgotten(a, "notes.rkb", None).items.len, 0);
+    // Forgetting a different app leaves this one.
+    assert_eq(forgotten(a, "counter.rkb", None).items.len, 1);
+}
+
+@test
+fun listed_a_to_z_ignoring_case() {
+    let a = opened(
+        opened(opened(no_apps(), app("z.rkb", "zebra", 1)), app("b.rkb", "Board", 2)),
+        app("a.rkb", "apple", 3),
+    );
+    assert_eq(names(a), ["apple", "Board", "zebra"]);
+}
+
+@test
+fun the_new_tab_and_all_apps_are_never_listed() {
+    assert_eq((listable("builtin:newtab"), listable("builtin:allapps")), (false, false));
+    assert_eq((listable("builtin:settings"), listable("notes.rkb")), (true, true));
+    let a = opened(
+        opened(no_apps(), app("builtin:newtab", "New tab", 1)),
+        app("builtin:allapps", "All apps", 2),
+    );
+    assert_eq(a.items.len, 0);
 }

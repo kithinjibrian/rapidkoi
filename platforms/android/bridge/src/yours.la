@@ -1,0 +1,120 @@
+/**
+ * Your apps and your pins on Android (PRP-086): one actor for the whole
+ * library holds them, read from the data folder's `apps` and `pins` files
+ * when it starts and each file written back after it changes. One actor,
+ * so two tabs opening apps and a pin from the sidebar never write a file at
+ * once. The files and their rules are core's, as on the desktop.
+ */
+import std.json;
+import core.data.appslist {
+    App as Kept,
+    Apps,
+    MAX_APPS_FILE,
+    apps_file,
+    no_apps,
+    opened,
+    read_apps,
+    same,
+};
+import core.data.parts { APPS, PINS };
+import core.data.pinsfile { MAX_PINS, MAX_PINS_FILE, Pin, pins_file, read_pins };
+import core.data.remembered { Recalled, recall };
+import core.data.store { Store, open_data, save, skipping, store_at };
+import core.net.address { parse, shown };
+
+actor Yours {
+    apps: Apps,
+    pins: Pin[],
+    /** Where the apps file is written; `None` when it can't be. */
+    apps_at: Option<Store>,
+    /** Where the pins file is written; `None` when it can't be. */
+    pins_at: Option<Store>,
+    /** Reads the two files in the data folder at `folder`, absolute: a missing or broken one is empty. */
+    fun start(fs: Fs, folder: string): Self = match open_data(fs, folder) {
+        .Ok(dir) => {
+            let s = store_at(dir, folder);
+            let (apps, apps_at) = read_from(
+                s,
+                APPS.file,
+                recall(s, APPS.file, MAX_APPS_FILE, read_apps),
+                no_apps(),
+            );
+            let (pins, pins_at) = read_from(
+                s,
+                PINS.file,
+                recall(s, PINS.file, MAX_PINS_FILE, read_pins),
+                [],
+            );
+            Self { apps: apps, pins: pins, apps_at: apps_at, pins_at: pins_at }
+        }
+        .Err(_) => Self { apps: no_apps(), pins: [], apps_at: None, pins_at: None },
+    };
+    /**
+     * Records an app opened, and writes the apps file. A failed write is
+     * dropped: the list holds it for this run, and the next change writes
+     * the whole file again.
+     */
+    fun opened(mut self, x: Kept) {
+        self.apps = opened(self.apps, x);
+        if let .Some(s) = self.apps_at {
+            save(s, APPS.file, apps_file(self.apps)).unwrap_or(());
+        }
+    }
+    /** Pins `p` last, unless its app is pinned already or there are `MAX_PINS`; writes the pins file when it changed. */
+    fun pin(mut self, p: Pin) {
+        if self.pins.len >= MAX_PINS || self.pins.any(fun(q: Pin) = same_pin(q, p)) {
+            return;
+        }
+        self.pins.push(p);
+        self.write_pins();
+    }
+    /** Removes the pins at `host`; writes the pins file when it changed. */
+    fun unpin(mut self, host: string) {
+        let left = self.pins.filter(fun(p: Pin) = host_of(p.path) != Some(host));
+        if left.len != self.pins.len {
+            self.pins = left;
+            self.write_pins();
+        }
+    }
+    /** Your pins as JSON, in order: each one's name, host and colour (`#rrggbb`, or empty). */
+    fun pins_json(self): string = json.stringify(
+        json.Value.Array(
+            self.pins.map(
+                fun(p: Pin) = json.Value.Object(Map {
+                    "name": json.Value.Text(p.name),
+                    "host": json.Value.Text(host_of(p.path).unwrap_or(p.path)),
+                    "colour": json.Value.Text(colour_of(self.apps, p).unwrap_or("")),
+                }),
+            ),
+        ),
+    ).expect("pins hold no floats");
+    /** Your apps, for tests and for All apps. */
+    fun apps(self): Apps = self.apps;
+    fun write_pins(self) {
+        if let .Some(s) = self.pins_at {
+            save(s, PINS.file, pins_file(self.pins)).unwrap_or(());
+        }
+    }
+}
+
+/**
+ * What a file came to, and the store to write it back to: a missing or
+ * broken file (set aside by `recall`) starts `empty` and may be written; a
+ * newer Rapidkoi's, or one that couldn't be read, is never written over.
+ */
+fun read_from<T>(s: Store, name: string, r: Recalled<T>, empty: T): (T, Option<Store>) = match r {
+    .Read(x) => (x, Some(s)),
+    .Fresh | .Broken(_, _) => (empty, Some(s)),
+    .Newer(_) | .Failed(_) => (empty, Some(skipping(s, name))),
+};
+
+/** Whether two pins open the same app: the same path and first key. */
+fun same_pin(a: Pin, b: Pin): bool = a.path == b.path && a.origin == b.origin;
+
+/** The host an address names, as the phone's tabs name it. */
+fun host_of(path: string): Option<string> = parse(path).ok().map(fun(a) = shown(a));
+
+/** The pinned app's colour, from your apps. */
+fun colour_of(a: Apps, p: Pin): Option<string> = a.items.iter().find(
+    fun(x: Kept) = same(x, p.path, p.origin),
+).and_then(fun(x: Kept) = x.face.colour);

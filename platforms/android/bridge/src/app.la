@@ -17,6 +17,9 @@ import cbor { Value };
 import wasmtime { Engine };
 import core.data.databases { Call, Queried, name_of };
 import core.guest.contract { reply };
+import core.data.appslist { App as Kept };
+import core.data.pinsfile { Pin };
+import core.data.remembered { Face };
 import core.guest.events { Happened };
 import core.net.dialing { Network };
 import core.net.network { Reply, Request };
@@ -28,6 +31,7 @@ import opening { opened };
 import page { Page, start as started, close as closed, press as pressed, change as changed, step };
 import screens { json_of, stopped_json };
 import trust { Trust };
+import yours { Yours };
 
 /**
  * A request taken to send: its `msg`, the checked request, and, when a
@@ -53,23 +57,35 @@ actor App {
     asks: Asks,
     /** Where its database's changes stood when it last heard of them. */
     seen: i64,
+    /** The app as a pin holds it; `None` when it didn't open. */
+    pinned: Option<Pin>,
     /**
      * Opens the app at `address`, checked against `keys`, keeping its copy
      * in the data folder `folder` and its data through `stored`: running, or
-     * stopped with why.
+     * stopped with why. One that opens is recorded in `mine` as opened at
+     * `now`, in milliseconds since 1970.
      */
     fun start(
         keys: Trust,
         stored: Data,
+        mine: Yours,
         fs: Fs,
         reach: Network,
         folder: string,
         address: string,
+        now: i64,
     ): Self {
         let engine = Engine.new();
         let me = stored.join();
         let seen = stored.mark();
-        let (first, name, rules, asks) = match opened(engine, keys, fs, reach, folder, address) {
+        let (first, name, rules, asks, pinned) = match opened(
+            engine,
+            keys,
+            fs,
+            reach,
+            folder,
+            address,
+        ) {
             .Ok(app) => {
                 let (p, asks) = started(engine, app.module);
                 let name = name_of(app.trust, address);
@@ -84,13 +100,29 @@ actor App {
                     name: app.name,
                     data: name.is_some(),
                 };
-                (p, name, r, asks)
+                let origin = app.trust.map(fun(t) = t.origin);
+                mine.opened(Kept {
+                    path: address,
+                    origin: origin,
+                    host: app.trust.map(fun(t) = t.host),
+                    face: Face {
+                        path: address,
+                        name: app.name,
+                        icon: app.icon,
+                        colour: app.manifest.and_then(fun(m) = m.primary_color),
+                    },
+                    first: now,
+                    last: now,
+                });
+                let pin = Pin { name: app.name, path: address, icon: app.icon, origin: origin };
+                (p, name, r, asks, Some(pin))
             }
             .Err(why) => (
                 Page.Stopped(why),
                 None,
                 Rules { allowed: allowed_for(None, "", [], []), name: "", data: false },
                 [],
+                None,
             ),
         };
         Self {
@@ -101,8 +133,11 @@ actor App {
             rules: rules,
             asks: kept(no_asks(), asks, rules),
             seen: seen,
+            pinned: pinned,
         }
     }
+    /** The app as a pin holds it: its name, address, icon and first key; `None` when it didn't open. */
+    fun pin(self): Option<Pin> = self.pinned;
     /** Presses the box numbered `id` on the screen. */
     fun press(mut self, id: i64) {
         let (p, asks) = pressed(self.page, id);

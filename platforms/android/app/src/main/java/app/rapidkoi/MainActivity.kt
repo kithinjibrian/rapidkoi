@@ -20,7 +20,7 @@ import androidx.compose.runtime.setValue
 /**
  * Keeps the shell's state when Android remakes the activity (a rotation,
  * a theme change), as plain values a saved-instance bundle holds. The
- * pins are the stand-in's own, so they aren't kept.
+ * pins aren't kept: core keeps them, and sends them again.
  */
 val ShellSaver = listSaver<ShellState, Any>(
     save = { s ->
@@ -91,6 +91,8 @@ class MainActivity : ComponentActivity() {
                 when (msg) {
                     is Msg.Press -> apps.press(msg.tab, msg.id)
                     is Msg.Change -> apps.change(msg.tab, msg.id, msg.text)
+                    is Msg.PinApp -> state.tabs.firstOrNull { it.host == msg.host }?.let { apps.pin(it.id) }
+                    is Msg.Unpin -> apps.unpin(msg.host)
                     else -> {}
                 }
                 state = update(state, msg)
@@ -99,6 +101,7 @@ class MainActivity : ComponentActivity() {
             // The apps' screens, as they arrive; and the apps in step with a
             // state Android brought back.
             LaunchedEffect(Unit) {
+                apps.pins()
                 apps.sync(state)
                 for (msg in apps.shown) send(msg)
             }

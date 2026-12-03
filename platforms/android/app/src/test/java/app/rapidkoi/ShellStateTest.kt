@@ -13,6 +13,11 @@ class ShellStateTest {
 
     private val start = ShellState.initial()
 
+    /** Core's pins arrived: Notes with its colour, Counter with none. */
+    private val pinned = start.after(
+        Msg.Pinned(listOf(Pin("Notes", "notes.dafifi.net", 0xFF14B8A6), Pin("Counter", "counter.dafifi.net", null))),
+    )
+
     @Test
     fun a_new_state_is_an_empty_tab_with_the_shell_shown() {
         assertEquals(1, start.tabs.size)
@@ -98,8 +103,8 @@ class ShellStateTest {
 
     @Test
     fun a_pinned_app_opens_its_tab_or_switches_to_it() {
-        val pin = start.pins.first()
-        val opened = start.after(Msg.OpenPin(pin.host))
+        val pin = pinned.pins.first()
+        val opened = pinned.after(Msg.OpenPin(pin.host))
         assertEquals(pin.host, opened.front().host)
         assertEquals(1, opened.tabs.size)
         val again = opened.after(Msg.NewTab, Msg.OpenPin(pin.host))
@@ -136,5 +141,34 @@ class ShellStateTest {
         val (notes, counter) = two.tabs.take(2).map { it.id }
         assertEquals(mapOf(notes to "notes.dafifi.net", counter to "counter.dafifi.net"), appTabs(two))
         assertEquals(emptyMap<Int, String>(), appTabs(start))
+    }
+
+    @Test
+    fun there_are_no_pins_until_cores_arrive_and_then_they_are_cores() {
+        assertEquals(emptyList<Pin>(), start.pins)
+        assertEquals(listOf("notes.dafifi.net", "counter.dafifi.net"), pinned.pins.map { it.host })
+        assertTrue(pinned.isPinned("notes.dafifi.net"))
+        assertFalse(pinned.isPinned("chat.example"))
+        // A later list replaces it whole.
+        assertEquals(emptyList<Pin>(), pinned.after(Msg.Pinned(emptyList())).pins)
+    }
+
+    @Test
+    fun a_long_press_offers_pin_for_an_open_app_and_unpin_for_a_pin() {
+        val open = pinned.after(Msg.Type("chat.example"), Msg.Go)
+        assertEquals(Msg.PinApp("chat.example"), holdChoice(open, "chat.example"))
+        assertEquals(Msg.Unpin("notes.dafifi.net"), holdChoice(open, "notes.dafifi.net"))
+    }
+
+    @Test
+    fun the_long_press_menu_opens_and_closes_and_leaves_the_pins_to_core() {
+        val held = pinned.after(Msg.Hold("notes.dafifi.net"))
+        assertEquals("notes.dafifi.net", held.holding)
+        for (m in listOf(Msg.LetGo, Msg.Unpin("notes.dafifi.net"), Msg.PinApp("chat.example"))) {
+            val after = held.after(m)
+            assertNull(after.holding)
+            // Core changes the pins; they arrive as `Pinned`.
+            assertEquals(pinned.pins, after.pins)
+        }
     }
 }

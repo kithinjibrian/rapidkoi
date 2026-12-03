@@ -34,6 +34,8 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -148,18 +150,21 @@ private fun Sidebar(s: ShellState, send: (Msg) -> Unit) {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(Sizes.spaceMd),
         ) {
+            // A pin naming no colour, and each open app, takes the next of
+            // the instance colours.
+            var colour = 0
             for (pin in s.pins) {
                 val tab = s.tabs.firstOrNull { it.host == pin.host }
                 AppCircle(
                     name = pin.name,
-                    colour = Color(pin.colour),
+                    colour = pin.colour?.let { Color(it) } ?: Colours.instances[colour++ % Colours.instances.size],
                     current = tab != null && tab.id == s.current,
                     onOpen = { send(Msg.OpenPin(pin.host)) },
                     onClose = tab?.let { t -> { send(Msg.Close(t.id)) } },
+                    hold = Hold(s, pin.host, send),
                 )
             }
             Box(Modifier.width(32.dp).height(1.dp).background(Colours.edge))
-            var colour = 0
             for (tab in s.tabs.filter { it.host == null || it.host !in pinned }) {
                 val host = tab.host
                 if (host == null) {
@@ -178,6 +183,7 @@ private fun Sidebar(s: ShellState, send: (Msg) -> Unit) {
                         current = tab.id == s.current,
                         onOpen = { send(Msg.Switch(tab.id)) },
                         onClose = { send(Msg.Close(tab.id)) },
+                        hold = Hold(s, host, send),
                     )
                     colour += 1
                 }
@@ -218,9 +224,17 @@ private fun Sidebar(s: ShellState, send: (Msg) -> Unit) {
     }
 }
 
+/** A circle's long-press menu: whether it's open, its one item (Pin or Unpin), and the messages. */
+private class Hold(s: ShellState, host: String, val send: (Msg) -> Unit) {
+    val open = s.holding == host
+    val choice = holdChoice(s, host)
+    val press = Msg.Hold(host)
+}
+
 /**
  * One app in the dock: its colour and first letter (an empty tab has no
- * letter), ringed in the accent with a × while it's in front.
+ * letter), ringed in the accent with a × while it's in front. An app's
+ * long-press opens its menu (`hold`); the empty tab has none.
  */
 @Composable
 private fun AppCircle(
@@ -230,6 +244,7 @@ private fun AppCircle(
     onOpen: () -> Unit,
     onClose: (() -> Unit)?,
     letter: Boolean = true,
+    hold: Hold? = null,
 ) {
     Box {
         val ring = if (current) Modifier.border(BorderStroke(Sizes.ring, Colours.accent), CircleShape) else Modifier
@@ -240,7 +255,12 @@ private fun AppCircle(
                 .padding(if (current) Sizes.spaceXs else 0.dp)
                 .clip(CircleShape)
                 .background(colour)
-                .pointerInput(name) { detectTapGestures(onTap = { onOpen() }) }
+                .pointerInput(name, hold?.press) {
+                    detectTapGestures(
+                        onTap = { onOpen() },
+                        onLongPress = hold?.let { h -> { _ -> h.send(h.press) } },
+                    )
+                }
                 .semantics { contentDescription = name },
             contentAlignment = Alignment.Center,
         ) {
@@ -250,6 +270,22 @@ private fun AppCircle(
                     color = Colours.onAccent,
                     fontWeight = FontWeight.Bold,
                     fontSize = Sizes.body,
+                )
+            }
+        }
+        if (hold != null) {
+            // In the menu sheet's colours, not Material's.
+            DropdownMenu(
+                expanded = hold.open,
+                onDismissRequest = { hold.send(Msg.LetGo) },
+                containerColor = Colours.frame,
+                shape = RoundedCornerShape(Sizes.cornerLarge),
+                border = BorderStroke(1.dp, Colours.edge),
+            ) {
+                val label = if (hold.choice is Msg.Unpin) R.string.unpin else R.string.pin
+                DropdownMenuItem(
+                    text = { Text(stringResource(label), color = Colours.text, fontSize = Sizes.body) },
+                    onClick = { hold.send(hold.choice) },
                 )
             }
         }

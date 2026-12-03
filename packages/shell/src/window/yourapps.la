@@ -1,86 +1,15 @@
 /**
- * Your apps, pure: every app you've opened, kept until you Forget it, so
- * All apps can list it and you never need its address again. There is one
- * entry per app, by its path and first key, with its name, icon and
- * colour, its host when signed, and when you first and last opened it.
- * Recent can't serve as this list, because it keeps only 100 places and an
- * app goes with its last one. The new tab and All apps aren't listed.
- *
- * Saving the list is `data.yourappsfile`.
+ * Your apps, as the window builds them: a first list from what Rapidkoi
+ * already knows, and a page's app as opened. Recent can't serve as the
+ * list, because it keeps only 100 places and an app goes with its last
+ * one. The list, its rules and its file are core's (`core.data.appslist`).
  */
-import std.crypto { equal };
 import core.data.remembered { Face };
+import core.data.appslist { App, Apps, no_apps, opened, same };
 import core.bundles.bundle { Manifest };
-import window.tabs { AppPage, Pin };
+import window.tabs { AppPage };
+import core.data.pinsfile { Pin };
 import window.recent { Place, Recent };
-
-/** The most apps kept: past it, the one opened longest ago goes. */
-const MAX_APPS: i64 = 500;
-
-/** One of your apps. */
-struct App {
-    /** Where it came from, as its tabs name it. */
-    path: string,
-    /** Which app at its address, by first key; `None` when unsigned. */
-    origin: Option<u8[]>,
-    /** The host that signed it; `None` when unsigned. */
-    host: Option<string>,
-    /** Its name, icon and colour, as last seen. */
-    face: Face,
-    /** When you first opened it, in milliseconds since 1970; 0 when not known. */
-    first: i64,
-    /** When you last opened it, in milliseconds since 1970; 0 when not known. */
-    last: i64,
-} with Eq
-
-/** Every app you've opened. */
-struct Apps {
-    items: App[],
-} with Eq
-
-/** Returns no apps. */
-fun no_apps(): Apps = Apps { items: [] };
-
-/**
- * Whether an app at `path` is listed. The new tab and All apps aren't,
- * since they are where you find apps.
- */
-fun listable(path: string): bool = path != "builtin:newtab" && path != "builtin:allapps";
-
-/**
- * Records an app opened. A new one is added; one already kept keeps its
- * first time and takes the new last time, name, icon and colour.
- */
-fun opened(a: Apps, x: App): Apps {
-    if !listable(x.path) {
-        return a;
-    }
-    let mut items: App[] = [];
-    let mut first = x.first;
-    for y of a.items {
-        if same(y, x.path, x.origin) {
-            first = y.first;
-        } else {
-            items.push(y);
-        }
-    }
-    items.push(App { first: first, ..x });
-    Apps { items: newest(items) }
-}
-
-/**
- * Removes an app when you Forget it. At an address with several apps, only
- * the one with that first key goes.
- */
-fun forgotten(a: Apps, path: string, origin: Option<u8[]>): Apps = Apps {
-    items: a.items.filter(fun(y: App) = !same(y, path, origin)),
-};
-
-/** Returns your apps A–Z by name, ignoring case, and apps with the same name by path. */
-fun listed(a: Apps): App[] = a.items.sort_by(fun(x: App, y: App) {
-    let (p, q) = (lower(x.face.name), lower(y.face.name));
-    p < q || p == q && x.path < y.path
-});
 
 /**
  * Builds your apps when there is no `apps` file yet, from what Rapidkoi
@@ -134,38 +63,6 @@ fun app_of(p: AppPage, now: i64): App = App {
     last: now,
 };
 
-/** Whether `y` is the app at `path` with first key `origin`. */
-fun same(y: App, path: string, origin: Option<u8[]>): bool = y.path == path && match (
-    y.origin,
-    origin,
-) {
-    (.Some(a), .Some(b)) => equal(a, b),
-    (.None, .None) => true,
-    _ => false,
-};
-
-/** Keeps at most `MAX_APPS`, dropping the ones opened longest ago. */
-fun newest(items: App[]): App[] {
-    if items.len <= MAX_APPS {
-        return items;
-    }
-    let by_last = items.sort_by(fun(x: App, y: App) = x.last > y.last);
-    let mut kept: App[] = [];
-    for i in 0..MAX_APPS {
-        kept.push(by_last[i]);
-    }
-    kept
-}
-
 fun least(xs: i64[]): i64 = xs.fold(xs[0], fun(m: i64, x: i64) = if x < m { x } else { m });
 
 fun most(xs: i64[]): i64 = xs.fold(xs[0], fun(m: i64, x: i64) = if x > m { x } else { m });
-
-/** ASCII lower case, for ordering names. */
-fun lower(s: string): string {
-    let mut out = "";
-    for c of s.chars() {
-        out = out + "{c.to_lower()}";
-    }
-    out
-}
