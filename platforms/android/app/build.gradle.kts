@@ -22,6 +22,12 @@ val openssl = File(
     System.getenv("RAPIDKOI_OPENSSL")
         ?: "${System.getProperty("user.home")}/.cache/rapidkoi/openssl-3.5.4",
 )
+// SQLite for each ABI, its header and static library, which lughac links
+// into the bridge for apps' data, built once by ../sqlite.sh (PRP-084).
+val sqlite = File(
+    System.getenv("RAPIDKOI_SQLITE")
+        ?: "${System.getProperty("user.home")}/.cache/rapidkoi/sqlite-3.46.1",
+)
 
 val lughaBuilds = lughaAbis.map { (abi, target) ->
     tasks.register<Exec>("lughaBridge-$abi") {
@@ -46,9 +52,18 @@ val lughaBuilds = lughaAbis.map { (abi, target) ->
             if (!openssl.resolve("$abi/lib/libssl.a").isFile) {
                 throw GradleException("OpenSSL for $abi isn't built: run platforms/android/openssl.sh")
             }
+            if (!sqlite.resolve("$abi/lib/libsqlite3.a").isFile) {
+                throw GradleException("SQLite for $abi isn't built: run platforms/android/sqlite.sh")
+            }
         }
-        // Where lughac finds the `[link]` libraries built for this target.
-        environment("LUGHA_LIBS_" + target.uppercase().replace('-', '_'), wasmtime.resolve(abi).absolutePath)
+        val variable = target.uppercase().replace('-', '_')
+        // Where lughac finds the `[link]` libraries built for this target,
+        // and the headers their C files include.
+        environment(
+            "LUGHA_LIBS_$variable",
+            wasmtime.resolve(abi).absolutePath + File.pathSeparator + sqlite.resolve("$abi/lib").absolutePath,
+        )
+        environment("LUGHA_INCLUDE_$variable", sqlite.resolve("$abi/include").absolutePath)
         // The OpenSSL lughac links for this target.
         environment("LUGHA_OPENSSL_" + target.uppercase().replace('-', '_'), openssl.resolve(abi).absolutePath)
         commandLine(

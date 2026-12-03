@@ -1,0 +1,126 @@
+/**
+ * Apps' data for Android (PRP-084): one actor for the whole library runs
+ * every app's database call (`core.data.databases.call`) one at a time,
+ * so an app's writes, and the blob files they place and sweep, never race
+ * across its tabs. It remembers which tables each database's calls
+ * changed, so a tab coming to the front hears what its app's other tabs
+ * changed.
+ *
+ * Doesn't decide which calls an app may make: they arrive as the asks
+ * core read from its update, checked against the contract.
+ */
+import core.data.databases { Call, Queried, call };
+import core.data.store { Store, open_data, store_at };
+
+/** The most changes kept per database; a tab that missed more hears only that something changed. */
+const KEPT: i64 = 64;
+
+/** The sentence an app gets when Rapidkoi keeps no data for it. */
+const NO_DATA: string = "This app can't keep data here";
+
+/** Tables one call changed, by which app, at which count. */
+struct Change {
+    at: i64,
+    tables: string[],
+    by: i64,
+}
+
+/** What a tab coming to the front hears of its database's changes. */
+enum Heard {
+    Nothing,
+    /** These tables changed. */
+    Tables(string[]),
+    /** More changed than was kept: anything may have. */
+    Something,
+}
+
+actor Data {
+    fs: Fs,
+    /** The data folder; `None` when it can't be used, and every call is refused. */
+    store: Option<Store>,
+    /** Each database's latest changes, oldest first, at most `KEPT`. */
+    changes: Map<string, Change[]>,
+    /** Each database's newest change dropped to keep `KEPT`. */
+    dropped: Map<string, i64>,
+    /** The count the next change gets. */
+    next: i64,
+    /** The id the next app gets. */
+    apps: i64,
+    /** Opens the data folder at `folder`, absolute. */
+    fun start(fs: Fs, folder: string): Self = Self {
+        fs: fs,
+        store: open_data(fs, folder).ok().map(fun(dir: Dir) = store_at(dir, folder)),
+        changes: Map {},
+        dropped: Map {},
+        next: 0,
+        apps: 0,
+    };
+    /** A new app's id, which its calls carry so it doesn't hear of its own changes. */
+    fun join(mut self): i64 {
+        self.apps += 1;
+        self.apps
+    }
+    /** Where changes stand now: a new app has heard of every change before it. */
+    fun mark(self): i64 = self.next;
+    /**
+     * Runs `c` against the database named `name`, for the app `by`, and
+     * remembers the app's tables it changed.
+     *
+     * @returns the answer and the tables changed, or the sentence the app
+     *     gets: there's no data folder, or the call failed
+     */
+    fun call(mut self, name: string, c: Call, by: i64): Queried {
+        let s = match self.store {
+            .Some(s) => s,
+            .None => {
+                return Queried.Failed(NO_DATA);
+            }
+        };
+        let got = call(self.fs, s, name, c);
+        if let .Answer(_, tables) = got {
+            // Rapidkoi's own table changes with blobs; apps hear only of theirs.
+            let theirs = tables.filter(fun(t: string) = t != "rapidkoi_blobs");
+            if theirs.len > 0 {
+                let mut kept = self.changes.get(name).unwrap_or([]);
+                kept.push(Change { at: self.next, tables: theirs, by: by });
+                if kept.len > KEPT {
+                    self.dropped[name] = kept[0].at;
+                    let mut rest: Change[] = [];
+                    for i in 1..kept.len {
+                        rest.push(kept[i]);
+                    }
+                    kept = rest;
+                }
+                self.changes[name] = kept;
+                self.next += 1;
+            }
+        }
+        got
+    }
+    /**
+     * What the app `me` hasn't heard of the database named `name` since
+     * `mark`: the tables other apps changed, each once.
+     *
+     * @returns what it heard, and the mark to ask from next
+     */
+    fun since(self, name: string, mark: i64, me: i64): (Heard, i64) {
+        if let .Some(at) = self.dropped.get(name) {
+            if at >= mark {
+                return (Heard.Something, self.next);
+            }
+        }
+        let mut tables: string[] = [];
+        for c of self.changes.get(name).unwrap_or([]) {
+            if c.at < mark || c.by == me {
+                continue;
+            }
+            for t of c.tables {
+                if !tables.any(fun(x: string) = x == t) {
+                    tables.push(t);
+                }
+            }
+        }
+        let heard = if tables.len > 0 { Heard.Tables(tables) } else { Heard.Nothing };
+        (heard, self.next)
+    }
+}

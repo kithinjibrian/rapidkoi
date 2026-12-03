@@ -7,6 +7,7 @@ import app.rapidkoi.core.Core
 import java.io.File
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.channels.Channel
 import org.json.JSONException
@@ -20,6 +21,11 @@ import org.json.JSONException
  * screen's, and a slow load never holds up another tab; each answer
  * arrives in [shown] as a [Msg.Shown].
  *
+ * An app's asks for its own data (PRP-084) are answered in rounds: after
+ * each call, while some wait, the tab queues a round behind whatever the
+ * person did meanwhile, and each round's screen is shown. A tab coming to
+ * the front hears what its app's other tabs changed.
+ *
  * It outlives the activity, so a rotation keeps the apps running; a new
  * process opens them again.
  */
@@ -27,20 +33,26 @@ class Apps(application: Application) : AndroidViewModel(application) {
     /** The screens the apps gave, for the shell's `update`, in order. */
     val shown = Channel<Msg>(Channel.UNLIMITED)
 
-    /** Core's data folder, where it keeps the trusted keys and the apps' copies. */
+    /** Core's data folder, where it keeps the trusted keys, the apps' copies and their data. */
     private val folder = File(application.filesDir, "rapidkoi").absolutePath
 
-    /** The trusted keys: one actor in a scope of its own, opened by the first load. */
-    private class Keys(val scope: Long, val held: Long)
+    /**
+     * The trusted keys and the apps' data: one actor each, in a scope of
+     * their own, opened by the first load.
+     */
+    private class Keys(val scope: Long, val held: Long, val data: Long)
 
     private val opening = lazy {
         val scope = Core.openScope()
-        Keys(scope, Core.openTrust(scope, folder))
+        Keys(scope, Core.openTrust(scope, folder), Core.openData(scope, folder))
     }
     private val keys: Keys by opening
 
     /** The tabs whose app runs, by id. Touched on the main thread only. */
     private val tabs = HashMap<Int, Tab>()
+
+    /** The tab last seen in front. Main thread only. */
+    private var front: Int? = null
 
     /**
      * Brings the apps in step with `s`: a new tab's app is opened, a closed
@@ -67,6 +79,11 @@ class Apps(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+        // A tab coming to the front hears what its app's other tabs changed.
+        if (s.current != front) {
+            front = s.current
+            tabs[s.current]?.call { Core.resume(it) }
+        }
     }
 
     /** The box `id` on tab `tab`'s screen was pressed. */
@@ -85,6 +102,7 @@ class Apps(application: Application) : AndroidViewModel(application) {
             ending.forEach { it.worker.awaitTermination(10, TimeUnit.SECONDS) }
             try {
                 Core.releaseHeld(keys.held)
+                Core.releaseHeld(keys.data)
                 Core.closeScope(keys.scope)?.let { Log.e("Rapidkoi", "the keys' scope: $it") }
             } catch (e: Throwable) {
                 Log.e("Rapidkoi", "the keys didn't close", e)
@@ -106,8 +124,9 @@ class Apps(application: Application) : AndroidViewModel(application) {
 
         /**
          * Runs `step` on the app, opened first if it isn't, then sends its
-         * screen. A panic, or a library that didn't load, stops the app;
-         * the person sees that it crashed, and the log says why.
+         * screen; while the app's asks wait, queues a round to answer them.
+         * A panic, or a library that didn't load, stops the app; the
+         * person sees that it crashed, and the log says why.
          */
         fun call(step: (Long) -> Unit) = worker.execute {
             if (failed) return@execute
@@ -115,12 +134,26 @@ class Apps(application: Application) : AndroidViewModel(application) {
                 if (app == 0L) open()
                 step(app)
                 shown.trySend(Msg.Shown(id, parseScreen(Core.screen(app))))
+                if (Core.waiting(app)) round()
             } catch (e: Core.Panic) {
                 failedWith(e)
             } catch (e: LinkageError) {
                 failedWith(e)
             } catch (e: JSONException) {
                 failedWith(e)
+            }
+        }
+
+        /**
+         * Queues a round of the app's asks behind what's queued, so presses
+         * made meanwhile run first. A tab closing meanwhile ends its
+         * thread, and the round with it.
+         */
+        private fun round() {
+            try {
+                call { Core.answer(it) }
+            } catch (e: RejectedExecutionException) {
+                Log.i("Rapidkoi", "$host's tab closed before its round")
             }
         }
 
@@ -134,7 +167,7 @@ class Apps(application: Application) : AndroidViewModel(application) {
         private fun open() {
             val s = Core.openScope()
             app = try {
-                Core.openApp(s, keys.held, folder, "rapidkoi://$host")
+                Core.openApp(s, keys.held, keys.data, folder, "rapidkoi://$host")
             } catch (e: Core.Panic) {
                 Core.closeScope(s)
                 throw e

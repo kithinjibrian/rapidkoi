@@ -1,32 +1,88 @@
 // An app kept running between Kotlin's calls: one actor opens it from its
 // address and owns its guest, and every call is a message to it, in order.
+// Its asks for its data wait for rounds Kotlin asks for, answered through
+// the library's `Data` in the test's own folder.
+import cbor { Value };
+import core.data.databases { Call, name_of };
+import core.guest.effectkinds { Query };
+import core.guest.limits { MAX_ROWS };
 import core.net.dialing { reaching };
 import bridge.app { App };
+import bridge.data { Data };
 import bridge.trust { Trust };
 import support { bundled, serving };
-import testkit { TestFs, counting };
+import testkit { TestFs, counting, guest_of, counter_tree, result_of, kv, t };
 import std.task { sleep };
 
-/** The app at `at`, in an actor in `root`, with a trust actor of its own. */
-fun running_at(dir: Dir, root: Scope, net: Net, clock: Clock, at: string): (App, Trust) {
-    let folder = dir.path().unwrap();
-    let keys = root.spawn(Trust.start(TestFs { root: dir }, folder));
-    let opened = root.spawn(App.start(
-        keys,
-        TestFs { root: dir },
-        reaching(net, clock),
-        folder,
-        at,
-    ));
-    (opened, keys)
+/** The library's actors, started on the test's folder. */
+struct Library {
+    keys: Trust,
+    stored: Data,
 }
+
+fun library(dir: Dir, root: Scope): Library {
+    let folder = dir.path().unwrap();
+    Library {
+        keys: root.spawn(Trust.start(TestFs { root: dir }, folder)),
+        stored: root.spawn(Data.start(TestFs { root: dir }, folder)),
+    }
+}
+
+/** The app at `at`, in an actor in `root`. */
+fun running_at(
+    dir: Dir,
+    root: Scope,
+    l: Library,
+    net: Net,
+    clock: Clock,
+    at: string,
+): App = root.spawn(App.start(
+    l.keys,
+    l.stored,
+    TestFs { root: dir },
+    reaching(net, clock),
+    dir.path().unwrap(),
+    at,
+));
+
+fun stopped(l: Library) {
+    l.keys.stop();
+    l.stored.stop();
+}
+
+/** An `sql` ask for `text`. */
+fun sql(text: string): Value = kv([
+    ("kind", t("sql")),
+    ("msg", t("m")),
+    ("sql", t(text)),
+    ("params", Value.Array([])),
+]);
+
+/** An app whose start asks for `asks`, and whose answers ask nothing more. */
+fun asking_at_start(asks: Value[]): string = guest_of(
+    cbor.encode(kv([("state", kv([])), ("effects", Value.Array(asks))])),
+    None,
+    Some(result_of(kv([]))),
+    counter_tree("asks"),
+);
+
+/** The rows of `text` run against the app at `at`'s database. */
+fun rows(l: Library, at: string, text: string): Value = match l.stored.call(
+    name_of(None, at).unwrap(),
+    Call.Read(Query { sql: text, params: [], max_rows: MAX_ROWS }),
+    0,
+) {
+    .Answer(v, _) => v.get("rows").unwrap_or(Value.Null),
+    .Failed(why) => panic(why),
+};
 
 @test
 fun an_app_keeps_counting_between_calls(dir: Dir, root: Scope, net: Net, clock: Clock) {
+    let l = library(dir, root);
     let r = scope s {
         let server = s.spawn(serving(net, 18796, 200, bundled(counting(), 11)));
         sleep(100);
-        let (running, keys) = running_at(dir, root, net, clock, "rapidkoi://localhost:18796");
+        let running = running_at(dir, root, l, net, clock, "rapidkoi://localhost:18796");
         assert(running.screen(0).contains("Count: 0"));
         // It opened in its own task, waited for by the first call: once
         // open, it runs on without the server.
@@ -38,18 +94,71 @@ fun an_app_keeps_counting_between_calls(dir: Dir, root: Scope, net: Net, clock: 
         // An id the screen hasn't got changes nothing.
         running.change(7, "x");
         assert(running.screen(0).contains("Count: 2"));
+        // The counter keeps no data, so nothing waits.
+        assert_eq(running.waiting(), false);
         running.close();
         running.stop();
-        keys.stop();
     };
     r.unwrap();
+    stopped(l);
 }
 
 @test
 fun an_app_that_cant_open_shows_why(dir: Dir, root: Scope, net: Net, clock: Clock) {
-    let (running, keys) = running_at(dir, root, net, clock, "rapidkoi://localhost:18797");
+    let l = library(dir, root);
+    let running = running_at(dir, root, l, net, clock, "rapidkoi://localhost:18797");
     assert(running.screen(0).contains("\"stopped\":\"Couldn't reach"));
+    assert_eq(running.waiting(), false);
     running.close();
     running.stop();
-    keys.stop();
+    stopped(l);
+}
+
+@test
+fun an_apps_asks_wait_for_a_round_that_answers_them(dir: Dir, root: Scope, net: Net, clock: Clock) {
+    let l = library(dir, root);
+    let at = "rapidkoi://localhost:18798";
+    let writer = asking_at_start([sql("CREATE TABLE t (x)"), sql("INSERT INTO t VALUES (7)")]);
+    let r = scope s {
+        let server = s.spawn(serving(net, 18798, 200, bundled(writer, 11)));
+        sleep(100);
+        let running = running_at(dir, root, l, net, clock, at);
+        assert_eq(running.waiting(), true);
+        // The answers asked for nothing more.
+        assert_eq(running.answer(), false);
+        assert_eq(running.waiting(), false);
+        server.cancel("done");
+        running.close();
+        running.stop();
+    };
+    r.unwrap();
+    // The asks ran in order against the app's own database.
+    assert_eq(rows(l, at, "SELECT x FROM t") == Value.Array([Value.Array([Value.int(7)])]), true);
+    stopped(l);
+}
+
+@test
+fun asks_past_the_limit_are_refused(dir: Dir, root: Scope, net: Net, clock: Clock) {
+    let l = library(dir, root);
+    let at = "rapidkoi://localhost:18799";
+    let asks = [0, 1, 2, 3, 4].map(fun(i: i64) = sql("CREATE TABLE t{i} (x)"));
+    let r = scope s {
+        let server = s.spawn(serving(net, 18799, 200, bundled(asking_at_start(asks), 11)));
+        sleep(100);
+        let running = running_at(dir, root, l, net, clock, at);
+        // Its last ask was refused, so nothing more waits.
+        assert_eq(running.answer(), false);
+        server.cancel("done");
+        running.close();
+        running.stop();
+    };
+    r.unwrap();
+    // Four ran; the fifth was refused without reaching the database.
+    assert_eq(
+        rows(l, at, "SELECT count(*) FROM sqlite_schema") == Value.Array([
+            Value.Array([Value.int(4)]),
+        ]),
+        true,
+    );
+    stopped(l);
 }

@@ -454,17 +454,6 @@ Its first use is sync: what earlier entries call "the relay" (DECISION-068 to 07
 
 ## DEFERRED — Acknowledged, not yet needed
 
-### DECISION-115 — SQLite for Android: lughac's per-target header folders, and SQLite built by a script (lughac)
-
-**Status:** decided 2026-12-02; waiting on lughac (per-target header folders)
-**Raised:** 2026-12-02, PRP-084's discovery (storage on Android): an Android build of anything importing `lugha-sqlite` fails at its C shim, `'sqlite3.h' file not found` (E0330). `lugha-sqlite` links the system's SQLite (its DECISION-001), and Android's NDK has neither SQLite's header nor a library apps may link: an Android app brings its own. lughac takes a target's library folders (`LUGHA_LIBS_<TARGET>`, milestone 302) but no header folders, so a package's C files can't find a header built for the target.
-
-**Decision:** the owner (2026-12-02): lughac learns per-target header folders, `LUGHA_INCLUDE_<TARGET>`, the twin of `LUGHA_LIBS_<TARGET>`, searched when compiling `[link] c` files for that target. Rapidkoi builds SQLite (the version `lugha-sqlite` is checked against, 3.46.1) for both Android ABIs once with a script, as it does wasmtime and OpenSSL, and points both variables at it. `lugha-sqlite` keeps the system's SQLite on the desktop.
-
-**Why:** it's the gap's own fix, in the tool that has it, and serves any package with C files built for another target. The other way, `lugha-sqlite` compiling SQLite's amalgamation in, would reverse its DECISION-001 and add about 9 MB of C to every build.
-
----
-
 ### DECISION-111 — Android's bridge gives core its capabilities through lughac
 
 **Status:** resolved 2026-12-02 (lughac milestone 300, its PRP-316; used by PRP-081)
@@ -816,6 +805,17 @@ Its first use is sync: what earlier entries call "the relay" (DECISION-068 to 07
 ---
 
 ## RESOLVED
+
+### DECISION-115 — SQLite for Android: lughac's per-target header folders, and SQLite built by a script (lughac)
+
+**Status:** resolved (2026-12-03): lughac 0.18.34 takes `LUGHA_INCLUDE_<TARGET>` (Lugha's milestone 307); `platforms/android/sqlite.sh` builds SQLite 3.46.1 and Gradle sets both variables (PRP-084)
+**Raised:** 2026-12-02, PRP-084's discovery (storage on Android): an Android build of anything importing `lugha-sqlite` fails at its C shim, `'sqlite3.h' file not found` (E0330). `lugha-sqlite` links the system's SQLite (its DECISION-001), and Android's NDK has neither SQLite's header nor a library apps may link: an Android app brings its own. lughac takes a target's library folders (`LUGHA_LIBS_<TARGET>`, milestone 302) but no header folders, so a package's C files can't find a header built for the target.
+
+**Decision:** the owner (2026-12-02): lughac learns per-target header folders, `LUGHA_INCLUDE_<TARGET>`, the twin of `LUGHA_LIBS_<TARGET>`, searched when compiling `[link] c` files for that target. Rapidkoi builds SQLite (the version `lugha-sqlite` is checked against, 3.46.1) for both Android ABIs once with a script, as it does wasmtime and OpenSSL, and points both variables at it. `lugha-sqlite` keeps the system's SQLite on the desktop.
+
+**Why:** it's the gap's own fix, in the tool that has it, and serves any package with C files built for another target. The other way, `lugha-sqlite` compiling SQLite's amalgamation in, would reverse its DECISION-001 and add about 9 MB of C to every build.
+
+---
 
 ### DECISION-114 — Android opens apps that ask for storage, before it answers them
 

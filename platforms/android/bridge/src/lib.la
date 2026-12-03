@@ -7,10 +7,19 @@
  * opened (`Core.openScope`, `Core.closeScope`); the capabilities an export
  * names are the runtime's to give, not the app's to pass.
  */
-import core.data.store { Store, StoreError, load, open_data, reason, save, store_at };
+import core.data.store {
+    Store,
+    StoreError,
+    load,
+    open_data as data_folder,
+    reason,
+    save,
+    store_at,
+};
 import core.guest.limits { CONTRACT_VERSION };
 import core.net.dialing { reaching };
 import app { App };
+import data { Data };
 import trust { Trust };
 
 /** The file holding how many times the app has started. */
@@ -33,7 +42,7 @@ extern fun contract_version(): i64 {
  * be used.
  */
 extern fun count_start(fs: Fs, folder: string): string {
-    let counted = open_data(fs, folder).and_then(fun(dir: Dir) = started(store_at(dir, folder)));
+    let counted = data_folder(fs, folder).and_then(fun(dir: Dir) = started(store_at(dir, folder)));
     match counted {
         .Ok(1) => "started 1 time",
         .Ok(n) => "started {n} times",
@@ -51,24 +60,50 @@ extern fun open_trust(s: Scope, fs: Fs, folder: string): Held<Trust> = Held.new(
 );
 
 /**
+ * Starts apps' data, kept in the data folder at `folder`, absolute, in the
+ * scope `s` Kotlin opened for it: once, at start. Every app's database
+ * call runs through it, one at a time.
+ */
+extern fun open_data(s: Scope, fs: Fs, folder: string): Held<Data> = Held.new(
+    s.spawn(Data.start(fs, folder)),
+);
+
+/**
  * Opens the app at `address` (`rapidkoi://host`) in the scope `s` Kotlin
  * opened for its tab, and starts it in an actor that keeps it running
  * between calls: fetched and checked by core, its copy kept in the data
- * folder `folder`. Blocks until it's open or has stopped. Kotlin calls
- * `close_app`, releases the handle and closes the scope when the tab
- * closes.
+ * folder `folder`, its data through `stored`. Blocks until it's open or
+ * has stopped. Kotlin calls `close_app`, releases the handle and closes
+ * the scope when the tab closes.
  */
 extern fun open_app(
     s: Scope,
     keys: Held<Trust>,
+    stored: Held<Data>,
     fs: Fs,
     net: Net,
     clock: Clock,
     folder: string,
     address: string,
 ): Held<App> = Held.new(
-    s.spawn(App.start(keys.value(), fs, reaching(net, clock), folder, address)),
+    s.spawn(App.start(keys.value(), stored.value(), fs, reaching(net, clock), folder, address)),
 );
+
+/** Whether the app's asks for its data wait for a round (`answer`). */
+extern fun waiting(a: Held<App>): bool = a.value().waiting();
+
+/**
+ * Runs one round of the app's asks for its data, giving it each answer;
+ * asks those answers make wait for the next round.
+ *
+ * @returns whether asks wait for another round
+ */
+extern fun answer(a: Held<App>): bool = a.value().answer();
+
+/** The app's tab came to the front: it hears which tables its other tabs changed. */
+extern fun resume(a: Held<App>) {
+    a.value().resume();
+}
 
 /** Presses the box numbered `id` on the app's screen. */
 extern fun press(a: Held<App>, id: i64) {

@@ -5,35 +5,138 @@
  * made, used and closed on the actor's own task. Kotlin holds only the
  * actor's handle; each of its calls is a message, handled one at a time,
  * in order.
+ *
+ * Its asks for its own data (PRP-084) wait until Kotlin asks for a round
+ * (`answer`), which runs them through the library's `Data` and gives the
+ * app each answer; asks those answers make wait for the next round, so an
+ * app that keeps asking never holds up its tab.
  */
+import cbor { Value };
 import wasmtime { Engine };
+import core.data.databases { Call, Queried, name_of };
+import core.guest.contract { reply };
+import core.guest.effectkinds { Effect };
+import core.guest.events { Happened };
+import core.guest.limits { MAX_IN_FLIGHT };
 import core.net.dialing { Network };
+import core.net.network { Reply };
+import data { Data, Heard };
 import opening { opened };
-import page { Page, start as started, close as closed, press as pressed, change as changed };
+import page { Page, start as started, close as closed, press as pressed, change as changed, step };
 import screens { json_of, stopped_json };
 import trust { Trust };
 
+/** An ask waiting for the next round: a call to run, or a refusal to give. */
+enum Waiting {
+    Ask(Call),
+    Refused(string),
+}
+
 actor App {
     page: Page,
+    stored: Data,
+    /** This app's id in `stored`, so it doesn't hear of its own changes. */
+    me: i64,
+    /** Its database's name; `None` when it keeps no data. */
+    name: Option<string>,
+    /** Its asks, with their `msg`, in the order asked. */
+    queue: (Value, Waiting)[],
+    /** Where its database's changes stood when it last heard of them. */
+    seen: i64,
     /**
      * Opens the app at `address`, checked against `keys`, keeping its copy
-     * in the data folder `data`: running, or stopped with why.
+     * in the data folder `folder` and its data through `stored`: running, or
+     * stopped with why.
      */
-    fun start(keys: Trust, fs: Fs, reach: Network, data: string, address: string): Self {
+    fun start(
+        keys: Trust,
+        stored: Data,
+        fs: Fs,
+        reach: Network,
+        folder: string,
+        address: string,
+    ): Self {
         let engine = Engine.new();
-        let first = match opened(engine, keys, fs, reach, data, address) {
-            .Ok(app) => started(engine, app.module),
-            .Err(why) => Page.Stopped(why),
+        let me = stored.join();
+        let seen = stored.mark();
+        let (first, name, asks) = match opened(engine, keys, fs, reach, folder, address) {
+            .Ok(app) => {
+                let (p, asks) = started(engine, app.module);
+                (p, name_of(app.trust, address), asks)
+            }
+            .Err(why) => (Page.Stopped(why), None, []),
         };
-        Self { page: first }
+        Self { page: first, stored: stored, me: me, name: name, queue: kept([], asks), seen: seen }
     }
     /** Presses the box numbered `id` on the screen. */
     fun press(mut self, id: i64) {
-        self.page = pressed(self.page, id);
+        let (p, asks) = pressed(self.page, id);
+        self.page = p;
+        self.queue = kept(self.queue, asks);
     }
     /** Sends the typing box numbered `id` its new `text`. */
     fun change(mut self, id: i64, text: string) {
-        self.page = changed(self.page, id, text);
+        let (p, asks) = changed(self.page, id, text);
+        self.page = p;
+        self.queue = kept(self.queue, asks);
+    }
+    /** Whether asks wait for a round. */
+    fun waiting(self): bool = self.queue.len > 0;
+    /**
+     * Runs a round: every waiting ask, in order, its answer given to the
+     * app (`on_answer`, or `on_fail` with the sentence). Asks the answers
+     * make wait for the next round. A stopped app's asks are dropped.
+     *
+     * @returns whether asks wait for another round
+     */
+    fun answer(mut self): bool {
+        let round = self.queue;
+        self.queue = [];
+        for (msg, w) of round {
+            if let .Stopped(_) = self.page {
+                self.queue = [];
+                return false;
+            }
+            let value = match w {
+                .Ask(c) => match self.name {
+                    .Some(n) => match self.stored.call(n, c, self.me) {
+                        .Answer(v, _) => v,
+                        .Failed(why) => reply(Reply.Failed(why)),
+                    },
+                    .None => reply(Reply.Failed("This app can't keep data here")),
+                },
+                .Refused(why) => reply(Reply.Failed(why)),
+            };
+            let (p, asks) = step(self.page, Happened.Answer(msg, value));
+            self.page = p;
+            self.queue = kept(self.queue, asks);
+        }
+        self.queue.len > 0
+    }
+    /**
+     * Its tab came to the front: the app hears which tables its other tabs
+     * changed since it last heard (`on_change` with them), or that
+     * something did when more changed than was kept.
+     */
+    fun resume(mut self) {
+        let n = match self.name {
+            .Some(n) => n,
+            .None => {
+                return;
+            }
+        };
+        let (heard, mark) = self.stored.since(n, self.seen, self.me);
+        self.seen = mark;
+        let h = match heard {
+            .Tables(tables) => Happened.DataChanged(tables),
+            .Something => Happened.Change,
+            .Nothing => {
+                return;
+            }
+        };
+        let (p, asks) = step(self.page, h);
+        self.page = p;
+        self.queue = kept(self.queue, asks);
     }
     /** The screen as JSON for Kotlin to draw, its times at `now`; or why it stopped. */
     fun screen(self, now: i64): string = match self.page {
@@ -44,4 +147,39 @@ actor App {
     fun close(self) {
         closed(self.page);
     }
+}
+
+/**
+ * `queue` and the data asks among `asks`, each with its `msg`: at most
+ * `MAX_IN_FLIGHT` calls wait, and one past that is refused, as on the
+ * desktop. Other asks are dropped: Android answers none of them yet.
+ */
+fun kept(queue: (Value, Waiting)[], asks: Effect[]): (Value, Waiting)[] {
+    let mut out = queue;
+    for e of asks {
+        let (msg, c) = match e {
+            .Sql(msg, q) => (msg, Call.Read(q)),
+            .SqlBatch(msg, steps) => (msg, Call.Write(steps)),
+            .BlobGet(msg, r) => (msg, Call.BlobGet(r)),
+            .BlobList(msg, prefix) => (msg, Call.BlobList(prefix)),
+            _ => {
+                continue;
+            }
+        };
+        let calls = out.filter(fun(w: (Value, Waiting)) = match w.1 {
+            .Ask(_) => true,
+            .Refused(_) => false,
+        }).len;
+        out.push(
+            (
+                msg,
+                if calls < MAX_IN_FLIGHT {
+                    Waiting.Ask(c)
+                } else {
+                    Waiting.Refused("This app asked for too much at once")
+                },
+            ),
+        );
+    }
+    out
 }

@@ -1,0 +1,126 @@
+// Apps' data through the library's one `Data` actor: calls run against a
+// database per app in the test's own folder, and each database's changes
+// are told to its other apps, never to the app that made them.
+import cbor { Value };
+import core.data.databases { Call, Queried };
+import core.guest.effectkinds { Query, BatchStep };
+import core.guest.limits { MAX_ROWS };
+import bridge.data { Data, Heard };
+import testkit { TestFs };
+
+fun started(dir: Dir, root: Scope): Data {
+    let folder = dir.path().unwrap();
+    root.spawn(Data.start(TestFs { root: dir }, folder))
+}
+
+fun q(sql: string): Query = Query { sql: sql, params: [], max_rows: MAX_ROWS };
+
+fun write(sql: string): Call = Call.Write([BatchStep.Statement(q(sql))]);
+
+/** The tables a write changed, or why it failed. */
+fun changed(got: Queried): Result<string[], string> = match got {
+    .Answer(_, tables) => Ok(tables),
+    .Failed(why) => Err(why),
+};
+
+@test
+fun a_write_is_read_back(dir: Dir, root: Scope) {
+    let kept = started(dir, root);
+    let me = kept.join();
+    assert_eq(changed(kept.call("notes", write("CREATE TABLE t (x)"), me)).is_ok(), true);
+    assert_eq(changed(kept.call("notes", write("INSERT INTO t VALUES (7)"), me)), Ok(["t"]));
+    match kept.call("notes", Call.Read(q("SELECT x FROM t")), me) {
+        .Answer(v, _) => assert_eq(
+            v.get("rows") == Some(Value.Array([Value.Array([Value.int(7)])])),
+            true,
+        ),
+        .Failed(why) => panic(why),
+    }
+    // Each app's database is its own.
+    assert_eq(changed(kept.call("other", Call.Read(q("SELECT x FROM t")), me)).is_err(), true);
+    kept.stop();
+}
+
+@test
+fun a_failing_statement_gives_the_desktops_sentence(dir: Dir, root: Scope) {
+    let kept = started(dir, root);
+    let me = kept.join();
+    assert_eq(
+        changed(kept.call("notes", Call.Read(q("ATTACH DATABASE 'x.db' AS x")), me)),
+        Err("This app's SQL asked for something apps can't do"),
+    );
+    kept.stop();
+}
+
+@test
+fun other_apps_hear_of_changes_and_the_writer_doesnt(dir: Dir, root: Scope) {
+    let kept = started(dir, root);
+    let (a, b) = (kept.join(), kept.join());
+    let mark = kept.mark();
+    kept.call("notes", write("CREATE TABLE t (x)"), a);
+    kept.call("notes", write("CREATE TABLE u (x)"), a);
+    kept.call("notes", write("INSERT INTO t VALUES (1)"), a);
+    kept.call("notes", write("INSERT INTO u VALUES (1)"), a);
+    kept.call("notes", write("INSERT INTO t VALUES (2)"), a);
+    let (heard, next) = kept.since("notes", mark, b);
+    assert_eq(
+        match heard {
+            .Tables(ts) => ts == ["t", "u"],
+            _ => false,
+        },
+        true,
+    );
+    // Nothing new since, and the writer hears nothing of its own.
+    assert_eq(
+        match kept.since("notes", next, b).0 {
+            .Nothing => true,
+            _ => false,
+        },
+        true,
+    );
+    assert_eq(
+        match kept.since("notes", mark, a).0 {
+            .Nothing => true,
+            _ => false,
+        },
+        true,
+    );
+    // Another database's changes aren't this one's.
+    assert_eq(
+        match kept.since("other", mark, b).0 {
+            .Nothing => true,
+            _ => false,
+        },
+        true,
+    );
+    kept.stop();
+}
+
+@test
+fun more_changes_than_kept_is_something(dir: Dir, root: Scope) {
+    let kept = started(dir, root);
+    let (a, b) = (kept.join(), kept.join());
+    kept.call("notes", write("CREATE TABLE t (x)"), a);
+    let mark = kept.mark();
+    for i in 0..65 {
+        kept.call("notes", write("INSERT INTO t VALUES ({i})"), a);
+    }
+    assert_eq(
+        match kept.since("notes", mark, b).0 {
+            .Something => true,
+            _ => false,
+        },
+        true,
+    );
+    kept.stop();
+}
+
+@test
+fun without_a_data_folder_every_call_is_refused(dir: Dir, root: Scope) {
+    let kept = root.spawn(Data.start(TestFs { root: dir }, "/no/such/folder"));
+    assert_eq(
+        changed(kept.call("notes", Call.Read(q("SELECT 1")), kept.join())),
+        Err("This app can't keep data here"),
+    );
+    kept.stop();
+}

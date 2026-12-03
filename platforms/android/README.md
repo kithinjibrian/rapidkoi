@@ -4,7 +4,8 @@ Rapidkoi's shell on Android, in Kotlin with Jetpack Compose: the sidebar,
 the page, the address bar and the menu, as designed on the canvas "Rapidkoi
 for Android" (PRP-079). The shell works on a stand-in state, but for its
 apps: a pin or an address opens its app from its site, fetched and checked
-by core as on the desktop, and runs it in core (PRP-082, PRP-083). Core is linked through `bridge/`, a Lugha package lughac builds for
+by core as on the desktop, and runs it in core (PRP-082, PRP-083), its
+data kept in a database per app as on the desktop (PRP-084). Core is linked through `bridge/`, a Lugha package lughac builds for
 32-bit and 64-bit ARM (PRP-080); at start the app logs the contract
 version core speaks, and the start count core keeps in its data folder
 inside the app's storage (PRP-081): `adb logcat -s Rapidkoi`.
@@ -18,14 +19,17 @@ else set `ANDROID_HOME`),
 ~/Android/ndk` in Lugha's repository; `build.sh` finds it there, else set
 `ANDROID_NDK_HOME`).
 
-Core runs apps with wasmtime's C library and fetches them with OpenSSL,
-each built once for both ABIs (wasmtime needs Rust and `cmake`, else the
-SDK's; OpenSSL uses Lugha's own recipe, from `../lugha` or `$LUGHA_DIR`,
-and needs curl, perl and make):
+Core runs apps with wasmtime's C library, fetches them with OpenSSL and
+keeps their data with SQLite, each built once for both ABIs (wasmtime
+needs Rust and `cmake`, else the SDK's; OpenSSL uses Lugha's own recipe,
+from `../lugha` or `$LUGHA_DIR`, and needs curl, perl and make; SQLite
+needs curl, unzip and openssl, and lughac 0.18.34 or later to find its
+header):
 
 ```bash
 ./wasmtime.sh                   # into ~/.cache/rapidkoi/wasmtime-49.0.3/<abi>/
 ./openssl.sh                    # into ~/.cache/rapidkoi/openssl-3.5.4/<abi>/
+./sqlite.sh                     # into ~/.cache/rapidkoi/sqlite-3.46.1/<abi>/
 ```
 
 The first time, make the Gradle wrapper (with Gradle 8.11 or newer
@@ -82,4 +86,6 @@ Without the four variables, `bundleRelease` builds an unsigned bundle.
   from Kotlin as `app.rapidkoi.core.Core`. An app opens from its address
   (`opening.la`), checked against the keys one actor trusts (`trust.la`),
   and runs as an actor (`app.la`) holding its page (`page.la`); its screen
-  goes to Kotlin as JSON (`screens.la`). Its tests: `lughac test bridge/test/`.
+  goes to Kotlin as JSON (`screens.la`). Its asks for its data wait for
+  rounds Kotlin queues, answered through one actor (`data.la`) running
+  core's database calls. Its tests: `lughac test bridge/test/`.

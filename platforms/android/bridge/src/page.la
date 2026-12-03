@@ -7,11 +7,12 @@
  * Runs a guest as the desktop's `guest.running` does, which builds the
  * shell's own screen instead: the start event from an empty state, the
  * opened event, then `view`; any failure closes the guest and keeps why.
- * What an update asks for, links to or waits on is dropped: Android
- * answers none of it yet.
+ * What an update asks for is returned with the page, for the app's actor
+ * to answer (PRP-084); what it links to or waits on is dropped.
  */
 import wasmtime { Engine, Module };
 import core.guest.contract { read_update };
+import core.guest.effectkinds { Effect };
 import core.guest.events { Happened, event_for };
 import core.guest.guest { Guest, open, reason };
 import core.guest.nodes { ContractError, Described };
@@ -28,34 +29,55 @@ enum Page {
  * Starts the app in `module`, compiled by `engine`: its start event, its
  * opened event, then its screen.
  *
- * @returns the running page; or a stopped one saying why: it can't be
- *     opened, or its start fails
+ * @returns the running page and what its start and opened events asked
+ *     for, in order; or a stopped page saying why: it can't be opened, or
+ *     its start fails
  */
-fun start(engine: Engine, module: Module): Page {
+fun start(engine: Engine, module: Module): (Page, Effect[]) {
     let g = match open(engine, module) {
         .Ok(g) => g,
         .Err(e) => {
-            return Page.Stopped(reason(e));
+            return (Page.Stopped(reason(e)), []);
         }
     };
-    match settle(g, [], Happened.Init, "init").and_then(
-        fun(state: u8[]) = settle(g, state, Happened.Open, "opened"),
-    ) {
-        .Ok(state) => shown(g, state),
-        .Err(why) => Page.Stopped(why),
+    let first = match settle(g, [], Happened.Init, "init") {
+        .Ok(u) => u,
+        .Err(why) => {
+            return (Page.Stopped(why), []);
+        }
+    };
+    match settle(g, first.0, Happened.Open, "opened") {
+        .Ok((state, asks)) => {
+            let mut all = first.1;
+            for a of asks {
+                all.push(a);
+            }
+            (shown(g, state), all)
+        }
+        .Err(why) => (Page.Stopped(why), []),
     }
 }
 
-/** Presses the box numbered `id` on the page's screen; any other id, or a stopped page, changes nothing. */
-fun press(p: Page, id: i64): Page = match aimed(p, id) {
+/**
+ * Presses the box numbered `id` on the page's screen; any other id, or a
+ * stopped page, changes nothing.
+ *
+ * @returns the page, and what the press asked for
+ */
+fun press(p: Page, id: i64): (Page, Effect[]) = match aimed(p, id) {
     .Some(.Press(msg)) => step(p, Happened.Message(msg, None)),
-    _ => p,
+    _ => (p, []),
 };
 
-/** Sends the typing box numbered `id` its new `text`; any other id, or a stopped page, changes nothing. */
-fun change(p: Page, id: i64, text: string): Page = match aimed(p, id) {
+/**
+ * Sends the typing box numbered `id` its new `text`; any other id, or a
+ * stopped page, changes nothing.
+ *
+ * @returns the page, and what the change asked for
+ */
+fun change(p: Page, id: i64, text: string): (Page, Effect[]) = match aimed(p, id) {
     .Some(.Change(msg)) => step(p, Happened.Message(msg, Some(text))),
-    _ => p,
+    _ => (p, []),
 };
 
 /** Closes a running page's guest; a stopped page's is already closed. */
@@ -74,20 +96,25 @@ fun aimed(p: Page, id: i64): Option<Target> = match p {
     .Stopped(_) => None,
 };
 
-/** Sends a running page's guest an event, then reads its new screen. */
-fun step(p: Page, h: Happened): Page = match p {
+/**
+ * Sends a running page's guest an event (a message, an answer, a change),
+ * then reads its new screen; a stopped page changes nothing.
+ *
+ * @returns the page, and what the event asked for
+ */
+fun step(p: Page, h: Happened): (Page, Effect[]) = match p {
     .Running(g, state, _) => match settle(g, state, h, "update") {
-        .Ok(next) => shown(g, next),
-        .Err(why) => Page.Stopped(why),
+        .Ok((next, asks)) => (shown(g, next), asks),
+        .Err(why) => (Page.Stopped(why), []),
     },
-    .Stopped(_) => p,
+    .Stopped(_) => (p, []),
 };
 
 /**
- * Makes one `handle` call and reads its result, keeping only the new state;
- * on any failure it closes the guest and returns why.
+ * Makes one `handle` call and reads its result: the new state and what it
+ * asks for. On any failure it closes the guest and returns why.
  */
-fun settle(g: Guest, state: u8[], h: Happened, what: string): Result<u8[], string> {
+fun settle(g: Guest, state: u8[], h: Happened, what: string): Result<(u8[], Effect[]), string> {
     let bytes = match g.handle(state, event_for(h)) {
         .Ok(b) => b,
         .Err(e) => {
@@ -96,7 +123,7 @@ fun settle(g: Guest, state: u8[], h: Happened, what: string): Result<u8[], strin
         }
     };
     match read_update(bytes) {
-        .Ok(u) => Ok(u.state),
+        .Ok(u) => Ok((u.state, u.effects)),
         .Err(e) => {
             g.close();
             Err(broken("{what} result", e))
