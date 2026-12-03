@@ -1,6 +1,6 @@
 ## FEATURE: Rapidkoi for Android keeps your apps and your pins
 
-**Status:** proposed 2026-12-03. Asked for by the owner (2026-12-03): "Your apps and pins", after PRP-085; All apps' list is PRP-087 ("Next PRP"); pinning is a long-press in the sidebar. Builds on PRP-083 (apps open from their address, the trust actor) and PRP-084 (the data folder).
+**Status:** approved 2026-12-03. Asked for by the owner (2026-12-03): "Your apps and pins", after PRP-085; All apps' list is PRP-087 ("Next PRP"); pinning is a long-press in the sidebar. Builds on PRP-083 (apps open from their address, the trust actor) and PRP-084 (the data folder).
 
 ## OBJECTIVE
 On the phone, the sidebar's pins are yours, not a stand-in. You pin an open app by long-pressing its circle in the sidebar and choosing Pin; you unpin by long-pressing a pin and choosing Unpin. Your pins are there after Rapidkoi restarts, in the order you pinned them.
@@ -20,9 +20,10 @@ The phone writes the desktop's `pins` and `apps` files, in the desktop's format,
   - Only numbers, `bool`, strings and handles cross JNI, so a list goes to Kotlin as JSON, as screens do.
   - On the desktop, the dock's right-click menu says "Pin" and "Unpin" (`ui/sidebar.la`).
 - **Changes:**
-  - `packages/core/src/data/pins.la` (new): `Pin`, `pins_file`, `read_pins`, `MAX_PINS_FILE`, moved from the shell unchanged.
-  - `packages/core/src/data/yourapps.la` (new): `App`, `Apps`, `no_apps`, `opened`, `forgotten`, `listed`, `same`, `apps_file`, `read_apps`, `MAX_APPS_FILE`, moved from the shell unchanged, with `MAX_ADDRESS`, `LAST_SEEN` and `named`, which the shell's `recentfile.la` then imports.
-  - The shell: `pinfiles.la` and `yourappsfile.la` go. `window/yourapps.la` keeps `listable`, `seeded` and `app_of`. Importers move to core's modules. Tests move with the code they test.
+  - `packages/core/src/data/pinsfile.la` (new): `Pin`, `pins_file`, `read_pins`, `MAX_PINS`, `MAX_PINS_FILE`, moved from the shell unchanged. (Not `pins` or `pinned`: the shell has a `window.pins` module and a `pinned` function, E0314.)
+  - `packages/core/src/data/appslist.la` (new): `App`, `Apps`, `no_apps`, `listable`, `opened`, `forgotten`, `listed`, `same`, `apps_file`, `read_apps`, `MAX_APPS_FILE`, moved from the shell unchanged (not `yourapps`: the shell keeps `window.yourapps`, E0314).
+  - `core.data.remembered` takes `MAX_ADDRESS`, `LAST_SEEN` and `named` from the shell's `recentfile.la`, which the shell's files then import.
+  - The shell: `pinfiles.la` and `yourappsfile.la` go. `window/yourapps.la` keeps `seeded` and `app_of`. Importers move to core's modules. Tests move with the code they test: core's `test/pinsfile.la` and `test/appslist.la`.
   - `platforms/android/bridge/src/`: a new `yours.la` (the actor), `lib.la`, `app.la`; tests.
   - `platforms/android/app/`: `ShellState.kt`, `Shell.kt`, `MainActivity.kt`, `Apps.kt`; their tests.
   - CHANGELOG, `platforms/android/README.md`.
@@ -69,7 +70,7 @@ The phone writes the desktop's `pins` and `apps` files, in the desktop's format,
 - **Security:** no host function reaches a guest. The files are read as hostile, by the desktop's readers, unchanged. Kotlin gets names, hosts and colours, never icons, keys or paths.
 
 ## TESTS
-- [ ] Core `test/pins.la` and `test/yourapps.la`: the shell's tests for these files and rules, moved.
+- [ ] Core `test/pinsfile.la` and `test/appslist.la`: the shell's tests for these files and rules, moved.
 - [ ] The shell's remaining tests pass unchanged.
 - [ ] Bridge `test/yours.la`:
   - no files: no pins, no apps;
@@ -78,7 +79,7 @@ The phone writes the desktop's `pins` and `apps` files, in the desktop's format,
   - an opened app is in the apps file with its host and times, and opening it again keeps its first time;
   - a broken pins file is set aside and starts empty;
   - `pins()`'s JSON gives the colour from your apps, or empty.
-- [ ] Kotlin `ShellStateTest`: pins from core replace the state's; a pinned tab is drawn above the line; long-press menus (pin, unpin, none for the empty tab).
+- [ ] Kotlin `ShellStateTest` and `PinsTest` (core's JSON): pins from core replace the state's; a pinned tab is drawn above the line; long-press menus (pin, unpin, none for the empty tab).
 
 ## ACCEPTANCE
 - [ ] `./scripts/check.sh` passes, and the bridge's tests.

@@ -2,11 +2,11 @@
 
 Rapidkoi's shell on Android, in Kotlin with Jetpack Compose: the sidebar,
 the page, the address bar and the menu, as designed on the canvas "Rapidkoi
-for Android" (PRP-079). The shell works on a stand-in state, but for its
-apps: a pin or an address opens its app from its site, fetched and checked
+for Android" (PRP-079). A pin or an address opens its app from its site, fetched and checked
 by core as on the desktop, and runs it in core (PRP-082, PRP-083), its
 data kept in a database per app as on the desktop (PRP-084), its requests
-sent to its servers and the time given as on the desktop (PRP-085). Core
+sent to its servers and the time given as on the desktop (PRP-085). Your
+pins and every app you open are kept as on the desktop (PRP-086). Core
 is linked through `bridge/`, a Lugha package lughac builds for
 32-bit and 64-bit ARM (PRP-080); at start the app logs the contract
 version core speaks, and the start count core keeps in its data folder
@@ -91,4 +91,5 @@ Without the four variables, `bundleRelease` builds an unsigned bundle.
   goes to Kotlin as JSON (`screens.la`). Its asks (`pending.la`) wait for
   rounds Kotlin queues: its data answered through one actor (`data.la`)
   running core's database calls, and its requests' replies, sent by core
-  on Kotlin's threads, outside the app. Its tests: `lughac test bridge/test/`.
+  on Kotlin's threads, outside the app. Your apps and pins are one actor
+  (`yours.la`) writing core's files. Its tests: `lughac test bridge/test/`.

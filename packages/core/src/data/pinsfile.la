@@ -1,24 +1,34 @@
 /**
- * The `pins` file: each pin's name, path, icon and which app at its
- * address it opens. Reading treats the file as hostile and checks every
- * field.
+ * Your pins and their `pins` file, on every platform: each pin's name,
+ * path, icon and which app at its address it opens. Reading treats the
+ * file as hostile and checks every field.
  *
  * Doesn't load, save or set the file aside: that's `data.remembered` and
- * `data.saving`.
+ * `data.store`.
  */
 import cbor { Value };
-import core.data.remembered { Unreadable, file, list, root, icon, entry, text, blob };
-import window.tabs { Pin };
-import core.bundles.rules { check_host };
+import data.remembered { Unreadable, file, list, icon, entry, text, blob };
+
+/** A pinned app. */
+public struct Pin {
+    /** The app's name. */
+    public name: string,
+    /** Its file or address. */
+    public path: string,
+    /** Its icon, if it has one. */
+    public icon: Option<u8[]>,
+    /** Which app at its address, by first key; `None` when it's unsigned or its key wasn't recorded when it was pinned. */
+    public origin: Option<u8[]>,
+} with Eq
 
 /** The most pins the pins file holds. */
-const MAX_PINS: i64 = 256;
+public const MAX_PINS: i64 = 256;
 
 /** The pins file's cap in bytes, large because each pin keeps its icon. */
-const MAX_PINS_FILE: i64 = 32 * 1024 * 1024;
+public const MAX_PINS_FILE: i64 = 32 * 1024 * 1024;
 
 /** Encodes the pins file. */
-fun pins_file(pins: Pin[]): u8[] = file("pins", "pins", Value.Array(pins.map(fun(p: Pin) {
+public fun pins_file(pins: Pin[]): u8[] = file("pins", "pins", Value.Array(pins.map(fun(p: Pin) {
     let mut fields = [entry("name", Value.Text(p.name)), entry("path", Value.Text(p.path))];
     if let .Some(icon) = p.icon {
         fields.push(entry("icon", Value.Bytes(icon)));
@@ -40,7 +50,7 @@ fun pins_file(pins: Pin[]): u8[] = file("pins", "pins", Value.Array(pins.map(fun
  *     has an app key that isn't 32 bytes; `Err(Newer)` when a newer
  *     Rapidkoi wrote it
  */
-fun read_pins(bytes: u8[]): Result<Pin[], Unreadable> {
+public fun read_pins(bytes: u8[]): Result<Pin[], Unreadable> {
     let items = list(bytes, "pins", "pins", 4, 16 * MAX_PINS, MAX_PINS_FILE)?;
     if items.len > MAX_PINS {
         return Err(Unreadable.Broken("it has more than 256 pins"));

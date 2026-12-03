@@ -13,6 +13,7 @@ import std.http { Request as Incoming, Response };
 import bridge.app { App, sent };
 import bridge.data { Data };
 import bridge.trust { Trust };
+import bridge.yours { Yours };
 import support { bundled, serving };
 import testkit { TestFs, counting, guest_of, counter_tree, result_of, kv, t };
 import std.task { sleep };
@@ -21,6 +22,7 @@ import std.task { sleep };
 struct Library {
     keys: Trust,
     stored: Data,
+    mine: Yours,
 }
 
 fun library(dir: Dir, root: Scope): Library {
@@ -28,6 +30,7 @@ fun library(dir: Dir, root: Scope): Library {
     Library {
         keys: root.spawn(Trust.start(TestFs { root: dir }, folder)),
         stored: root.spawn(Data.start(TestFs { root: dir }, folder)),
+        mine: root.spawn(Yours.start(TestFs { root: dir }, folder)),
     }
 }
 
@@ -42,15 +45,18 @@ fun running_at(
 ): App = root.spawn(App.start(
     l.keys,
     l.stored,
+    l.mine,
     TestFs { root: dir },
     reaching(net, clock),
     dir.path().unwrap(),
     at,
+    clock.now_ms(),
 ));
 
 fun stopped(l: Library) {
     l.keys.stop();
     l.stored.stop();
+    l.mine.stop();
 }
 
 /** An `sql` ask for `text`. */
@@ -261,5 +267,42 @@ fun a_reply_after_the_app_closed_is_dropped(dir: Dir, root: Scope, net: Net, clo
         running.stop();
     };
     r.unwrap();
+    stopped(l);
+}
+
+@test
+fun an_app_that_opens_is_kept_and_can_be_pinned(dir: Dir, root: Scope, net: Net, clock: Clock) {
+    let l = library(dir, root);
+    let r = scope s {
+        let server = s.spawn(serving(net, 18803, 200, bundled(counting(), 11)));
+        sleep(100);
+        let at = "rapidkoi://localhost:18803";
+        let running = running_at(dir, root, l, net, clock, at);
+        assert(running.screen(0).contains("Count: 0"));
+        let apps = l.mine.apps().items;
+        assert_eq(apps.len, 1);
+        assert_eq((apps[0].path, apps[0].first), (at, clock.now_ms()));
+        let pin = running.pin().expect("it opened");
+        assert_eq(pin.path, at);
+        l.mine.pin(pin);
+        let pinned = l.mine.pins_json();
+        assert(pinned.contains("\"name\":\"Counting\""));
+        assert(pinned.contains("\"host\":\"localhost:18803\""));
+        assert(pinned.contains("\"colour\":\"\""));
+        running.close();
+        running.stop();
+        server.cancel("done");
+    };
+    r.unwrap();
+    stopped(l);
+}
+
+@test
+fun an_app_that_didnt_open_isnt_kept_or_pinned(dir: Dir, root: Scope, net: Net, clock: Clock) {
+    let l = library(dir, root);
+    let running = running_at(dir, root, l, net, clock, "rapidkoi://localhost:18804");
+    assert_eq(running.pin(), None);
+    assert_eq(l.mine.apps().items.len, 0);
+    running.stop();
     stopped(l);
 }

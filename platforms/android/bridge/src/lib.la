@@ -21,6 +21,7 @@ import core.net.dialing { reaching };
 import app { App, sent };
 import data { Data };
 import trust { Trust };
+import yours { Yours };
 
 /** The file holding how many times the app has started. */
 const STARTS: string = "starts";
@@ -69,24 +70,58 @@ extern fun open_data(s: Scope, fs: Fs, folder: string): Held<Data> = Held.new(
 );
 
 /**
+ * Starts your apps and your pins, read from the data folder at `folder`,
+ * absolute, in the scope `s` Kotlin opened for them: once, at start. Every
+ * app that opens is recorded in them.
+ */
+extern fun open_yours(s: Scope, fs: Fs, folder: string): Held<Yours> = Held.new(
+    s.spawn(Yours.start(fs, folder)),
+);
+
+/** Your pins as JSON, in order: `[{"name", "host", "colour"}]`, the colour `#rrggbb` or empty. */
+extern fun pins(y: Held<Yours>): string = y.value().pins_json();
+
+/** Pins the app running in `a`, last; nothing changes when it's pinned already, didn't open, or 256 apps are pinned. */
+extern fun pin(y: Held<Yours>, a: Held<App>) {
+    if let .Some(p) = a.value().pin() {
+        y.value().pin(p);
+    }
+}
+
+/** Unpins the app at `host`. */
+extern fun unpin(y: Held<Yours>, host: string) {
+    y.value().unpin(host);
+}
+
+/**
  * Opens the app at `address` (`rapidkoi://host`) in the scope `s` Kotlin
  * opened for its tab, and starts it in an actor that keeps it running
  * between calls: fetched and checked by core, its copy kept in the data
- * folder `folder`, its data through `stored`. Blocks until it's open or
- * has stopped. Kotlin calls `close_app`, releases the handle and closes
+ * folder `folder`, its data through `stored`, and recorded in `mine`.
+ * Blocks until it's open or has stopped. Kotlin calls `close_app`, releases the handle and closes
  * the scope when the tab closes.
  */
 extern fun open_app(
     s: Scope,
     keys: Held<Trust>,
     stored: Held<Data>,
+    mine: Held<Yours>,
     fs: Fs,
     net: Net,
     clock: Clock,
     folder: string,
     address: string,
 ): Held<App> = Held.new(
-    s.spawn(App.start(keys.value(), stored.value(), fs, reaching(net, clock), folder, address)),
+    s.spawn(App.start(
+        keys.value(),
+        stored.value(),
+        mine.value(),
+        fs,
+        reaching(net, clock),
+        folder,
+        address,
+        clock.now_ms(),
+    )),
 );
 
 /** Whether answers to the app's asks wait for a round (`answer`). */

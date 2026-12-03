@@ -1,0 +1,107 @@
+// Your apps and pins on Android: kept by one actor, written to the data
+// folder's apps and pins files, and read back by the next start. Writes
+// only in the test's own folder.
+import core.data.appslist { App };
+import core.data.pinsfile { Pin };
+import core.data.remembered { Face };
+import bridge.yours { Yours };
+import testkit { TestFs };
+
+fun started(dir: Dir, root: Scope): Yours {
+    let folder = dir.path().unwrap();
+    root.spawn(Yours.start(TestFs { root: dir }, folder))
+}
+
+fun app(host: string, colour: Option<string>, at: i64): App = App {
+    path: "rapidkoi://{host}",
+    origin: Some([7; 32]),
+    host: Some(host),
+    face: Face { path: "rapidkoi://{host}", name: "Notes", icon: None, colour: colour },
+    first: at,
+    last: at,
+};
+
+fun pin(host: string): Pin = Pin {
+    name: "Notes",
+    path: "rapidkoi://{host}",
+    icon: None,
+    origin: Some([7; 32]),
+};
+
+@test
+fun with_no_files_there_are_no_pins_and_no_apps(dir: Dir, root: Scope) {
+    let mine = started(dir, root);
+    assert_eq(mine.pins_json(), "[]");
+    assert_eq(mine.apps().items.len, 0);
+    mine.stop();
+}
+
+@test
+fun a_pin_is_written_and_read_back_by_the_next_start(dir: Dir, root: Scope) {
+    let first = started(dir, root);
+    first.pin(pin("notes.dafifi.net"));
+    first.pin(pin("counter.dafifi.net"));
+    // A call that answers waits for the pins before it: then they're written.
+    first.pins_json();
+    first.stop();
+    assert(dir.is_file("pins"));
+    let again = started(dir, root);
+    // In the order they were pinned.
+    let parts = again.pins_json().split("dafifi.net");
+    assert_eq(parts.len, 3);
+    assert(parts[0].ends_with("notes."));
+    assert(parts[1].ends_with("counter."));
+    again.stop();
+}
+
+@test
+fun pinning_twice_keeps_one_and_unpin_removes_it(dir: Dir, root: Scope) {
+    let mine = started(dir, root);
+    mine.pin(pin("notes.dafifi.net"));
+    mine.pin(pin("notes.dafifi.net"));
+    assert_eq(mine.pins_json().split("notes.dafifi.net").len, 2);
+    mine.unpin("notes.dafifi.net");
+    assert_eq(mine.pins_json(), "[]");
+    // Unpinning what isn't pinned changes nothing.
+    mine.unpin("counter.dafifi.net");
+    mine.stop();
+}
+
+@test
+fun an_opened_app_is_kept_with_its_first_time(dir: Dir, root: Scope) {
+    let first = started(dir, root);
+    first.opened(app("notes.dafifi.net", None, 1000));
+    first.opened(app("notes.dafifi.net", None, 5000));
+    first.apps();
+    first.stop();
+    assert(dir.is_file("apps"));
+    let again = started(dir, root);
+    let apps = again.apps().items;
+    assert_eq(apps.len, 1);
+    assert_eq((apps[0].first, apps[0].last, apps[0].host), (1000, 5000, Some("notes.dafifi.net")));
+    again.stop();
+}
+
+@test
+fun a_pins_colour_comes_from_your_apps(dir: Dir, root: Scope) {
+    let mine = started(dir, root);
+    mine.pin(pin("notes.dafifi.net"));
+    assert(mine.pins_json().contains("\"colour\":\"\""));
+    mine.opened(app("notes.dafifi.net", Some("#14b8a6"), 1000));
+    assert(mine.pins_json().contains("\"colour\":\"#14b8a6\""));
+    mine.stop();
+}
+
+@test
+fun a_broken_pins_file_is_set_aside_and_starts_empty(dir: Dir, root: Scope) {
+    dir.write_bytes("pins", [1, 2, 3]).unwrap();
+    let mine = started(dir, root);
+    assert_eq(mine.pins_json(), "[]");
+    // It was set aside, so a new pin is written.
+    mine.pin(pin("notes.dafifi.net"));
+    mine.pins_json();
+    mine.stop();
+    let again = started(dir, root);
+    assert(again.pins_json().contains("notes.dafifi.net"));
+    again.stop();
+}

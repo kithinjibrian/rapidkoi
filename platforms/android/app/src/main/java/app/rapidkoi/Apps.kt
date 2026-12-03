@@ -10,6 +10,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.channels.Channel
+import org.json.JSONArray
 import org.json.JSONException
 
 /**
@@ -28,6 +29,10 @@ import org.json.JSONException
  * slow server never holds up a tab; each reply queues a round. A tab
  * coming to the front hears what its app's other tabs changed.
  *
+ * Your pins and your apps are core's (PRP-086): every app that opens is
+ * kept, and the pins arrive in [shown] as a [Msg.Pinned] at start and after
+ * each pin or unpin.
+ *
  * It outlives the activity, so a rotation keeps the apps running; a new
  * process opens them again.
  */
@@ -35,20 +40,23 @@ class Apps(application: Application) : AndroidViewModel(application) {
     /** The screens the apps gave, for the shell's `update`, in order. */
     val shown = Channel<Msg>(Channel.UNLIMITED)
 
-    /** Core's data folder, where it keeps the trusted keys, the apps' copies and their data. */
+    /** Core's data folder, where it keeps the trusted keys, your apps and pins, the apps' copies and their data. */
     private val folder = File(application.filesDir, "rapidkoi").absolutePath
 
     /**
-     * The trusted keys and the apps' data: one actor each, in a scope of
-     * their own, opened by the first load.
+     * The trusted keys, the apps' data, and your apps and pins: one actor
+     * each, in a scope of their own, opened by the first use.
      */
-    private class Keys(val scope: Long, val held: Long, val data: Long)
+    private class Keys(val scope: Long, val held: Long, val data: Long, val yours: Long)
 
     private val opening = lazy {
         val scope = Core.openScope()
-        Keys(scope, Core.openTrust(scope, folder), Core.openData(scope, folder))
+        Keys(scope, Core.openTrust(scope, folder), Core.openData(scope, folder), Core.openYours(scope, folder))
     }
     private val keys: Keys by opening
+
+    /** Where your pins are read and changed, off the screen's thread, in order. */
+    private val library: ExecutorService = Executors.newSingleThreadExecutor()
 
     /** Where apps' requests are sent: each waits on its server, up to 30 seconds. */
     private val requests: ExecutorService = Executors.newCachedThreadPool()
@@ -91,6 +99,42 @@ class Apps(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Sends your pins, as core keeps them, as a [Msg.Pinned]: at start, and when the activity is remade. */
+    fun pins() = onLibrary { sendPins() }
+
+    /** Pins tab `tab`'s app, once it has opened; the pins follow. */
+    fun pin(tab: Int) = tabs[tab]?.pin()
+
+    /** Unpins the app at `host`; the pins follow. */
+    fun unpin(host: String) = onLibrary {
+        Core.unpin(keys.yours, host)
+        sendPins()
+    }
+
+    /** Runs `step` on [library]; a panic, or a library that didn't load, is logged and the pins stay as they were. */
+    private fun onLibrary(step: () -> Unit) {
+        try {
+            library.execute {
+                try {
+                    step()
+                } catch (e: Core.Panic) {
+                    Log.e("Rapidkoi", "your pins", e)
+                } catch (e: LinkageError) {
+                    Log.e("Rapidkoi", "your pins", e)
+                } catch (e: JSONException) {
+                    Log.e("Rapidkoi", "your pins", e)
+                }
+            }
+        } catch (e: RejectedExecutionException) {
+            Log.i("Rapidkoi", "Rapidkoi closed before your pins changed")
+        }
+    }
+
+    /** Reads your pins from core and sends them. Any thread. */
+    private fun sendPins() {
+        shown.trySend(Msg.Pinned(parsePins(Core.pins(keys.yours))))
+    }
+
     /** The box `id` on tab `tab`'s screen was pressed. */
     fun press(tab: Int, id: Int) = tabs[tab]?.call { Core.press(it, id.toLong()) }
 
@@ -103,13 +147,16 @@ class Apps(application: Application) : AndroidViewModel(application) {
         ending.forEach { it.stop() }
         // Requests out finish; their replies find their apps gone.
         requests.shutdown()
+        library.shutdown()
         if (!opening.isInitialized()) return
         // The keys go last, once every tab's app has stopped using them.
         Thread {
             ending.forEach { it.worker.awaitTermination(10, TimeUnit.SECONDS) }
+            library.awaitTermination(10, TimeUnit.SECONDS)
             try {
                 Core.releaseHeld(keys.held)
                 Core.releaseHeld(keys.data)
+                Core.releaseHeld(keys.yours)
                 Core.closeScope(keys.scope)?.let { Log.e("Rapidkoi", "the keys' scope: $it") }
             } catch (e: Throwable) {
                 Log.e("Rapidkoi", "the keys didn't close", e)
@@ -185,6 +232,23 @@ class Apps(application: Application) : AndroidViewModel(application) {
             }
         }
 
+        /**
+         * Pins the app, after what's queued, on its own thread, since its
+         * handle is that thread's; then sends the pins. An app that hasn't
+         * opened, or failed, isn't pinned.
+         */
+        fun pin() = worker.execute {
+            if (failed || app == 0L) return@execute
+            try {
+                Core.pin(keys.yours, app)
+                sendPins()
+            } catch (e: Core.Panic) {
+                Log.e("Rapidkoi", "$host wasn't pinned", e)
+            } catch (e: JSONException) {
+                Log.e("Rapidkoi", "$host wasn't pinned", e)
+            }
+        }
+
         /** Ends the app and its scope, after what's queued; then its thread. */
         fun stop() {
             worker.execute { end() }
@@ -195,7 +259,7 @@ class Apps(application: Application) : AndroidViewModel(application) {
         private fun open() {
             val s = Core.openScope()
             app = try {
-                Core.openApp(s, keys.held, keys.data, folder, "rapidkoi://$host")
+                Core.openApp(s, keys.held, keys.data, keys.yours, folder, "rapidkoi://$host")
             } catch (e: Core.Panic) {
                 Core.closeScope(s)
                 throw e
@@ -225,3 +289,19 @@ class Apps(application: Application) : AndroidViewModel(application) {
         }
     }
 }
+
+/**
+ * Your pins from core's JSON, `[{"name", "host", "colour"}]`: the colour
+ * `#rrggbb` made opaque ARGB, or null when it's empty or isn't one.
+ */
+fun parsePins(json: String): List<Pin> {
+    val a = JSONArray(json)
+    return (0 until a.length()).map { i ->
+        val p = a.getJSONObject(i)
+        Pin(p.getString("name"), p.getString("host"), pinColour(p.getString("colour")))
+    }
+}
+
+/** `#rrggbb` as opaque ARGB; null for anything else. */
+fun pinColour(hex: String): Long? =
+    if (Regex("#[0-9a-fA-F]{6}").matches(hex)) 0xFF000000L or hex.substring(1).toLong(16) else null
