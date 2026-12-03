@@ -5,7 +5,9 @@ the page, the address bar and the menu, as designed on the canvas "Rapidkoi
 for Android" (PRP-079). The shell works on a stand-in state, but for its
 apps: a pin or an address opens its app from its site, fetched and checked
 by core as on the desktop, and runs it in core (PRP-082, PRP-083), its
-data kept in a database per app as on the desktop (PRP-084). Core is linked through `bridge/`, a Lugha package lughac builds for
+data kept in a database per app as on the desktop (PRP-084), its requests
+sent to its servers and the time given as on the desktop (PRP-085). Core
+is linked through `bridge/`, a Lugha package lughac builds for
 32-bit and 64-bit ARM (PRP-080); at start the app logs the contract
 version core speaks, and the start count core keeps in its data folder
 inside the app's storage (PRP-081): `adb logcat -s Rapidkoi`.
@@ -86,6 +88,7 @@ Without the four variables, `bundleRelease` builds an unsigned bundle.
   from Kotlin as `app.rapidkoi.core.Core`. An app opens from its address
   (`opening.la`), checked against the keys one actor trusts (`trust.la`),
   and runs as an actor (`app.la`) holding its page (`page.la`); its screen
-  goes to Kotlin as JSON (`screens.la`). Its asks for its data wait for
-  rounds Kotlin queues, answered through one actor (`data.la`) running
-  core's database calls. Its tests: `lughac test bridge/test/`.
+  goes to Kotlin as JSON (`screens.la`). Its asks (`pending.la`) wait for
+  rounds Kotlin queues: its data answered through one actor (`data.la`)
+  running core's database calls, and its requests' replies, sent by core
+  on Kotlin's threads, outside the app. Its tests: `lughac test bridge/test/`.

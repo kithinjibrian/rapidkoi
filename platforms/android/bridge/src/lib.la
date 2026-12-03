@@ -18,7 +18,7 @@ import core.data.store {
 };
 import core.guest.limits { CONTRACT_VERSION };
 import core.net.dialing { reaching };
-import app { App };
+import app { App, sent };
 import data { Data };
 import trust { Trust };
 
@@ -89,16 +89,37 @@ extern fun open_app(
     s.spawn(App.start(keys.value(), stored.value(), fs, reaching(net, clock), folder, address)),
 );
 
-/** Whether the app's asks for its data wait for a round (`answer`). */
+/** Whether answers to the app's asks wait for a round (`answer`). */
 extern fun waiting(a: Held<App>): bool = a.value().waiting();
 
 /**
- * Runs one round of the app's asks for its data, giving it each answer;
- * asks those answers make wait for the next round.
+ * Runs one round of answers to the app's asks, its times read from
+ * `clock`; asks those answers make wait for the next round.
  *
- * @returns whether asks wait for another round
+ * @returns whether answers wait for another round
  */
-extern fun answer(a: Held<App>): bool = a.value().answer();
+extern fun answer(clock: Clock, a: Held<App>): bool = a.value().answer(clock.now_ms());
+
+/** How many of the app's requests wait to be sent (`fetch`). */
+extern fun sending(a: Held<App>): i64 = a.value().sending();
+
+/**
+ * Sends the app's next request waiting to be sent, if any, on the calling
+ * thread, and hands its reply to the app for its next round. It blocks, up
+ * to 30 seconds: Kotlin calls it on a thread of its own, never the tab's.
+ *
+ * @returns whether a request was sent
+ */
+extern fun fetch(net: Net, clock: Clock, a: Held<App>): bool {
+    let running = a.value();
+    match running.take() {
+        .Some(o) => {
+            running.arrived(o.msg, sent(o, reaching(net, clock)));
+            true
+        }
+        .None => false,
+    }
+}
 
 /** The app's tab came to the front: it hears which tables its other tabs changed. */
 extern fun resume(a: Held<App>) {

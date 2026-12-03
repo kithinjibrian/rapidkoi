@@ -1,0 +1,82 @@
+// What an app on Android waits on: data calls and requests share the
+// desktop's limit, a request is checked when asked for, and the time is
+// read in the round.
+import cbor { Value };
+import core.guest.contract { reply };
+import core.guest.effectkinds { Effect, Query };
+import core.guest.limits { MAX_ROWS };
+import core.net.network { Reply, Request };
+import core.net.requests { allowed_for };
+import bridge.pending { Asks, Rules, Waiting, kept, no_asks, ready };
+import testkit { t };
+
+fun rules(data: bool): Rules = Rules {
+    allowed: allowed_for(None, "rapidkoi://localhost:8000", [], []),
+    name: "Notes",
+    data: data,
+};
+
+fun sql(): Effect = Effect.Sql(t("m"), Query { sql: "SELECT 1", params: [], max_rows: MAX_ROWS });
+
+fun get(url: string): Effect = Effect.Fetch(
+    t("m"),
+    Request { method: "GET", url: url, headers: [], body: [] },
+    None,
+);
+
+/** The sentences of the refusals waiting, in order. */
+fun refused(a: Asks): string[] {
+    let mut out: string[] = [];
+    for (_, w) of a.queue {
+        if let .Ready(v) = w {
+            if let .Some(.Text(why)) = v.get("error") {
+                out.push(why);
+            }
+        }
+    }
+    out
+}
+
+@test
+fun calls_and_requests_share_the_limit() {
+    let own = "http://localhost:8000/echo";
+    let a = kept(no_asks(), [sql(), sql(), sql(), get(own), get(own)], rules(true));
+    assert_eq(a.unsent.len, 1);
+    assert_eq(refused(a), ["Too many requests at once; try again"]);
+    // Requests out count too, and a data call past the limit has its own sentence.
+    let busy = Asks { out: 4, ..no_asks() };
+    assert_eq(refused(kept(busy, [get(own), sql()], rules(true))), [
+        "Too many requests at once; try again",
+        "This app asked for too much at once",
+    ]);
+}
+
+@test
+fun a_request_that_may_not_go_is_refused_and_never_waits_to_be_sent() {
+    let a = kept(no_asks(), [get("https://api.acme.com/")], rules(true));
+    assert_eq(a.unsent.len, 0);
+    assert_eq(refused(a), ["api.acme.com isn't one of Notes's servers"]);
+    // A blob body needs the app's data.
+    let blob = Effect.Fetch(
+        t("m"),
+        Request { method: "PUT", url: "http://localhost:8000/up", headers: [], body: [] },
+        Some("note-1"),
+    );
+    assert_eq(refused(kept(no_asks(), [blob], rules(false))), ["This app keeps no files here"]);
+    assert_eq(kept(no_asks(), [blob], rules(true)).unsent.len, 1);
+}
+
+@test
+fun the_time_is_read_in_the_round_to_the_second() {
+    let a = kept(no_asks(), [Effect.Now(t("m"))], rules(false));
+    assert_eq(a.queue.len, 1);
+    assert_eq(ready(a.queue[0].1, 1_234_567) == Some(Value.int(1_234_000)), true);
+    let failed = reply(Reply.Failed("x"));
+    assert_eq(ready(Waiting.Ready(failed), 0) == Some(failed), true);
+}
+
+@test
+fun asks_android_doesnt_answer_are_dropped() {
+    let a = kept(no_asks(), [Effect.Pins(t("m")), Effect.Preferences(t("m"))], rules(true));
+    assert_eq((a.queue.len, a.unsent.len), (0, 0));
+}

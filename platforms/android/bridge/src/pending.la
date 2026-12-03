@@ -1,0 +1,133 @@
+/**
+ * What an app on Android asked for and is waiting on (PRP-084, PRP-085):
+ * its answers waiting for the next round, in the order asked, and its
+ * requests waiting to be sent or out. Its data calls and requests together
+ * are at most `MAX_IN_FLIGHT`, as on the desktop; one past that is refused
+ * with the desktop's sentence. A request is checked when it's asked for,
+ * so one that may not go is refused before anything is sent.
+ */
+import cbor { Value };
+import core.data.databases { Call };
+import core.guest.effectkinds { Effect };
+import core.guest.limits { MAX_IN_FLIGHT };
+import core.guest.contract { reply };
+import core.net.network { Allowed, NetworkError, Reply, Request, check_request, reason };
+
+/** An answer waiting for the next round. */
+enum Waiting {
+    /** A data call to run. */
+    Ask(Call),
+    /** The time, read in the round. */
+    Now,
+    /** An answer ready to give: a refusal, or a request's reply. */
+    Ready(Value),
+}
+
+/** A checked request waiting to be sent, with its `msg` and a blob's key for its body. */
+struct Unsent {
+    msg: Value,
+    request: Request,
+    blob: Option<string>,
+}
+
+/** An app's asks. */
+struct Asks {
+    /** Answers waiting for the next round, with their `msg`, in the order asked. */
+    queue: (Value, Waiting)[],
+    /** Requests waiting to be sent, in the order asked. */
+    unsent: Unsent[],
+    /** Requests sent and not yet answered. */
+    out: i64,
+}
+
+/** What an app may do: where its requests may go, its name for sentences, whether it keeps data. */
+struct Rules {
+    allowed: Allowed,
+    name: string,
+    data: bool,
+}
+
+/** No asks. */
+fun no_asks(): Asks = Asks { queue: [], unsent: [], out: 0 };
+
+/** Its data calls and requests not yet answered. */
+fun in_flight(a: Asks): i64 = a.queue.filter(fun(w: (Value, Waiting)) = match w.1 {
+    .Ask(_) => true,
+    _ => false,
+}).len + a.unsent.len + a.out;
+
+/**
+ * `a` with what `asks` asks for: data calls and `now` waiting for the
+ * round, requests checked and waiting to be sent, and refusals waiting to
+ * be given. Other asks are dropped: Android answers none of them yet.
+ */
+fun kept(a: Asks, asks: Effect[], r: Rules): Asks {
+    let mut out = a;
+    for e of asks {
+        out = match e {
+            .Sql(msg, q) => called(out, msg, Call.Read(q)),
+            .SqlBatch(msg, steps) => called(out, msg, Call.Write(steps)),
+            .BlobGet(msg, b) => called(out, msg, Call.BlobGet(b)),
+            .BlobList(msg, prefix) => called(out, msg, Call.BlobList(prefix)),
+            .Now(msg) => waiting_now(out, msg),
+            .Fetch(msg, req, blob) => fetched(out, msg, req, blob, r),
+            _ => out,
+        };
+    }
+    out
+}
+
+/** `a` with the time waiting for the round. */
+fun waiting_now(a: Asks, msg: Value): Asks {
+    let mut out = a;
+    out.queue.push((msg, Waiting.Now));
+    out
+}
+
+/** `a` with a data call waiting, or refused past the limit. */
+fun called(a: Asks, msg: Value, c: Call): Asks {
+    let mut out = a;
+    let w = if in_flight(a) < MAX_IN_FLIGHT {
+        Waiting.Ask(c)
+    } else {
+        refusal("This app asked for too much at once")
+    };
+    out.queue.push((msg, w));
+    out
+}
+
+/** `a` with a request checked and waiting to be sent, or its refusal waiting to be given. */
+fun fetched(a: Asks, msg: Value, req: Request, blob: Option<string>, r: Rules): Asks {
+    let mut out = a;
+    let checked = match check_request(req, r.allowed) {
+        .Ok(c) => c,
+        .Err(e) => {
+            out.queue.push((msg, refusal(reason(e, r.name))));
+            return out;
+        }
+    };
+    if in_flight(a) >= MAX_IN_FLIGHT {
+        out.queue.push((msg, refusal(reason(NetworkError.TooMany, r.name))));
+    } else if blob.is_some() && !r.data {
+        out.queue.push((msg, refusal("This app keeps no files here")));
+    } else {
+        out.unsent.push(Unsent { msg: msg, request: checked, blob: blob });
+    }
+    out
+}
+
+/** A refusal's answer, as the desktop gives it. */
+fun refusal(why: string): Waiting = Waiting.Ready(reply(Reply.Failed(why)));
+
+/**
+ * The answer `w` gives in a round at `now`, in milliseconds: the time
+ * rounded down to the second (UTC, as on the desktop, so it says nothing
+ * about where the person is), or the answer ready.
+ *
+ * @returns the answer; `None` for a data call, which `Data` answers
+ */
+fun ready(w: Waiting, now: i64): Option<Value> = match w {
+    .Now => Some(Value.int(now / 1000 * 1000)),
+    .Ready(v) => Some(v),
+    .Ask(_) => None,
+};

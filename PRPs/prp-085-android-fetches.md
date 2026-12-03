@@ -18,7 +18,7 @@ What an app may reach, and what a request may carry, are checked exactly as on t
 - **Changes:**
   - `packages/core/src/net/requests.la` (new): the generic part of the shell's `requests.la`. Its test moves to `packages/core/test/requests.la` where it needs no window.
   - `packages/shell/src/net/requests.la` becomes `net/fetches.la` (a module can't share its last name with core's it imports, E0314): it keeps `allowed`'s reading of the model, `ask` and `arrive`, and imports the rest. Its test becomes `test/fetches.la`.
-  - `platforms/android/bridge/src/`: `app.la`, `lib.la`, a new `fetches.la` if `app.la` would pass 500 lines; tests.
+  - `platforms/android/bridge/src/`: `app.la`, `lib.la`, and a new `pending.la` (what an app waits on, split from `app.la`; `asks` is a local's name there, E0311); tests.
   - `platforms/android/app/`: `Apps.kt`.
   - CHANGELOG, `platforms/android/README.md`.
 - **Decisions:** DECISION-112 and DECISION-113 (an app is an actor in a scope per tab); PRP-084's rounds. No open decision applies.
