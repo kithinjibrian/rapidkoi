@@ -9,42 +9,26 @@
  * files no key names are swept. `call` and `size_of` touch the disk, so
  * they run in a task.
  *
- * Doesn't decide when calls run or whom to tell about a change: that's
- * `data.queries`. Blob files and their table are `data.blobs` and
- * `data.blobmap`.
+ * Doesn't decide when calls run or whom to tell about a change: each
+ * platform does (the desktop's `data.queries`, Android's bridge). Blob
+ * files and their table are `data.blobs` and `data.blobmap`; a call's blob
+ * checks and answers are `data.blobcalls`.
  */
 import sqlite { Database, Guard, Kind, SqliteError, Changed };
 import cbor { Value, Entry };
 import std.crypto { sha256 };
-import core.data.store { Store };
-import core.data.blobs {
-    BlobError,
-    blob_sentence,
-    folder_for,
-    moved_in,
-    place,
-    piece,
-    sweep,
-    remove_all,
-};
-import core.data.blobmap;
-import core.guest.effectkinds { Query, BatchStep, BlobRead };
-import core.guest.limits {
-    DATABASE_BYTES,
-    QUERY_MS,
-    MAX_SQL,
-    MAX_SQL_VALUE,
-    MAX_ANSWER,
-    MAX_BLOB,
-    BLOBS_BYTES,
-    MAX_BLOBS,
-};
-import core.trust.keys { hex };
-import window.tabs { AppPage };
-import core.net.address { parse };
+import data.store { Store };
+import data.blobs { blob_sentence, folder_for, moved_in, place, sweep, remove_all };
+import data.blobmap;
+import data.blobcalls { checked, got, listed };
+import guest.effectkinds { Query, BatchStep, BlobRead };
+import guest.limits { DATABASE_BYTES, QUERY_MS, MAX_SQL, MAX_SQL_VALUE, MAX_ANSWER };
+import trust.keys { hex };
+import trust.verify { Trust };
+import net.address { parse };
 
 /** One call an app asked for: one statement, several steps as one transaction, or a blob read or listed. */
-enum Call {
+public enum Call {
     Read(Query),
     Write(BatchStep[]),
     BlobGet(BlobRead),
@@ -53,7 +37,7 @@ enum Call {
 }
 
 /** What a call came to: the app's answer and the tables it changed, or why not. */
-enum Queried {
+public enum Queried {
     /** `{columns, rows, cut}` for a read, `{changes, last_rowid}` for a write; the tables changed, `rapidkoi_blobs` among them when blobs did. */
     Answer(Value, string[]),
     /** The sentence the app gets. */
@@ -61,13 +45,15 @@ enum Queried {
 } with Eq
 
 /**
- * Returns an app's database's name: its file is `databases/<name>.db` in
- * the data folder, the name a SHA-256 of its host and origin key when
- * signed, else of its local server's host and port or its file's path.
- * Rapidkoi's built-in apps keep none.
+ * Returns the name of the database of the app signed with `trust`, or
+ * else at `path`: its file is `databases/<name>.db` in the data folder,
+ * the name a SHA-256 of its host and origin key when signed, else of its
+ * local server's host and port or its file's path. Every platform names
+ * it so, so an app's data is the same app's on each. Rapidkoi's built-in
+ * apps keep none.
  */
-fun name_for(p: AppPage): Option<string> {
-    let name: u8[] = match p.trust {
+public fun name_of(trust: Option<Trust>, path: string): Option<string> {
+    let name: u8[] = match trust {
         .Some(t) => {
             let mut b = "signed\n{t.host}\n".to_bytes();
             for x of t.origin {
@@ -76,32 +62,23 @@ fun name_for(p: AppPage): Option<string> {
             b
         }
         .None => {
-            if p.path.starts_with("builtin:") {
+            if path.starts_with("builtin:") {
                 return None;
             }
             // A development server is one app however its address is
             // written, so it's named by host and port: typing the address
             // another way finds the same data.
-            match parse(p.path) {
+            match parse(path) {
                 .Ok(a) => "local\n{a.host}:{a.port}".to_bytes(),
-                .Err(_) => "file\n{p.path}".to_bytes(),
+                .Err(_) => "file\n{path}".to_bytes(),
             }
         }
     };
     Some(hex(sha256(name)))
 }
 
-/** An app's database's name, when there's a data folder to keep it in. */
-fun name_in(s: Option<Store>, p: AppPage): Option<string> = s.and_then(fun(_: Store) = name_for(p));
-
-/** The data folder and an app's database's name in it, when it keeps one there. */
-fun db_in(s: Option<Store>, p: AppPage): Option<(Store, string)> = match s {
-    .Some(st) => name_for(p).map(fun(n: string) = (st, n)),
-    .None => None,
-};
-
 /** The database file of the app named `name`, in the data folder. */
-fun file_of(name: string): string = "databases/{name}.db";
+public fun file_of(name: string): string = "databases/{name}.db";
 
 /**
  * Runs one call against the database named `name` in `s`'s data folder,
@@ -111,7 +88,7 @@ fun file_of(name: string): string = "databases/{name}.db";
  * @returns the answer and the tables changed, or the sentence the app gets
  *     for why not
  */
-fun call(fs: Fs, s: Store, name: string, c: Call): Queried {
+public fun call(fs: Fs, s: Store, name: string, c: Call): Queried {
     if let .Err(e) = s.dir.make_dirs("databases") {
         return Queried.Failed("Rapidkoi couldn't make a place for this app's data: {e}");
     }
@@ -179,7 +156,7 @@ fun call(fs: Fs, s: Store, name: string, c: Call): Queried {
  * Returns how big the database named `name` and its blobs are, in bytes: 0
  * when it has none. Reads the file: run it in a task.
  */
-fun size_of(fs: Fs, s: Store, name: string): i64 {
+public fun size_of(fs: Fs, s: Store, name: string): i64 {
     if !s.dir.exists(file_of(name)) {
         return 0;
     }
@@ -203,7 +180,7 @@ fun size_of(fs: Fs, s: Store, name: string): i64 {
  *
  * @returns `Err` with the sentence to show when a file couldn't be removed
  */
-fun clear(s: Store, name: string): Result<(), string> {
+public fun clear(s: Store, name: string): Result<(), string> {
     let path = file_of(name);
     for f of [path, "{path}-journal", "{path}-wal", "{path}-shm"] {
         if s.dir.exists(f) {
@@ -335,121 +312,6 @@ fun write(
             tables,
         ),
     )
-}
-
-/**
- * Checks a batch's blobs against the limits as they'd stand after it, and
- * that each owner table can own blobs. `kept` says whether the blobs table
- * exists.
- */
-fun checked(db: Database, kept: bool, steps: BatchStep[]): Result<(), BlobError> {
-    let (start_count, start_bytes) = if kept { blobmap.totals(db)? } else { (0, 0) };
-    let mut count = start_count;
-    let mut bytes = start_bytes;
-    // Each key's size as the batch leaves it, so a key set twice counts once.
-    let mut sizes: Map<string, i64> = Map {};
-    for s of steps {
-        match s {
-            .BlobSet(key, b, owner) => {
-                if b.len > MAX_BLOB {
-                    return Err(BlobError.TooBig);
-                }
-                if let .Some(o) = owner {
-                    blobmap.owner_column(db, o.table)?;
-                }
-                let before = size_now(db, kept, sizes, key)?;
-                match before {
-                    .Some(n) => {
-                        bytes -= n;
-                    }
-                    .None => {
-                        count += 1;
-                    }
-                }
-                bytes += b.len;
-                sizes[key] = b.len;
-            }
-            .BlobDelete(key) => {
-                if let .Some(n) = size_now(db, kept, sizes, key)? {
-                    count -= 1;
-                    bytes -= n;
-                }
-                sizes[key] = -1;
-            }
-            // Only a blob that's there, stored or set earlier in this batch,
-            // can be given an owner.
-            .BlobOwn(key, o) => {
-                if size_now(db, kept, sizes, key)?.is_none() {
-                    return Err(BlobError.NoSuchKey);
-                }
-                blobmap.owner_column(db, o.table)?;
-            }
-            .Statement(_) => {}
-        }
-    }
-    if count > MAX_BLOBS {
-        return Err(BlobError.TooMany);
-    }
-    if bytes > BLOBS_BYTES {
-        return Err(BlobError.Full);
-    }
-    Ok(())
-}
-
-/** A key's size before this step: from earlier in the batch, where -1 means deleted, else as stored. */
-fun size_now(
-    db: Database,
-    kept: bool,
-    sizes: Map<string, i64>,
-    key: string,
-): Result<Option<i64>, BlobError> {
-    match sizes.get(key) {
-        .Some(n) => Ok(if n < 0 { None } else { Some(n) }),
-        .None if !kept => Ok(None),
-        .None => Ok(blobmap.stored(db, key)?.map(fun(found: (u8[], i64)) = found.1)),
-    }
-}
-
-/**
- * Answers a `blob_get`: the piece, the whole blob's size and its hash. When
- * the app passes the hash from an earlier piece, a blob that changed since
- * is refused.
- */
-fun got(db: Database, data: Dir, folder: string, r: BlobRead): Result<Value, BlobError> {
-    if !blobmap.ours(db)? {
-        return Err(BlobError.NoSuchKey);
-    }
-    let (hash, size) = match blobmap.stored(db, r.key)? {
-        .Some(found) => found,
-        .None => {
-            return Err(BlobError.NoSuchKey);
-        }
-    };
-    if let .Some(h) = r.hash {
-        if h != hash {
-            return Err(BlobError.Changed);
-        }
-    }
-    if r.from > size {
-        return Err(BlobError.PastEnd);
-    }
-    let bytes = piece(data, folder, hash, r.from, r.len)?;
-    Ok(
-        Value.Map([
-            entry("bytes", Value.Bytes(bytes)),
-            entry("from", Value.int(r.from)),
-            entry("size", Value.int(size)),
-            entry("hash", Value.Bytes(hash)),
-        ]),
-    )
-}
-
-/** Answers a `blob_list`; an app with no blobs table gets an empty list. */
-fun listed(db: Database, prefix: string): Result<Value, BlobError> {
-    if !blobmap.ours(db)? {
-        return Ok(Value.Map([entry("blobs", Value.Array([])), entry("cut", Value.int(0))]));
-    }
-    blobmap.listed(db, prefix, MAX_BLOBS)
 }
 
 /** The app's values as SQLite's: true and false become 1 and 0, as SQLite keeps them, and anything else not a number, text or bytes becomes null. */

@@ -1,0 +1,130 @@
+/**
+ * The blob steps of an app's database call: a batch's blobs checked
+ * against the limits before anything is placed, and `blob_get` and
+ * `blob_list` answered. Runs inside `data.databases.call`, on its open
+ * connection; blob files and their table are `data.blobs` and
+ * `data.blobmap`.
+ */
+import sqlite { Database };
+import cbor { Value, Entry };
+import data.blobs { BlobError, piece };
+import data.blobmap;
+import guest.effectkinds { BatchStep, BlobRead };
+import guest.limits { MAX_BLOB, BLOBS_BYTES, MAX_BLOBS };
+
+/**
+ * Checks a batch's blobs against the limits as they'd stand after it, and
+ * that each owner table can own blobs. `kept` says whether the blobs table
+ * exists.
+ */
+fun checked(db: Database, kept: bool, steps: BatchStep[]): Result<(), BlobError> {
+    let (start_count, start_bytes) = if kept { blobmap.totals(db)? } else { (0, 0) };
+    let mut count = start_count;
+    let mut bytes = start_bytes;
+    // Each key's size as the batch leaves it, so a key set twice counts once.
+    let mut sizes: Map<string, i64> = Map {};
+    for s of steps {
+        match s {
+            .BlobSet(key, b, owner) => {
+                if b.len > MAX_BLOB {
+                    return Err(BlobError.TooBig);
+                }
+                if let .Some(o) = owner {
+                    blobmap.owner_column(db, o.table)?;
+                }
+                let before = size_now(db, kept, sizes, key)?;
+                match before {
+                    .Some(n) => {
+                        bytes -= n;
+                    }
+                    .None => {
+                        count += 1;
+                    }
+                }
+                bytes += b.len;
+                sizes[key] = b.len;
+            }
+            .BlobDelete(key) => {
+                if let .Some(n) = size_now(db, kept, sizes, key)? {
+                    count -= 1;
+                    bytes -= n;
+                }
+                sizes[key] = -1;
+            }
+            // Only a blob that's there, stored or set earlier in this batch,
+            // can be given an owner.
+            .BlobOwn(key, o) => {
+                if size_now(db, kept, sizes, key)?.is_none() {
+                    return Err(BlobError.NoSuchKey);
+                }
+                blobmap.owner_column(db, o.table)?;
+            }
+            .Statement(_) => {}
+        }
+    }
+    if count > MAX_BLOBS {
+        return Err(BlobError.TooMany);
+    }
+    if bytes > BLOBS_BYTES {
+        return Err(BlobError.Full);
+    }
+    Ok(())
+}
+
+/** A key's size before this step: from earlier in the batch, where -1 means deleted, else as stored. */
+fun size_now(
+    db: Database,
+    kept: bool,
+    sizes: Map<string, i64>,
+    key: string,
+): Result<Option<i64>, BlobError> {
+    match sizes.get(key) {
+        .Some(n) => Ok(if n < 0 { None } else { Some(n) }),
+        .None if !kept => Ok(None),
+        .None => Ok(blobmap.stored(db, key)?.map(fun(found: (u8[], i64)) = found.1)),
+    }
+}
+
+/**
+ * Answers a `blob_get`: the piece, the whole blob's size and its hash. When
+ * the app passes the hash from an earlier piece, a blob that changed since
+ * is refused.
+ */
+fun got(db: Database, data: Dir, folder: string, r: BlobRead): Result<Value, BlobError> {
+    if !blobmap.ours(db)? {
+        return Err(BlobError.NoSuchKey);
+    }
+    let (hash, size) = match blobmap.stored(db, r.key)? {
+        .Some(found) => found,
+        .None => {
+            return Err(BlobError.NoSuchKey);
+        }
+    };
+    if let .Some(h) = r.hash {
+        if h != hash {
+            return Err(BlobError.Changed);
+        }
+    }
+    if r.from > size {
+        return Err(BlobError.PastEnd);
+    }
+    let bytes = piece(data, folder, hash, r.from, r.len)?;
+    Ok(
+        Value.Map([
+            entry("bytes", Value.Bytes(bytes)),
+            entry("from", Value.int(r.from)),
+            entry("size", Value.int(size)),
+            entry("hash", Value.Bytes(hash)),
+        ]),
+    )
+}
+
+/** Answers a `blob_list`; an app with no blobs table gets an empty list. */
+fun listed(db: Database, prefix: string): Result<Value, BlobError> {
+    if !blobmap.ours(db)? {
+        return Ok(Value.Map([entry("blobs", Value.Array([])), entry("cut", Value.int(0))]));
+    }
+    blobmap.listed(db, prefix, MAX_BLOBS)
+}
+
+fun entry(key: string, v: Value): Entry = Entry { key: Value.Text(key), value: v };

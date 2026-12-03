@@ -24,7 +24,8 @@ import core.trust.verify {
 import core.net.dialing { Network };
 import core.bundles.loader { Checked, Origin, checked_file, checked_bytes, vetted };
 import core.data.kept { kept_for, has, files, read_meta, size_of, remove, reason as kept_reason };
-import data.databases;
+import data.databasenames { name_for };
+import core.data.databases;
 import core.data.store { Store };
 import data.saving { forgotten_of };
 import core.net.address { parse, shown, is_address };
@@ -157,7 +158,7 @@ fun copy_removed_of(m: Model, a: AppPage): Option<string> = match (m.store, a.tr
 
 /** Removes app page `a`'s database. Returns why, when it couldn't. */
 fun data_cleared_of(m: Model, a: AppPage): Option<string> = match m.store {
-    .Some(s) => match databases.name_for(a) {
+    .Some(s) => match name_for(a) {
         .Some(name) => match databases.clear(s, name) {
             .Ok(()) => None,
             .Err(why) => Some(why),
@@ -281,10 +282,9 @@ fun read_facts(
         .None => before,
     };
     let data = match held {
-        .Some(s) => databases.name_for(AppPage {
-            trust: trust,
-            ..failed(a.face.name, a.path, ""),
-        }).map(fun(name: string) = databases.size_of(fs, s, name)),
+        .Some(s) => name_for(AppPage { trust: trust, ..failed(a.face.name, a.path, "") }).map(
+            fun(name: string) = databases.size_of(fs, s, name),
+        ),
         .None => None,
     };
     Facts { data: data, ..f }
