@@ -1,0 +1,208 @@
+/**
+ * A node's look as JSON for Kotlin (PRP-087): every key contract 11's
+ * style has, as core checked it, written only when it's set. Rapidkoi's
+ * names (colours, spacing, corners, text sizes) are written as names, and
+ * a mix as a mix, since only Kotlin knows the theme's values.
+ *
+ * `hover` isn't written: a finger doesn't hover.
+ */
+import core.guest.nodes {
+    Axis,
+    Blend,
+    Colour,
+    ColourStop,
+    Direction,
+    Look,
+    Measure,
+    Place,
+    Spot,
+    TextSize,
+};
+import std.json;
+
+/** The looks of states Kotlin draws, by the contract's names. */
+const STATES: string[] = ["pressed", "focus", "disabled", "checked"];
+
+/** `start` with every key `look` sets, and the looks of its states. */
+fun with_look(start: Map<string, json.Value>, look: Look): Map<string, json.Value> {
+    let mut m = keys(start, look);
+    let mut states = Map<string, json.Value> {};
+    for (name, l) of look.states {
+        if STATES.any(fun(s: string) = s == name) {
+            states[name] = json.Value.Object(keys(Map<string, json.Value> {}, l));
+        }
+    }
+    if states.len > 0 {
+        m["states"] = json.Value.Object(states);
+    }
+    m
+}
+
+/** `start` with every key `look` sets, but its states. */
+fun keys(start: Map<string, json.Value>, look: Look): Map<string, json.Value> {
+    let mut m = start;
+    m["axis"] = json.Value.Text(match look.direction {
+        .Column => "column",
+        .Row => "row",
+        .Layers => "layers",
+        .Wrap => "wrap",
+        .Fit => "fit",
+    });
+    if let .Some(g) = look.gap {
+        m["gap"] = measure(g);
+    }
+    if let .Some((v, h)) = look.padding {
+        m["padding"] = json.Value.Array([measure(v), measure(h)]);
+    }
+    if let .Some(a) = look.align {
+        m["align"] = json.Value.Text(place(a));
+    }
+    if look.grow {
+        m["grow"] = json.Value.Bool(true);
+    }
+    for (name, v) of [
+        ("width", look.width),
+        ("height", look.height),
+        ("min_width", look.min_width),
+        ("max_width", look.max_width),
+        ("min_height", look.min_height),
+        ("max_height", look.max_height),
+    ] {
+        if let .Some(n) = v {
+            m[name] = json.Value.Integer(n);
+        }
+    }
+    if let .Some(c) = look.background {
+        m["background"] = colour(c);
+    }
+    if let .Some(b) = look.gradient {
+        m["gradient"] = gradient(b);
+    }
+    if let .Some(c) = look.color {
+        m["color"] = colour(c);
+    }
+    if let .Some((w, c)) = look.border {
+        m["border"] = line(w, c);
+    }
+    if let .Some(c) = look.corner {
+        m["corner"] = measure(c);
+    }
+    if let .Some((w, c)) = look.outline {
+        m["outline"] = line(w, c);
+    }
+    if let .Some(s) = look.shadow {
+        m["shadow"] = json.Value.Text(s);
+    }
+    if let .Some(o) = look.opacity {
+        m["opacity"] = json.Value.Float(o);
+    }
+    if let .Some(s) = look.size {
+        m["size"] = size(s);
+    }
+    if let .Some(w) = look.weight {
+        m["weight"] = json.Value.Text(w);
+    }
+    if let .Some(f) = look.font {
+        m["font"] = json.Value.Text(f);
+    }
+    if look.italic {
+        m["italic"] = json.Value.Bool(true);
+    }
+    if look.truncate {
+        m["truncate"] = json.Value.Bool(true);
+    }
+    if let .Some(a) = look.scroll {
+        m["scroll"] = json.Value.Text(match a {
+            .Vertical => "vertical",
+            .Horizontal => "horizontal",
+            .Both => "both",
+        });
+    }
+    if let .Some(s) = look.place {
+        m["place"] = json.Value.Text(spot(s));
+    }
+    if look.equal {
+        m["equal"] = json.Value.Bool(true);
+    }
+    if let .Some(n) = look.per_line {
+        m["per_line"] = json.Value.Integer(n);
+    }
+    m
+}
+
+/** A token's name, or pixels as a number. */
+fun measure(x: Measure): json.Value = match x {
+    .Named(name) => json.Value.Text(name),
+    .Px(n) => json.Value.Integer(n),
+};
+
+/** One of Rapidkoi's names, `#rrggbbaa`, or `{"mix": [a, b, t]}`. */
+fun colour(c: Colour): json.Value = match c {
+    .Named(name) => json.Value.Text(name),
+    .Raw(r, g, b, a) => json.Value.Text("#{hex(r)}{hex(g)}{hex(b)}{hex(a)}"),
+    .Mix(a, b, t) => json.Value.Object(Map {
+        "mix": json.Value.Array([colour(a), colour(b), json.Value.Float(t)]),
+    }),
+};
+
+/** A channel, 0 to 255, as two hex digits. */
+fun hex(n: i64): string {
+    let digits = "0123456789abcdef";
+    digits.slice(n / 16, n / 16 + 1) + digits.slice(n % 16, n % 16 + 1)
+}
+
+/** `{"linear": deg, "stops": …}` or `{"ellipse": [x, y, across, down], "stops": …}`. */
+fun gradient(b: Blend): json.Value = match b {
+    .Linear(deg, stops) => json.Value.Object(Map {
+        "linear": json.Value.Integer(deg),
+        "stops": stops_of(stops),
+    }),
+    .Ellipse(x, y, across, down, stops) => json.Value.Object(Map {
+        "ellipse": json.Value.Array([
+            json.Value.Float(x),
+            json.Value.Float(y),
+            json.Value.Float(across),
+            json.Value.Float(down),
+        ]),
+        "stops": stops_of(stops),
+    }),
+};
+
+/** Each stop as `[colour, at]`. */
+fun stops_of(stops: ColourStop[]): json.Value = json.Value.Array(
+    stops.map(fun(s: ColourStop) = json.Value.Array([colour(s.colour), json.Value.Float(s.at)])),
+);
+
+/** A border or outline: `{"width", "color"}`. */
+fun line(width: i64, c: Colour): json.Value = json.Value.Object(Map {
+    "width": json.Value.Integer(width),
+    "color": colour(c),
+});
+
+/** A text size: a name, `{"pt": n}` or `{"rem": x}`. */
+fun size(s: TextSize): json.Value = match s {
+    .Named(name) => json.Value.Text(name),
+    .Pt(n) => json.Value.Object(Map { "pt": json.Value.Integer(n) }),
+    .Rem(x) => json.Value.Object(Map { "rem": json.Value.Float(x) }),
+};
+
+fun place(a: Place): string = match a {
+    .Start => "start",
+    .Center => "center",
+    .End => "end",
+    .Stretch => "stretch",
+};
+
+/** A layer's place, by the contract's names. */
+fun spot(s: Spot): string = match s {
+    .TopStart => "top_start",
+    .Top => "top",
+    .TopEnd => "top_end",
+    .Start => "start",
+    .Center => "center",
+    .End => "end",
+    .BottomStart => "bottom_start",
+    .Bottom => "bottom",
+    .BottomEnd => "bottom_end",
+    .Fill => "fill",
+};

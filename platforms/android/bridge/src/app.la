@@ -28,7 +28,17 @@ import core.net.requests { allowed_for, body_of, send, whole };
 import pending { Asks, Rules, Unsent, Waiting, kept, no_asks, ready };
 import data { Data, Heard };
 import opening { opened };
-import page { Page, start as started, close as closed, press as pressed, change as changed, step };
+import core.guest.placeholders { moments as moments_in };
+import page {
+    Page,
+    start as started,
+    close as closed,
+    press as pressed,
+    change as changed,
+    submit as submitted,
+    hold as held,
+    step,
+};
 import screens { json_of, stopped_json };
 import trust { Trust };
 import yours { Yours };
@@ -144,9 +154,21 @@ actor App {
         self.page = p;
         self.asks = kept(self.asks, asks, self.rules);
     }
-    /** Sends the typing box numbered `id` its new `text`. */
+    /** Sends the typing box or slider numbered `id` its new `text`. */
     fun change(mut self, id: i64, text: string) {
         let (p, asks) = changed(self.page, id, text);
+        self.page = p;
+        self.asks = kept(self.asks, asks, self.rules);
+    }
+    /** Sends Enter numbered `id` with its typing box's `text`. */
+    fun submit(mut self, id: i64, text: string) {
+        let (p, asks) = submitted(self.page, id, text);
+        self.page = p;
+        self.asks = kept(self.asks, asks, self.rules);
+    }
+    /** Long-presses the box, or picks the menu item, numbered `id`. */
+    fun hold(mut self, id: i64) {
+        let (p, asks) = held(self.page, id);
         self.page = p;
         self.asks = kept(self.asks, asks, self.rules);
     }
@@ -243,9 +265,17 @@ actor App {
         self.page = p;
         self.asks = kept(self.asks, asks, self.rules);
     }
-    /** The screen as JSON for Kotlin to draw, its times at `now`; or why it stopped. */
-    fun screen(self, now: i64): string = match self.page {
-        .Running(_, _, d) => json_of(d, now),
+    /** The moments the screen shows, for their offsets in your zone. */
+    fun moments(self): i64[] = match self.page {
+        .Running(_, _, d) => moments_in(d.root),
+        .Stopped(_) => [],
+    };
+    /**
+     * The screen as JSON for Kotlin to draw, its times at `now` in your
+     * zone (`offsets`, for the moments `moments` gave); or why it stopped.
+     */
+    fun screen(self, now: i64, offsets: Map<i64, i64>): string = match self.page {
+        .Running(_, _, d) => json_of(d, now, offsets),
         .Stopped(why) => stopped_json(why),
     };
     /** Closes the app's guest, when its tab closes. */

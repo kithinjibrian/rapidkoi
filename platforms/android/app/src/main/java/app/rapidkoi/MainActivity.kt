@@ -16,6 +16,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 
 /**
  * Keeps the shell's state when Android remakes the activity (a rotation,
@@ -91,6 +92,8 @@ class MainActivity : ComponentActivity() {
                 when (msg) {
                     is Msg.Press -> apps.press(msg.tab, msg.id)
                     is Msg.Change -> apps.change(msg.tab, msg.id, msg.text)
+                    is Msg.Submit -> apps.submit(msg.tab, msg.id, msg.text)
+                    is Msg.LongPress -> apps.hold(msg.tab, msg.id)
                     is Msg.PinApp -> state.tabs.firstOrNull { it.host == msg.host }?.let { apps.pin(it.id) }
                     is Msg.Unpin -> apps.unpin(msg.host)
                     else -> {}
@@ -104,6 +107,13 @@ class MainActivity : ComponentActivity() {
                 apps.pins()
                 apps.sync(state)
                 for (msg in apps.shown) send(msg)
+            }
+            // "5 minutes ago" stays true: the tab in front is drawn again each minute.
+            LaunchedEffect(Unit) {
+                while (true) {
+                    delay(60_000)
+                    apps.redraw(state.current)
+                }
             }
             // The shell takes Back only to close the menu or show itself;
             // otherwise Back is Android's.

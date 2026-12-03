@@ -6,7 +6,8 @@ for Android" (PRP-079). A pin or an address opens its app from its site, fetched
 by core as on the desktop, and runs it in core (PRP-082, PRP-083), its
 data kept in a database per app as on the desktop (PRP-084), its requests
 sent to its servers and the time given as on the desktop (PRP-085). Your
-pins and every app you open are kept as on the desktop (PRP-086). Core
+pins and every app you open are kept as on the desktop (PRP-086), and an
+app's screen is drawn as on the desktop, but pictures (PRP-087). Core
 is linked through `bridge/`, a Lugha package lughac builds for
 32-bit and 64-bit ARM (PRP-080); at start the app logs the contract
 version core speaks, and the start count core keeps in its data folder
@@ -79,7 +80,8 @@ Without the four variables, `bundleRelease` builds an unsigned bundle.
 - `app/src/main/java/app/rapidkoi/ShellState.kt`: the state, its messages
   and `update`, with the show-and-hide rule. No Android imports.
 - `Shell.kt`: the screens, drawn from the state. `Screen.kt`: an app's
-  screen, read from the bridge's JSON and drawn. `Theme.kt`: Rapidkoi's
+  screen, read from the bridge's JSON; `Draw.kt` draws it, and `Looks.kt`
+  resolves Rapidkoi's names in it. `Theme.kt`: Rapidkoi's
   colours and sizes. `Apps.kt`: the apps running in core, each tab's in a
   scope and on a thread of its own. `MainActivity.kt`: wiring.
 - `app/src/main/res/drawable/`: the desktop's icons as vector drawables.
@@ -88,7 +90,7 @@ Without the four variables, `bundleRelease` builds an unsigned bundle.
   from Kotlin as `app.rapidkoi.core.Core`. An app opens from its address
   (`opening.la`), checked against the keys one actor trusts (`trust.la`),
   and runs as an actor (`app.la`) holding its page (`page.la`); its screen
-  goes to Kotlin as JSON (`screens.la`). Its asks (`pending.la`) wait for
+  goes to Kotlin as JSON (`screens.la`, its looks by `looks.la`). Its asks (`pending.la`) wait for
   rounds Kotlin queues: its data answered through one actor (`data.la`)
   running core's database calls, and its requests' replies, sent by core
   on Kotlin's threads, outside the app. Your apps and pins are one actor

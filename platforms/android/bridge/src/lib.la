@@ -17,6 +17,7 @@ import core.data.store {
     store_at,
 };
 import core.guest.limits { CONTRACT_VERSION };
+import core.guest.placeholders { add_missing };
 import core.net.dialing { reaching };
 import app { App, sent };
 import data { Data };
@@ -166,16 +167,35 @@ extern fun press(a: Held<App>, id: i64) {
     a.value().press(id);
 }
 
-/** Sends the typing box numbered `id` on the app's screen its new `text`. */
+/** Sends the typing box or slider numbered `id` on the app's screen its new `text` (a slider's number in decimal). */
 extern fun change(a: Held<App>, id: i64, text: string) {
     a.value().change(id, text);
 }
 
+/** Sends Enter numbered `id` on the app's screen, with its typing box's `text`. */
+extern fun submit(a: Held<App>, id: i64, text: string) {
+    a.value().submit(id, text);
+}
+
+/** Long-presses the box, or picks the menu item, numbered `id` on the app's screen. */
+extern fun hold(a: Held<App>, id: i64) {
+    a.value().hold(id);
+}
+
 /**
  * The app's screen as JSON for Kotlin to draw, its times read from
- * `clock`, after every press and change sent before it; or why it stopped.
+ * `clock` and shown in the phone's zone, after every press and change sent
+ * before it; or why it stopped.
  */
-extern fun screen(clock: Clock, a: Held<App>): string = a.value().screen(clock.now_ms());
+extern fun screen(clock: Clock, a: Held<App>): string {
+    let running = a.value();
+    let offsets = add_missing(
+        Map<i64, i64> {},
+        running.moments(),
+        fun(ms: i64) = clock.local_offset(ms),
+    );
+    running.screen(clock.now_ms(), offsets)
+}
 
 /** Closes the app's guest and ends its actor, when its tab closes. */
 extern fun close_app(a: Held<App>) {

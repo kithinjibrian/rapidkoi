@@ -806,6 +806,24 @@ Its first use is sync: what earlier entries call "the relay" (DECISION-068 to 07
 
 ## RESOLVED
 
+### DECISION-116 — Pictures on Android: bytes from core to Kotlin (lughac)
+
+**Status:** resolved (the owner, 2026-12-03: "lughac byte[]", and PRP-087 goes ahead without pictures); not built: waits on lughac (`docs/specs/lughac-jni-bytes.md`)
+**Raised:** 2026-12-03, PRP-087's discovery (the phone draws the rest of contract 11): an app's pictures are bytes core holds (`asset:` from its bundle, its icon; `blob:` and http pictures later), and Kotlin must have them to draw them. lughac's `--jni` door passes numbers, `bool`, strings and handles only (Lugha's milestone 286; anything else is E0487). DECISION-105 left "byte arrays across `--jni`" to check before Android; nothing needed it until now.
+
+**Question:** How do a picture's bytes get from core to Kotlin?
+
+**Options:**
+- **A. lughac passes `u8[]` across `--jni` as Java's `byte[]`** (Kotlin's `ByteArray`), both ways. The bridge exports `picture(app, n): u8[]`, and the screen's JSON names each picture by number. Fixed where the gap is, and every Lugha library called from Kotlin or Java gets it; files and blobs on Android need it later too. Waits on a lughac release.
+- **B. The bridge writes each picture to a file** in the app's cache folder, and the JSON names the file. No lughac change, but every screen with a picture touches the disk, and an app's bytes sit in files Rapidkoi has to clean up.
+- **C. Base64 in the screen's JSON.** No lughac change, but it works around the gap (CLAUDE.md forbids that), makes the JSON a third larger, and Kotlin decodes it again on every screen.
+
+**Decision:** A. lughac passes `u8[]` across `--jni` as `byte[]`, copied in and out, with `Option<u8[]>` as a nullable `byte[]` (the request: `docs/specs/lughac-jni-bytes.md`). PRP-087 draws everything but pictures; pictures are their own PRP once a lughac release has it.
+
+**Why:** it fixes the gap where it is, and Android's files and blobs need it too. B and C work around the door, and C is what CLAUDE.md rules out.
+
+---
+
 ### DECISION-115 — SQLite for Android: lughac's per-target header folders, and SQLite built by a script (lughac)
 
 **Status:** resolved (2026-12-03): lughac 0.18.34 takes `LUGHA_INCLUDE_<TARGET>` (Lugha's milestone 307); `platforms/android/sqlite.sh` builds SQLite 3.46.1 and Gradle sets both variables (PRP-084)

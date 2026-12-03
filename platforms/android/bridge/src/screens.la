@@ -1,27 +1,41 @@
 /**
- * A screen as JSON, for the Android app to draw (PRP-082): written from the
- * tree core already read and checked, so Kotlin never sees a guest's bytes.
- * Pressable boxes and typing boxes are numbered in reading order; Kotlin
- * sends an id back, and `targets` finds its message in the same order.
+ * A screen as JSON, for the Android app to draw (PRP-082, PRP-087): written
+ * from the tree core already read and checked, so Kotlin never sees a
+ * guest's bytes. Every node and style contract 11 has is written (the look
+ * by `looks`), but a picture's bytes, which wait for DECISION-116: a
+ * picture is its look and label, an empty box of its size.
  *
- * Only what Android draws so far is written: a box's direction, spacing,
- * colours, corner and role; a text's size, weight and colour; a typing
- * box's value and placeholder. Anything else is `{"k": "none"}`.
+ * What an app can be sent is numbered in one walk, in reading order: a
+ * box's press, its long-press (`on_context`) and its menu's items; a typing
+ * box's change and Enter; a slider's change. Kotlin sends a number back,
+ * and `targets` finds its message in the same order.
  */
 import cbor { Value };
-import core.guest.nodes { Colour, Described, Facts, Look, Measure, Node, Role };
+import core.guest.nodes { Choice, Context, Described, Facts, Node, Role };
 import core.guest.placeholders { fill };
+import looks { with_look };
 import std.json;
 
-/** What an id on a screen does: a box's press, or a typing box's change. */
+/** What a number on a screen does, as the contract sends it. */
 enum Target {
+    /** A box's press. */
     Press(Value),
+    /** A typing box's change, or a slider's: sent with the text, or the number in decimal. */
     Change(Value),
+    /** Enter in a typing box of one line: sent with its text. */
+    Submit(Value),
+    /** A box's long-press (`on_context`), or an item picked from its menu. */
+    Hold(Value),
 }
 
-/** The screen as JSON, its parts filled with no name and in UTC at `now`. */
-fun json_of(d: Described, now: i64): string {
-    let root = fill(d.root, "", "", Map<i64, i64> {}, now);
+/**
+ * The screen as JSON at `now`, in milliseconds since 1970: its parts
+ * filled with no name (the phone has no identity yet), and each moment in
+ * your zone from `offsets` (each moment's, in seconds east of UTC, for the
+ * moments `moments` finds); a moment missing from it is in UTC.
+ */
+fun json_of(d: Described, now: i64, offsets: Map<i64, i64>): string {
+    let root = fill(d.root, "", "", offsets, now);
     let mut top = Map<string, json.Value> { "root": node(root, Ref.new(0)) };
     if let .Some(title) = d.title {
         top["title"] = json.Value.Text(title);
@@ -34,13 +48,26 @@ fun stopped_json(why: string): string = written(
     json.Value.Object(Map { "stopped": json.Value.Text(why) }),
 );
 
-/** Each id's target, in the order `json_of` numbers them. */
+/** Each number's target, in the order `json_of` numbers them. */
 fun targets(n: Node): Target[] = match n {
-    .Boxed(_, facts, press, _, kids) => {
-        let mut out = match press {
-            .Some(m) if !facts.disabled => [Target.Press(m)],
-            _ => [],
-        };
+    .Boxed(_, facts, press, context, kids) => {
+        let mut out: Target[] = [];
+        if !facts.disabled {
+            if let .Some(m) = press {
+                out.push(Target.Press(m));
+            }
+            match context {
+                .Some(.Message(m)) => out.push(Target.Hold(m)),
+                .Some(.Menu(choices)) => {
+                    for c of choices {
+                        if let .Item(_, m, false) = c {
+                            out.push(Target.Hold(m));
+                        }
+                    }
+                }
+                .None => {}
+            }
+        }
         for k of kids {
             for x of targets(k) {
                 out.push(x);
@@ -49,6 +76,13 @@ fun targets(n: Node): Target[] = match n {
         out
     }
     .Field(typing, _) => match typing.on_change {
+        .Some(m) => match typing.on_submit {
+            .Some(s) if typing.lines == 1 => [Target.Change(m), Target.Submit(s)],
+            _ => [Target.Change(m)],
+        },
+        .None => [],
+    },
+    .Slider(sliding, _) => match sliding.on_change {
         .Some(m) => [Target.Change(m)],
         .None => [],
     },
@@ -56,34 +90,83 @@ fun targets(n: Node): Target[] = match n {
     _ => [],
 };
 
-/** The JSON text; a value holds no floats, so writing can't fail. */
-fun written(v: json.Value): string = json.stringify(v).expect("the screen holds no floats");
+/** The JSON text; a checked tree's numbers are finite, so writing can't fail. */
+fun written(v: json.Value): string = json.stringify(v).expect(
+    "a checked screen's numbers are finite",
+);
 
-/** One node; `next` is the next id to give, in reading order as `targets` walks. */
+/** One node; `next` is the next number to give, in the order `targets` walks. */
 fun node(n: Node, next: Ref<i64>): json.Value = match n {
-    .Boxed(look, facts, press, _, kids) => {
-        let mut m = boxed(Map<string, json.Value> { "k": json.Value.Text("box") }, look, facts);
-        if press.is_some() && !facts.disabled {
-            m["press"] = json.Value.Integer(given(next));
+    .Boxed(look, facts, press, context, kids) => {
+        let mut m = with_look(Map<string, json.Value> { "k": json.Value.Text("box") }, look);
+        m = with_facts(m, facts);
+        if !facts.disabled {
+            if press.is_some() {
+                m["press"] = json.Value.Integer(given(next));
+            }
+            match context {
+                .Some(.Message(_)) => {
+                    m["context"] = json.Value.Integer(given(next));
+                }
+                .Some(.Menu(choices)) => {
+                    m["menu"] = json.Value.Array(choices.map(fun(c: Choice) = choice(c, next)));
+                }
+                .None => {}
+            }
         }
         m["kids"] = json.Value.Array(kids.map(fun(k: Node) = node(k, next)));
         json.Value.Object(m)
     }
-    .Words(s, look, _) => {
-        let m = Map<string, json.Value> {
-            "k": json.Value.Text("text"),
-            "text": json.Value.Text(s),
-        };
-        json.Value.Object(texts(m, look))
+    .Words(s, look, facts) => {
+        let m = with_look(
+            Map<string, json.Value> { "k": json.Value.Text("text"), "text": json.Value.Text(s) },
+            look,
+        );
+        json.Value.Object(with_facts(m, facts))
     }
-    .Field(typing, _) => {
-        let mut m = Map<string, json.Value> {
-            "k": json.Value.Text("field"),
-            "value": json.Value.Text(typing.value),
-            "placeholder": json.Value.Text(typing.placeholder),
-        };
+    .Field(typing, look) => {
+        let mut m = with_look(
+            Map<string, json.Value> {
+                "k": json.Value.Text("field"),
+                "value": json.Value.Text(typing.value),
+                "placeholder": json.Value.Text(typing.placeholder),
+                "lines": json.Value.Integer(typing.lines),
+            },
+            look,
+        );
+        if let .Some(l) = typing.label {
+            m["label"] = json.Value.Text(l);
+        }
         if typing.on_change.is_some() {
             m["id"] = json.Value.Integer(given(next));
+            if typing.on_submit.is_some() && typing.lines == 1 {
+                m["submit"] = json.Value.Integer(given(next));
+            }
+        }
+        json.Value.Object(m)
+    }
+    .Slider(sliding, look) => {
+        let mut m = with_look(
+            Map<string, json.Value> {
+                "k": json.Value.Text("slider"),
+                "min": json.Value.Integer(sliding.min),
+                "max": json.Value.Integer(sliding.max),
+                "value": json.Value.Integer(sliding.value),
+                "step": json.Value.Integer(sliding.step),
+                "label": json.Value.Text(sliding.label),
+            },
+            look,
+        );
+        if sliding.on_change.is_some() {
+            m["id"] = json.Value.Integer(given(next));
+        }
+        json.Value.Object(m)
+    }
+    // Its bytes wait for DECISION-116: its look gives the empty box its size.
+    .Pictured(picture, look) => {
+        let mut m = with_look(Map<string, json.Value> { "k": json.Value.Text("picture") }, look);
+        if let .Some(l) = picture.label {
+            m["label"] = json.Value.Text(l);
         }
         json.Value.Object(m)
     }
@@ -91,88 +174,46 @@ fun node(n: Node, next: Ref<i64>): json.Value = match n {
     _ => json.Value.Object(Map { "k": json.Value.Text("none") }),
 };
 
-/** The next id, counted on. */
+/** One entry of a box's menu: an item, numbered when it can be picked, or a separator. */
+fun choice(c: Choice, next: Ref<i64>): json.Value = match c {
+    .Item(label, _, disabled) => {
+        let mut m = Map<string, json.Value> { "label": json.Value.Text(label) };
+        if disabled {
+            m["disabled"] = json.Value.Bool(true);
+        } else {
+            m["pick"] = json.Value.Integer(given(next));
+        }
+        json.Value.Object(m)
+    }
+    .Separator => json.Value.Object(Map { "separator": json.Value.Bool(true) }),
+};
+
+/** The next number, counted on. */
 fun given(next: Ref<i64>): i64 {
     let id = next.get();
     next.set(id + 1);
     id
 }
 
-/** `start` with a box's own look: its direction, spacing, colours, corner, role and whether it's disabled. */
-fun boxed(start: Map<string, json.Value>, look: Look, facts: Facts): Map<string, json.Value> {
+/** `start` with what a screen reader is told: role, label, checked, selected, and whether it's disabled. */
+fun with_facts(start: Map<string, json.Value>, facts: Facts): Map<string, json.Value> {
     let mut m = start;
-    m["axis"] = json.Value.Text(match look.direction {
-        .Column => "column",
-        .Row => "row",
-        .Layers => "layers",
-        .Wrap => "wrap",
-        .Fit => "fit",
-    });
-    if let .Some(g) = look.gap {
-        m["gap"] = measure(g);
-    }
-    if let .Some((v, h)) = look.padding {
-        m["padding"] = json.Value.Array([measure(v), measure(h)]);
-    }
-    if let .Some(a) = look.align {
-        m["align"] = json.Value.Text(match a {
-            .Start => "start",
-            .Center => "center",
-            .End => "end",
-            .Stretch => "stretch",
-        });
-    }
-    if let .Some(c) = look.background {
-        m["background"] = colour(c);
-    }
-    if let .Some(c) = look.corner {
-        m["corner"] = measure(c);
-    }
     if let .Some(r) = facts.role {
         m["role"] = json.Value.Text(role(r));
+    }
+    if let .Some(l) = facts.label {
+        m["label"] = json.Value.Text(l);
+    }
+    if let .Some(c) = facts.checked {
+        m["checked"] = json.Value.Bool(c);
+    }
+    if let .Some(s) = facts.selected {
+        m["selected"] = json.Value.Bool(s);
     }
     if facts.disabled {
         m["disabled"] = json.Value.Bool(true);
     }
-    texts(m, look)
-}
-
-/** `start` with what a look says about text: its colour, size and weight. */
-fun texts(start: Map<string, json.Value>, look: Look): Map<string, json.Value> {
-    let mut m = start;
-    if let .Some(c) = look.color {
-        m["color"] = colour(c);
-    }
-    if let .Some(s) = look.size {
-        m["size"] = match s {
-            .Named(name) => json.Value.Text(name),
-            // Points and multiples aren't drawn yet: body size.
-            _ => json.Value.Text("body"),
-        };
-    }
-    if let .Some(w) = look.weight {
-        m["weight"] = json.Value.Text(w);
-    }
     m
-}
-
-/** A token's name, or pixels as a number. */
-fun measure(x: Measure): json.Value = match x {
-    .Named(name) => json.Value.Text(name),
-    .Px(n) => json.Value.Integer(n),
-};
-
-/** One of Rapidkoi's names, or `#rrggbbaa`; a mix is drawn as its first colour. */
-fun colour(c: Colour): json.Value = match c {
-    .Named(name) => json.Value.Text(name),
-    .Raw(r, g, b, a) => json.Value.Text("#{hex(r)}{hex(g)}{hex(b)}{hex(a)}"),
-    .Mix(first, _, _) => colour(first),
-};
-
-/** A channel, 0 to 255, as two hex digits. */
-fun hex(n: i64): string {
-    let digits = "0123456789abcdef";
-    digits.slice(n / 16, n / 16 + 1) + digits.slice(n % 16, n % 16 + 1)
 }
 
 /** AccessKit's name for a role, as the contract spells it. */

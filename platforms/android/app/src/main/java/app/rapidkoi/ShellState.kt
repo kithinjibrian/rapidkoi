@@ -89,8 +89,14 @@ sealed interface Msg {
     /** The box numbered `id` on tab `tab`'s screen was pressed: the app's to answer. */
     data class Press(val tab: Int, val id: Int) : Msg
 
-    /** The typing box numbered `id` on tab `tab`'s screen now holds `text`: the app's to answer. */
+    /** The typing box or slider numbered `id` on tab `tab`'s screen now holds `text` (a slider's number): the app's to answer. */
     data class Change(val tab: Int, val id: Int, val text: String) : Msg
+
+    /** Enter, numbered `id`, in a typing box on tab `tab`'s screen holding `text`: the app's to answer. */
+    data class Submit(val tab: Int, val id: Int, val text: String) : Msg
+
+    /** A box on tab `tab`'s screen long-pressed, or its menu's item picked, numbered `id`: the app's to answer. */
+    data class LongPress(val tab: Int, val id: Int) : Msg
 
     /** Your pins, as core keeps them. */
     data class Pinned(val pins: List<Pin>) : Msg
@@ -157,7 +163,7 @@ fun update(s: ShellState, msg: Msg): ShellState = when (msg) {
     // A screen for a tab that has closed meanwhile goes nowhere.
     is Msg.Shown -> s.copy(tabs = s.tabs.map { if (it.id == msg.tab) it.copy(screen = msg.screen) else it })
     // The app answers with a new screen (`Apps`), not the shell.
-    is Msg.Press, is Msg.Change -> s
+    is Msg.Press, is Msg.Change, is Msg.Submit, is Msg.LongPress -> s
     is Msg.Pinned -> s.copy(pins = msg.pins)
     is Msg.Hold -> s.copy(holding = msg.host)
     // Core pins or unpins, and the pins it then keeps arrive as `Pinned`.

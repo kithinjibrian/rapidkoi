@@ -138,8 +138,17 @@ class Apps(application: Application) : AndroidViewModel(application) {
     /** The box `id` on tab `tab`'s screen was pressed. */
     fun press(tab: Int, id: Int) = tabs[tab]?.call { Core.press(it, id.toLong()) }
 
-    /** The typing box `id` on tab `tab`'s screen now holds `text`. */
+    /** The typing box or slider `id` on tab `tab`'s screen now holds `text`. */
     fun change(tab: Int, id: Int, text: String) = tabs[tab]?.call { Core.change(it, id.toLong(), text) }
+
+    /** Enter `id` on tab `tab`'s screen, its typing box holding `text`. */
+    fun submit(tab: Int, id: Int, text: String) = tabs[tab]?.call { Core.submit(it, id.toLong(), text) }
+
+    /** The box or menu item `id` on tab `tab`'s screen was long-pressed or picked. */
+    fun hold(tab: Int, id: Int) = tabs[tab]?.call { Core.hold(it, id.toLong()) }
+
+    /** Tab `tab`'s screen again, so its relative times stay true: each minute, for the tab in front. */
+    fun redraw(tab: Int) = tabs[tab]?.call {}
 
     override fun onCleared() {
         val ending = tabs.values.toList()

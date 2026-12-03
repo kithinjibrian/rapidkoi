@@ -14,9 +14,9 @@ const NOW: i64 = 946_684_800_000;
 fun read(shape: Value): Described = read_tree(encode(shape)).expect("the fixture is a valid tree");
 
 /** The JSON for `shape`, parsed back. */
-fun shown(shape: Value): json.Value = json.parse(json_of(read(shape), NOW)).expect(
-    "the bridge writes JSON",
-);
+fun shown(shape: Value): json.Value = json.parse(
+    json_of(read(shape), NOW, Map<i64, i64> {}),
+).expect("the bridge writes JSON");
 
 /** `v` at the path of keys and indexes in `path`, each a key or a number. */
 fun at(v: json.Value, path: string[]): json.Value {
@@ -105,6 +105,17 @@ fun texts_keep_quotes_and_line_breaks() {
 }
 
 @test
+fun times_are_in_the_zone_given_and_in_utc_without_one() {
+    let parts = Value.Array([kv([("time", Value.int(NOW)), ("show", t("time"))])]);
+    let shape = boxed([], [leaf("text", [("parts", parts)])]);
+    let mut east: Map<i64, i64> = Map {};
+    east[NOW] = 10800;
+    let three = json.parse(json_of(read(shape), NOW, east)).unwrap();
+    assert_eq(text_at(three, ["root", "kids", "0", "text"]), "03:00");
+    assert_eq(text_at(shown(shape), ["root", "kids", "0", "text"]), "00:00 UTC");
+}
+
+@test
 fun parts_are_filled_with_no_name() {
     let parts = Value.Array([t("Hello, "), kv([("name", t("first"))]), t("!")]);
     let s = shown(boxed([], [leaf("text", [("parts", parts)])]));
@@ -112,7 +123,7 @@ fun parts_are_filled_with_no_name() {
 }
 
 @test
-fun what_isnt_drawn_yet_is_none() {
+fun an_unknown_kind_is_none() {
     let s = shown(boxed([], [leaf("frobnicate", [])]));
     assert_eq(text_at(s, ["root", "kids", "0", "k"]), "none");
 }
@@ -147,4 +158,196 @@ fun rapidkoi_s_names_and_an_app_s_colours_carry_over() {
 fun a_stopped_page_says_why() {
     let s = json.parse(stopped_json("This app crashed (x)")).unwrap();
     assert_eq(text_at(s, ["stopped"]), "This app crashed (x)");
+}
+
+@test
+fun every_key_of_a_look_is_written() {
+    let style = kv([
+        ("direction", t("wrap")),
+        ("grow", Value.Bool(true)),
+        ("width", Value.int(120)),
+        ("min_height", Value.int(40)),
+        (
+            "gradient",
+            kv([
+                ("linear", Value.int(90)),
+                (
+                    "stops",
+                    Value.Array([
+                        Value.Array([t("accent"), Value.Float(0.0)]),
+                        Value.Array([t("#00000000"), Value.Float(1.0)]),
+                    ]),
+                ),
+            ]),
+        ),
+        ("border", kv([("width", Value.int(1)), ("color", t("border"))])),
+        ("outline", kv([("width", Value.int(2)), ("color", t("accent"))])),
+        ("shadow", t("md")),
+        ("opacity", Value.Float(0.5)),
+        ("scroll", t("vertical")),
+        ("equal", Value.Bool(true)),
+        ("per_line", Value.int(3)),
+        ("background", kv([("mix", Value.Array([t("surface"), t("accent"), Value.Float(0.25)]))])),
+        ("pressed", kv([("background", t("accent"))])),
+        ("hover", kv([("background", t("danger"))])),
+    ]);
+    let note = leaf("text", [
+        ("text", t("x")),
+        (
+            "style",
+            kv([
+                ("size", kv([("pt", Value.int(18))])),
+                ("font", t("mono")),
+                ("italic", Value.Bool(true)),
+                ("truncate", Value.Bool(true)),
+                ("place", t("bottom_end")),
+            ]),
+        ),
+    ]);
+    let s = shown(parent("box", [("style", style)], [note]));
+    let r = ["root"];
+    assert_eq(text_at(s, ["root", "axis"]), "wrap");
+    assert_eq(json.as_bool(at(s, ["root", "grow"])), Some(true));
+    assert_eq((number_at(s, ["root", "width"]), number_at(s, ["root", "min_height"])), (120, 40));
+    assert_eq(number_at(s, ["root", "gradient", "linear"]), 90);
+    assert_eq(text_at(s, ["root", "gradient", "stops", "0", "0"]), "accent");
+    assert_eq(text_at(s, ["root", "border", "color"]), "border");
+    assert_eq(number_at(s, ["root", "outline", "width"]), 2);
+    assert_eq(text_at(s, ["root", "shadow"]), "md");
+    assert_eq(json.as_f64(at(s, ["root", "opacity"])), Some(0.5));
+    assert_eq(text_at(s, ["root", "scroll"]), "vertical");
+    assert_eq(number_at(s, ["root", "per_line"]), 3);
+    assert_eq(has(s, r, "equal"), true);
+    // A mix is Kotlin's to resolve, since only Kotlin knows the theme.
+    assert_eq(text_at(s, ["root", "background", "mix", "1"]), "accent");
+    assert_eq(json.as_f64(at(s, ["root", "background", "mix", "2"])), Some(0.25));
+    // The pressed look is written; a finger doesn't hover.
+    assert_eq(text_at(s, ["root", "states", "pressed", "background"]), "accent");
+    assert_eq(has(s, ["root", "states"], "hover"), false);
+    let k = ["root", "kids", "0"];
+    assert_eq(number_at(s, ["root", "kids", "0", "size", "pt"]), 18);
+    assert_eq(text_at(s, ["root", "kids", "0", "font"]), "mono");
+    assert_eq((has(s, k, "italic"), has(s, k, "truncate")), (true, true));
+    assert_eq(text_at(s, ["root", "kids", "0", "place"]), "bottom_end");
+}
+
+@test
+fun menus_long_presses_enter_and_sliders_are_numbered_in_reading_order() {
+    let menu = Value.Array([
+        kv([("label", t("Open")), ("on_pick", t("open"))]),
+        kv([("separator", Value.Bool(true))]),
+        kv([("label", t("Off")), ("on_pick", t("off")), ("disabled", Value.Bool(true))]),
+    ]);
+    let shape = boxed([], [
+        parent("box", [("on_press", t("go")), ("on_context", t("ctx"))], [words("A")]),
+        parent("box", [("menu", menu)], [words("B")]),
+        leaf("input", [
+            ("value", t("")),
+            ("label", t("Name")),
+            ("on_change", t("typed")),
+            ("on_submit", t("sent")),
+        ]),
+        leaf("input", [
+            ("value", t("")),
+            ("lines", Value.int(4)),
+            ("on_change", t("long")),
+            ("on_submit", t("no")),
+        ]),
+        leaf("slider", [
+            ("min", Value.int(0)),
+            ("max", Value.int(10)),
+            ("value", Value.int(3)),
+            ("step", Value.int(2)),
+            ("label", t("Volume")),
+            ("on_change", t("slid")),
+        ]),
+    ]);
+    let s = shown(shape);
+    assert_eq(
+        (
+            number_at(s, ["root", "kids", "0", "press"]),
+            number_at(s, ["root", "kids", "0", "context"]),
+        ),
+        (0, 1),
+    );
+    assert_eq(number_at(s, ["root", "kids", "1", "menu", "0", "pick"]), 2);
+    assert_eq(json.as_bool(at(s, ["root", "kids", "1", "menu", "1", "separator"])), Some(true));
+    // A disabled item can't be picked, so it takes no number.
+    assert_eq(has(s, ["root", "kids", "1", "menu", "2"], "pick"), false);
+    assert_eq(
+        (number_at(s, ["root", "kids", "2", "id"]), number_at(s, ["root", "kids", "2", "submit"])),
+        (3, 4),
+    );
+    assert_eq(text_at(s, ["root", "kids", "2", "label"]), "Name");
+    // Enter is only for one line.
+    assert_eq(number_at(s, ["root", "kids", "3", "lines"]), 4);
+    assert_eq(has(s, ["root", "kids", "3"], "submit"), false);
+    assert_eq(text_at(s, ["root", "kids", "4", "k"]), "slider");
+    assert_eq(number_at(s, ["root", "kids", "4", "id"]), 6);
+    assert_eq(
+        (number_at(s, ["root", "kids", "4", "value"]), number_at(s, ["root", "kids", "4", "step"])),
+        (3, 2),
+    );
+    let found = targets(read(shape).root).map(fun(x: Target) = match x {
+        .Press(.Text(m)) => "press {m}",
+        .Change(.Text(m)) => "change {m}",
+        .Submit(.Text(m)) => "submit {m}",
+        .Hold(.Text(m)) => "hold {m}",
+        _ => "other",
+    });
+    assert_eq(found, [
+        "press go",
+        "hold ctx",
+        "hold open",
+        "change typed",
+        "submit sent",
+        "change long",
+        "change slid",
+    ]);
+}
+
+@test
+fun a_disabled_box_answers_no_long_press_and_opens_no_menu() {
+    let shape = boxed([], [
+        parent("box", [("on_context", t("ctx")), ("disabled", Value.Bool(true))], [words("A")]),
+        parent(
+            "box",
+            [
+                ("menu", Value.Array([kv([("label", t("Open")), ("on_pick", t("open"))])])),
+                ("disabled", Value.Bool(true)),
+            ],
+            [words("B")],
+        ),
+    ]);
+    let s = shown(shape);
+    assert_eq(has(s, ["root", "kids", "0"], "context"), false);
+    assert_eq(has(s, ["root", "kids", "1"], "menu"), false);
+    assert_eq(targets(read(shape).root).len, 0);
+}
+
+@test
+fun a_picture_is_its_look_and_label_and_what_a_box_is_is_told() {
+    let pic = leaf("image", [
+        ("src", t("asset:icon.png")),
+        ("label", t("A cat")),
+        ("style", kv([("width", Value.int(64)), ("height", Value.int(48))])),
+    ]);
+    let check = parent(
+        "box",
+        [("role", t("checkbox")), ("checked", Value.Bool(true)), ("label", t("Done"))],
+        [words("x")],
+    );
+    let s = shown(boxed([], [pic, check]));
+    assert_eq(text_at(s, ["root", "kids", "0", "k"]), "picture");
+    assert_eq(text_at(s, ["root", "kids", "0", "label"]), "A cat");
+    assert_eq(
+        (
+            number_at(s, ["root", "kids", "0", "width"]),
+            number_at(s, ["root", "kids", "0", "height"]),
+        ),
+        (64, 48),
+    );
+    assert_eq(text_at(s, ["root", "kids", "1", "role"]), "checkbox");
+    assert_eq(json.as_bool(at(s, ["root", "kids", "1", "checked"])), Some(true));
+    assert_eq(text_at(s, ["root", "kids", "1", "label"]), "Done");
 }

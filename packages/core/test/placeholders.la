@@ -1,7 +1,7 @@
 // Parts filled in, pure: a text made of parts (your name, a time) becomes
 // words just before drawing; typing boxes are never filled, and
 // braces in plain words are only braces.
-import core.guest.placeholders { fill };
+import core.guest.placeholders { fill, moments, names_in, add_missing };
 import core.guest.nodes { Node, Typing, Part, Which, Show };
 import core.guest.styles { plain };
 import core.guest.roles { no_facts };
@@ -106,4 +106,44 @@ fun typing_boxes_are_never_filled() {
         plain(),
     );
     assert_eq(filled(field, "Brian", "K"), field);
+}
+
+// Finding a screen's moments and their offsets: each moment once, and only
+// the missing ones looked up. The lookup is passed in, so these never
+// depend on this machine's zone.
+
+fun tree(): Node = boxed(
+    [
+        parts([Part.Plain("Edited "), Part.Time(1000, Show.Relative)]),
+        boxed([parts([Part.Time(2000, Show.Time), Part.Time(1000, Show.Date)])], None),
+        body("plain"),
+    ],
+    None,
+);
+
+/** UTC+3 everywhere, counting each call in `calls`. */
+fun counted(calls: Ref<i64>): fun(i64): Result<i64, string> = fun(ms: i64): Result<i64, string> {
+    calls.set(calls.get() + 1);
+    Ok(10800)
+};
+
+@test
+fun each_moment_once_in_order() {
+    assert_eq(moments(tree()), [1000, 2000]);
+    assert_eq(moments(body("x")).len, 0);
+}
+
+@test
+fun names_are_noticed() {
+    assert_eq(names_in(tree()), false);
+    assert_eq(names_in(boxed([parts([Part.Name(Which.First)])], None)), true);
+}
+
+@test
+fun only_missing_moments_are_looked_up() {
+    let calls = Ref.new(0);
+    let mut have: Map<i64, i64> = Map {};
+    have[1000] = -18000;
+    let got = add_missing(have, [1000, 2000], counted(calls));
+    assert_eq((calls.get(), got.get(1000), got.get(2000)), (1, Some(-18000), Some(10800)));
 }
