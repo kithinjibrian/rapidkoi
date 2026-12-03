@@ -1,9 +1,10 @@
 // Running an app for Android: starting its module, pressing, typing, and
 // every way it stops once running. Stand-in guests are WebAssembly text
 // from testkit. Opening a bundle from its address is `opening.la`'s.
-import bridge.page { Page, change, close, press };
+import bridge.page { Page, change, close, hold, press, submit };
+import cbor { Limits, Value, decode, encode };
 import support { started };
-import testkit { counting, crashing };
+import testkit { boxed, counting, crashing, event_in, guest_of, kv, leaf, parent, t, words };
 
 /** The text of the first `Count: …` word on a running page's screen. */
 fun count_on(p: Page): string = match p {
@@ -65,4 +66,98 @@ fun an_app_that_never_answers_a_press_stops() {
     let spinning = crashing().split("unreachable").join("(loop $spin (br $spin)) (i64.const 0)");
     let p = started(spinning);
     assert_eq(why(press(p, 0).0), "This app stopped responding");
+}
+
+/** An echoing app (its state is the last event it got) whose screen is `tree`. */
+fun echoing(tree: Value): Page = started(
+    guest_of(
+        encode(kv([("state", kv([])), ("effects", Value.Array([]))])),
+        None,
+        None,
+        encode(tree),
+    ),
+);
+
+/** The message and value of the last event `p`'s app got, as "msg value". */
+fun last(p: Page): string = match p {
+    .Running(_, state, _) => match decode(event_in(state), Limits {
+        max_depth: 8,
+        max_items: 64,
+        max_bytes: 4096,
+        max_string: 4096,
+    }) {
+        .Ok(v) => {
+            let msg = match v.get("msg") {
+                .Some(.Text(m)) => m,
+                _ => "",
+            };
+            let value = match v.get("value") {
+                .Some(.Text(s)) => s,
+                _ => "-",
+            };
+            "{msg} {value}"
+        }
+        .Err(_) => "none",
+    },
+    .Stopped(w) => "stopped: {w}",
+};
+
+/** A box with a long-press, one with a menu, a typing box with Enter, and a slider. */
+fun every_target(): Value = boxed([], [
+    parent("box", [("on_context", t("ctx"))], [words("A")]),
+    parent(
+        "box",
+        [
+            (
+                "menu",
+                Value.Array([
+                    kv([("label", t("Open")), ("on_pick", t("open"))]),
+                    kv([("separator", Value.Bool(true))]),
+                    kv([
+                        ("label", t("Off")),
+                        ("on_pick", t("off")),
+                        ("disabled", Value.Bool(true)),
+                    ]),
+                    kv([("label", t("Pin")), ("on_pick", t("pin"))]),
+                ]),
+            ),
+        ],
+        [words("B")],
+    ),
+    leaf("input", [("value", t("")), ("on_change", t("typed")), ("on_submit", t("sent"))]),
+    leaf("slider", [
+        ("min", Value.int(0)),
+        ("max", Value.int(10)),
+        ("value", Value.int(3)),
+        ("label", t("Volume")),
+        ("on_change", t("slid")),
+    ]),
+]);
+
+@test
+fun long_presses_menu_picks_enter_and_sliders_reach_the_app() {
+    let p = echoing(every_target());
+    // 0 the long-press, 1 and 2 the menu's items that can be picked, 3 the
+    // typing box, 4 its Enter, 5 the slider.
+    assert_eq(last(hold(p, 0).0), "ctx -");
+    assert_eq(last(hold(p, 1).0), "open -");
+    assert_eq(last(hold(p, 2).0), "pin -");
+    assert_eq(last(change(p, 3, "hi").0), "typed hi");
+    assert_eq(last(submit(p, 4, "hi").0), "sent hi");
+    assert_eq(last(change(p, 5, "7").0), "slid 7");
+    close(p);
+}
+
+@test
+fun a_number_for_something_else_does_nothing() {
+    let p = echoing(every_target());
+    let before = last(p);
+    // A press on a long-press, a long-press on a typing box, Enter on a
+    // slider, and numbers past the end.
+    assert_eq(last(press(p, 0).0), before);
+    assert_eq(last(hold(p, 3).0), before);
+    assert_eq(last(submit(p, 5, "x").0), before);
+    assert_eq(last(hold(p, 6).0), before);
+    assert_eq(last(submit(p, -1, "x").0), before);
+    close(p);
 }

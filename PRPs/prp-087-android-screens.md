@@ -1,6 +1,6 @@
 ## FEATURE: Rapidkoi for Android draws the rest of contract 11, but pictures
 
-**Status:** proposed 2026-12-03. Asked for by the owner (2026-12-03): "Two PRPs" for All apps on the phone, this one first, so the phone can draw what the built-in apps and everyone's apps use; and "Yes, split": pictures wait for lughac (DECISION-116). App info and Forget are a later PRP. Builds on PRP-082 (the phone draws a screen) and PRP-086.
+**Status:** approved 2026-12-03. Asked for by the owner (2026-12-03): "Two PRPs" for All apps on the phone, this one first, so the phone can draw what the built-in apps and everyone's apps use; and "Yes, split": pictures wait for lughac (DECISION-116). App info and Forget are a later PRP. Builds on PRP-082 (the phone draws a screen) and PRP-086.
 
 ## OBJECTIVE
 On the phone, an app's screen looks and behaves as on the desktop, as contract 11 says (`docs/specs/contract-11.md`, "The screen"), for every node and style but pictures:

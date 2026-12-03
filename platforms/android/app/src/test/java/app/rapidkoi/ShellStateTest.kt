@@ -117,7 +117,7 @@ class ShellStateTest {
         val counter = start.after(Msg.OpenPin("counter.dafifi.net"))
         val id = counter.front().id
         assertNull(counter.front().screen)
-        val drawn = Screen.Drawn("Counter", Node.Text("Count: 0", null, null, null))
+        val drawn = Screen.Drawn("Counter", Node.Text("Count: 0", Look(), Facts()))
         val shown = counter.after(Msg.Shown(id, drawn))
         assertEquals(drawn, shown.front().screen)
         val stopped = shown.after(Msg.Shown(id, Screen.Stopped("This app crashed")))
@@ -132,7 +132,7 @@ class ShellStateTest {
     fun presses_and_changes_are_the_apps_and_leave_the_shell_as_it_was() {
         val counter = start.after(Msg.OpenPin("counter.dafifi.net"))
         val id = counter.front().id
-        assertEquals(counter, counter.after(Msg.Press(id, 0), Msg.Change(id, 1, "Ada")))
+        assertEquals(counter, counter.after(Msg.Press(id, 0), Msg.Change(id, 1, "Ada"), Msg.Submit(id, 2, "Ada"), Msg.LongPress(id, 3)))
     }
 
     @Test

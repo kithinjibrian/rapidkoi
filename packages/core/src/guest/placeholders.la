@@ -7,7 +7,8 @@
  * app, and nor is a screen title, because the window title is visible
  * outside Rapidkoi.
  *
- * Doesn't find time zone offsets: that's `window.zones`.
+ * Finds a screen's moments and adds their offsets (`moments`,
+ * `add_missing`); asking the system for them is each platform's.
  */
 import guest.nodes { Node, Part };
 import guest.times { words };
@@ -54,3 +55,68 @@ fun said(p: Part, first: string, last: string, offsets: Map<i64, i64>, now: i64)
     .Name(.Last) => last,
     .Time(at, show) => words(at, show, offsets.get(at), now),
 };
+
+/**
+ * Returns each moment a screen shows, in milliseconds since 1970, once
+ * each and in the order they appear.
+ */
+public fun moments(n: Node): i64[] {
+    let out: Ref<i64[]> = Ref.new([]);
+    walk(n, fun(p: Part) = match p {
+        .Time(at, _) => if !out.get().any(fun(x: i64) = x == at) {
+            out.set(out.get() + [at])
+        },
+        _ => {}
+    });
+    out.get()
+}
+
+/** Says whether a screen shows your name. */
+public fun names_in(n: Node): bool {
+    let found = Ref.new(false);
+    walk(n, fun(p: Part) = match p {
+        .Name(_) => found.set(true),
+        _ => {}
+    });
+    found.get()
+}
+
+/** Calls `each` with every part of every text in the tree. */
+fun walk(n: Node, each: fun(Part)) {
+    match n {
+        .Parts(ps, _, _) => {
+            for p of ps {
+                each(p);
+            }
+        }
+        .Boxed(_, _, _, _, kids) => {
+            for k of kids {
+                walk(k, each);
+            }
+        }
+        // A widget card's place wraps a box, whose times count too.
+        .Place(_, _, inner) => walk(inner, each),
+        _ => {}
+    }
+}
+
+/**
+ * Returns `have` with an offset, in seconds east of UTC, for each moment it
+ * lacks. A moment the lookup can't give an offset for stays out, and is
+ * drawn in UTC.
+ */
+public fun add_missing(
+    have: Map<i64, i64>,
+    at: i64[],
+    lookup: fun(i64): Result<i64, string>,
+): Map<i64, i64> {
+    let mut out = have;
+    for ms of at {
+        if !out.has(ms) {
+            if let .Ok(off) = lookup(ms) {
+                out[ms] = off;
+            }
+        }
+    }
+    out
+}

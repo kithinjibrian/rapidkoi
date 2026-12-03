@@ -9,6 +9,7 @@ Never deleted. Older entries are never modified.
 ## [Unreleased]
 
 ### Added
+- Rapidkoi for Android draws the rest of contract 11, but pictures (PRP-087): layers, wrapping and fitting rows, scrolling boxes, grow and sizes, borders, outlines, shadows, opacity, gradients and the pressed, focus, disabled and checked looks; a box's long-press (`on_context`) and its menu; texts in points, rem, every font, italic and truncated, with times in your zone; typing boxes of several lines and Enter's `on_submit`; sliders; what screen readers hear. The page itself no longer scrolls, as on the desktop. A picture is an empty box of its size until lughac passes bytes to Kotlin (DECISION-116).
 - Rapidkoi for Android keeps your apps and your pins (PRP-086): long-press an open app in the sidebar and choose Pin, or a pin and choose Unpin. Pins stay after Rapidkoi restarts; the stand-in Notes and Counter pins are gone. Every app you open is kept, for All apps on the phone (PRP-087). The phone writes the desktop's `pins` and `apps` files.
 - Rapidkoi for Android answers apps' `fetch` and `now` asks (PRP-085): an app reaches its own host and the servers it declared, checked and sent by core exactly as on the desktop (public addresses only, no redirects followed, 30 seconds and 8 MB at most), and its replies are answered in its next round. Requests are sent outside the app, so the tab keeps answering presses while one is out. Nothing can be switched off on the phone yet.
 - Rapidkoi for Android keeps apps' data (PRP-084): an app's `sql`, `sql_batch`, `blob_get` and `blob_list` asks are answered from its own database in core's data folder, named, guarded and limited exactly as on the desktop, so Notes keeps its notes. Asks are answered in rounds after each press, so an app that keeps asking never freezes its tab; a tab brought to the front hears which tables its app's other tabs changed. SQLite 3.46.1 is built for both ABIs by `platforms/android/sqlite.sh`, checked against its published SHA3-256, and linked statically. Files and `blob:` pictures on Android come later.
@@ -19,6 +20,7 @@ Never deleted. Older entries are never modified.
 - Rapidkoi for Android, the shell alone (PRP-079): the sidebar dock, the page, the address bar with the bell and ☰, and the menu, in Kotlin with Jetpack Compose and Rapidkoi's dark theme, in `platforms/android/`. The shell hides at a touch in an app's page and comes back from its handle or Back. No app runs yet: core isn't linked.
 
 ### Changed
+- Finding a screen's moments and their time zone offsets is core's (`core.guest.placeholders`), so every platform shows times in your zone the same way.
 - Your pins and your apps, and their files, are core's (`core.data.pinsfile`, `core.data.appslist`), so every platform keeps them the same way.
 - Apps' requests are checked and sent by core (`core.net.requests`), so every platform sends them the same way; the desktop's window part is `net/fetches.la`.
 - Apps' database calls live in core (`core.data.databases`, `core.data.blobcalls`), so every platform runs them; a database is named from an app's trust and address (`name_of`), the same on each.
