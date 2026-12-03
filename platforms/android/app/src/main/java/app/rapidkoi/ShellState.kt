@@ -8,7 +8,15 @@ package app.rapidkoi
  * Each tab's app opens from its address and runs in core (`Apps`), and
  * its tab shows its screen. Your pins are core's too: they arrive as
  * [Msg.Pinned], and pinning or unpinning asks core (PRP-086).
+ *
+ * All apps (PRP-089) is Rapidkoi's own app, in a tab the dock doesn't
+ * draw: its button opens it and closes it again, and going to any other
+ * tab closes it, as on the desktop.
  */
+
+/** All apps' tab's host: no address, so a name of its own, as the desktop's. */
+const val ALL_APPS = "builtin:allapps"
+
 
 /** A pinned app, in the sidebar's top part: its name, its host, its colour (ARGB), or null when it names none. */
 data class Pin(val name: String, val host: String, val colour: Long?)
@@ -36,6 +44,8 @@ data class ShellState(
     val menu: Boolean,
     /** The host whose sidebar circle was long-pressed, its menu open; null when none is. */
     val holding: String? = null,
+    /** The tab in front when All apps opened, to go back to when its button closes it. */
+    val beforeAllApps: Int? = null,
 ) {
     companion object {
         /** A new window: one empty tab, the shell shown, no pins until core's arrive. */
@@ -58,6 +68,12 @@ sealed interface Msg {
 
     /** A pin: its app's tab, opened if it isn't. */
     data class OpenPin(val host: String) : Msg
+
+    /** The dock's All apps button: All apps in front, or, while it is, closed. */
+    data object AllApps : Msg
+
+    /** An app All apps opened: its tab, opened if it isn't. */
+    data class OpenApp(val host: String) : Msg
 
     data class Switch(val id: Int) : Msg
 
@@ -114,7 +130,7 @@ sealed interface Msg {
     data class Unpin(val host: String) : Msg
 }
 
-/** The tabs whose app runs in core: every tab with a host, its host by its id. */
+/** The tabs whose app runs in core: every tab with a host, All apps' included, its host by its id. */
 fun appTabs(s: ShellState): Map<Int, String> = s.tabs.mapNotNull { t -> t.host?.let { t.id to it } }.toMap()
 
 /** Whether the app at `host` is pinned. */
@@ -132,8 +148,25 @@ fun ShellState.front(): Tab = tabs.first { it.id == current }
  */
 fun handlesBack(s: ShellState): Boolean = s.menu || !s.shown
 
-/** The next state, after `msg`. */
-fun update(s: ShellState, msg: Msg): ShellState = when (msg) {
+/** All apps' tab, when it's open. */
+fun ShellState.allApps(): Tab? = tabs.firstOrNull { it.host == ALL_APPS }
+
+/**
+ * The next state, after `msg`. All apps closes once another tab is in
+ * front: it's where you find apps, not one you keep open.
+ */
+fun update(s: ShellState, msg: Msg): ShellState {
+    val after = step(s, msg)
+    val all = after.allApps() ?: return after
+    return if (s.current == all.id && after.current != all.id) {
+        closed(after, all.id).copy(beforeAllApps = null)
+    } else {
+        after
+    }
+}
+
+/** The next state, after `msg`, but All apps' closing. */
+private fun step(s: ShellState, msg: Msg): ShellState = when (msg) {
     Msg.NewTab -> {
         val empty = s.tabs.firstOrNull { it.host == null }
         if (empty != null) {
@@ -142,9 +175,28 @@ fun update(s: ShellState, msg: Msg): ShellState = when (msg) {
             s.copy(tabs = s.tabs + Tab(s.next, null), current = s.next, next = s.next + 1, shown = true, draft = "")
         }
     }
-    is Msg.OpenPin -> {
-        val open = s.tabs.firstOrNull { it.host == msg.host }
-        if (open != null) s.copy(current = open.id, shown = true, draft = "") else opened(s, msg.host)
+    is Msg.OpenPin -> shownApp(s, msg.host)
+    is Msg.OpenApp -> shownApp(s, msg.host)
+    Msg.AllApps -> {
+        val all = s.allApps()
+        when {
+            all == null -> s.copy(
+                tabs = s.tabs + Tab(s.next, ALL_APPS),
+                current = s.next,
+                next = s.next + 1,
+                shown = true,
+                draft = "",
+                menu = false,
+                beforeAllApps = s.current,
+            )
+            // Pressed while it's in front: it closes, and the tab you were on comes back.
+            s.current == all.id -> {
+                val gone = closed(s, all.id)
+                val back = s.beforeAllApps?.takeIf { id -> gone.tabs.any { it.id == id } }
+                (if (back != null) gone.copy(current = back) else gone).copy(beforeAllApps = null)
+            }
+            else -> s.copy(current = all.id, shown = true, draft = "")
+        }
     }
     is Msg.Switch -> s.copy(current = msg.id, shown = true, draft = "")
     is Msg.Close -> closed(s, msg.id)
@@ -168,6 +220,12 @@ fun update(s: ShellState, msg: Msg): ShellState = when (msg) {
     is Msg.Hold -> s.copy(holding = msg.host)
     // Core pins or unpins, and the pins it then keeps arrive as `Pinned`.
     Msg.LetGo, is Msg.PinApp, is Msg.Unpin -> s.copy(holding = null)
+}
+
+/** The app at `host`'s tab in front, opened if it isn't. */
+private fun shownApp(s: ShellState, host: String): ShellState {
+    val open = s.tabs.firstOrNull { it.host == host }
+    return if (open != null) s.copy(current = open.id, shown = true, draft = "") else opened(s, host)
 }
 
 /**

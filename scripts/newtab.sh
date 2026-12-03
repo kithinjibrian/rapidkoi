@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds Rapidkoi's new tab (apps/newtab) and packs it, unsigned, into
-# packages/shell/assets/apps/newtab.rkb. It declares built-in permissions and controls of
+# packages/core/assets/apps/newtab.rkb. It declares built-in permissions and controls of
 # Rapidkoi's own frame, which only a bundle compiled into ./main may hold.
 # Run from the repository's root, after
 # `lughac build packages/tools/src/main.la -o rapidkoi-tools`, then rebuild
@@ -18,4 +18,4 @@ a=apps/newtab/assets
     --permission read_notifications --permission show_widgets \
     --control address=settings --control address=share \
     --control settings=app_settings.permissions \
-    -o packages/shell/assets/apps/newtab.rkb --force
+    -o packages/core/assets/apps/newtab.rkb --force

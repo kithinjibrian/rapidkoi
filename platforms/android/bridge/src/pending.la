@@ -5,6 +5,9 @@
  * are at most `MAX_IN_FLIGHT`, as on the desktop; one past that is refused
  * with the desktop's sentence. A request is checked when it's asked for,
  * so one that may not go is refused before anything is sent.
+ *
+ * All apps' asks (PRP-089) wait for the round too, and only Rapidkoi's own
+ * All apps has them kept: any other app's are dropped.
  */
 import cbor { Value };
 import core.data.databases { Call };
@@ -21,6 +24,14 @@ enum Waiting {
     Now,
     /** An answer ready to give: a refusal, or a request's reply. */
     Ready(Value),
+    /** All apps' `apps`: your apps, read in the round. */
+    Apps,
+    /** All apps' `pin_app`, by its index in the list; no answer. */
+    Pin(i64),
+    /** All apps' `unpin_app`, by its index; no answer. */
+    Unpin(i64),
+    /** All apps' `open_app`, by its index; no answer. */
+    Open(i64),
 }
 
 /** A checked request waiting to be sent, with its `msg` and a blob's key for its body. */
@@ -40,11 +51,16 @@ struct Asks {
     out: i64,
 }
 
-/** What an app may do: where its requests may go, its name for sentences, whether it keeps data. */
+/**
+ * What an app may do: where its requests may go, its name for sentences,
+ * whether it keeps data, and whether it's Rapidkoi's All apps.
+ */
 struct Rules {
     allowed: Allowed,
     name: string,
     data: bool,
+    /** Only for All apps started from the bytes built in (`builtins.ALL_APPS`), never an app from an address. */
+    own: bool,
 }
 
 /** No asks. */
@@ -59,7 +75,9 @@ fun in_flight(a: Asks): i64 = a.queue.filter(fun(w: (Value, Waiting)) = match w.
 /**
  * `a` with what `asks` asks for: data calls and `now` waiting for the
  * round, requests checked and waiting to be sent, and refusals waiting to
- * be given. Other asks are dropped: Android answers none of them yet.
+ * be given; All apps' asks waiting for the round, when `r.own`. Other asks
+ * are dropped: Android answers none of them yet, and App info and Forget
+ * do nothing until their PRP.
  */
 fun kept(a: Asks, asks: Effect[], r: Rules): Asks {
     let mut out = a;
@@ -69,18 +87,22 @@ fun kept(a: Asks, asks: Effect[], r: Rules): Asks {
             .SqlBatch(msg, steps) => called(out, msg, Call.Write(steps)),
             .BlobGet(msg, b) => called(out, msg, Call.BlobGet(b)),
             .BlobList(msg, prefix) => called(out, msg, Call.BlobList(prefix)),
-            .Now(msg) => waiting_now(out, msg),
+            .Now(msg) => waiting(out, msg, Waiting.Now),
             .Fetch(msg, req, blob) => fetched(out, msg, req, blob, r),
+            .Apps(msg) if r.own => waiting(out, msg, Waiting.Apps),
+            .PinApp(msg, i) if r.own => waiting(out, msg, Waiting.Pin(i)),
+            .UnpinApp(msg, i) if r.own => waiting(out, msg, Waiting.Unpin(i)),
+            .OpenApp(msg, i) if r.own => waiting(out, msg, Waiting.Open(i)),
             _ => out,
         };
     }
     out
 }
 
-/** `a` with the time waiting for the round. */
-fun waiting_now(a: Asks, msg: Value): Asks {
+/** `a` with `w` waiting for the round. */
+fun waiting(a: Asks, msg: Value, w: Waiting): Asks {
     let mut out = a;
-    out.queue.push((msg, Waiting.Now));
+    out.queue.push((msg, w));
     out
 }
 
@@ -124,10 +146,11 @@ fun refusal(why: string): Waiting = Waiting.Ready(reply(Reply.Failed(why)));
  * rounded down to the second (UTC, as on the desktop, so it says nothing
  * about where the person is), or the answer ready.
  *
- * @returns the answer; `None` for a data call, which `Data` answers
+ * @returns the answer; `None` for a data call, which `Data` answers, and
+ *     for All apps' asks, which your apps answer
  */
 fun ready(w: Waiting, now: i64): Option<Value> = match w {
     .Now => Some(Value.int(now / 1000 * 1000)),
     .Ready(v) => Some(v),
-    .Ask(_) => None,
+    _ => None,
 };

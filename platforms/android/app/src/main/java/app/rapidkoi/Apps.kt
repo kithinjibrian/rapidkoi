@@ -33,6 +33,11 @@ import org.json.JSONException
  * kept, and the pins arrive in [shown] as a [Msg.Pinned] at start and after
  * each pin or unpin.
  *
+ * All apps (PRP-089) runs as a tab's app too, from the bytes built into
+ * core: an app it opens arrives as a [Msg.OpenApp], and after each of its
+ * steps the pins are sent again, since it may have pinned one. It hears
+ * when the pins change ([changed]).
+ *
  * It outlives the activity, so a rotation keeps the apps running; a new
  * process opens them again.
  */
@@ -111,7 +116,10 @@ class Apps(application: Application) : AndroidViewModel(application) {
         sendPins()
     }
 
-    /** Runs `step` on [library]; a panic, or a library that didn't load, is logged and the pins stay as they were. */
+    /** Your pins changed: All apps, if it's open, hears it and asks for them again. */
+    fun changed(s: ShellState) = s.allApps()?.let { all -> tabs[all.id]?.call { Core.changed(it) } }
+
+        /** Runs `step` on [library]; a panic, or a library that didn't load, is logged and the pins stay as they were. */
     private fun onLibrary(step: () -> Unit) {
         try {
             library.execute {
@@ -197,6 +205,7 @@ class Apps(application: Application) : AndroidViewModel(application) {
                 if (app == 0L) open()
                 step(app)
                 shown.trySend(Msg.Shown(id, parseScreen(Core.screen(app))))
+                if (host == ALL_APPS) allApps(app)
                 repeat(Core.sending(app).toInt()) { send(app) }
                 if (Core.waiting(app)) round()
             } catch (e: Core.Panic) {
@@ -206,6 +215,16 @@ class Apps(application: Application) : AndroidViewModel(application) {
             } catch (e: JSONException) {
                 failedWith(e)
             }
+        }
+
+        /**
+         * After All apps' step: the app it asked to open, and the pins, which
+         * it may have changed. The shell tells it of pins only when they
+         * differ, so pins sent again unchanged don't make it ask again.
+         */
+        private fun allApps(held: Long) {
+            hostOf(Core.opening(held))?.let { shown.trySend(Msg.OpenApp(it)) }
+            sendPins()
         }
 
         /**
@@ -268,7 +287,11 @@ class Apps(application: Application) : AndroidViewModel(application) {
         private fun open() {
             val s = Core.openScope()
             app = try {
-                Core.openApp(s, keys.held, keys.data, keys.yours, folder, "rapidkoi://$host")
+                if (host == ALL_APPS) {
+                    Core.openAllApps(s, keys.data, keys.yours)
+                } else {
+                    Core.openApp(s, keys.held, keys.data, keys.yours, folder, "rapidkoi://$host")
+                }
             } catch (e: Core.Panic) {
                 Core.closeScope(s)
                 throw e

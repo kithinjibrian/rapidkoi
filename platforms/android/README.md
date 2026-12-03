@@ -7,7 +7,8 @@ by core as on the desktop, and runs it in core (PRP-082, PRP-083), its
 data kept in a database per app as on the desktop (PRP-084), its requests
 sent to its servers and the time given as on the desktop (PRP-085). Your
 pins and every app you open are kept as on the desktop (PRP-086), and an
-app's screen is drawn as on the desktop, but pictures (PRP-087). Core
+app's screen is drawn as on the desktop, but pictures (PRP-087). All
+apps is the desktop's, run from the bytes built into core (PRP-089). Core
 is linked through `bridge/`, a Lugha package lughac builds for
 32-bit and 64-bit ARM (PRP-080); at start the app logs the contract
 version core speaks, and the start count core keeps in its data folder
@@ -79,7 +80,7 @@ Without the four variables, `bundleRelease` builds an unsigned bundle.
 
 - `app/src/main/java/app/rapidkoi/ShellState.kt`: the state, its messages
   and `update`, with the show-and-hide rule. No Android imports.
-- `Shell.kt`: the screens, drawn from the state. `Screen.kt`: an app's
+- `Shell.kt`: the screens, drawn from the state; `Dock.kt`, the dock. `Screen.kt`: an app's
   screen, read from the bridge's JSON; `Draw.kt` draws it, and `Looks.kt`
   resolves Rapidkoi's names in it. `Theme.kt`: Rapidkoi's
   colours and sizes. `Apps.kt`: the apps running in core, each tab's in a
@@ -94,4 +95,6 @@ Without the four variables, `bundleRelease` builds an unsigned bundle.
   rounds Kotlin queues: its data answered through one actor (`data.la`)
   running core's database calls, and its requests' replies, sent by core
   on Kotlin's threads, outside the app. Your apps and pins are one actor
-  (`yours.la`) writing core's files. Its tests: `lughac test bridge/test/`.
+  (`yours.la`) writing core's files, which answers All apps' asks too:
+  All apps is an `App` started from core's built-in bytes (`all_apps`),
+  the only one whose asks for your apps are kept. Its tests: `lughac test bridge/test/`.

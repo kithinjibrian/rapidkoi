@@ -1,0 +1,23 @@
+// Rapidkoi's own apps, as built in: each passes every check as built-in
+// bytes, and All apps, holding built-in permissions, is refused from
+// anywhere else. No display.
+import core.bundles.builtins { NEW_TAB, SETTINGS, ALL_APPS };
+import core.bundles.loader { Origin, checked_bytes };
+import core.trust.verify { keyring };
+
+@test
+fun each_builtin_passes_as_built_in() {
+    for (file, bytes, name) of [
+        ("newtab.rkb", NEW_TAB, "New tab"),
+        ("settings.rkb", SETTINGS, "Settings"),
+        ("allapps.rkb", ALL_APPS, "All apps"),
+    ] {
+        let c = checked_bytes(keyring(), file, bytes, Origin.BuiltIn).expect("a built-in passes");
+        assert_eq(c.name, name);
+    }
+}
+
+@test
+fun all_apps_is_refused_from_outside() {
+    assert(checked_bytes(keyring(), "allapps.rkb", ALL_APPS, Origin.External).is_err());
+}

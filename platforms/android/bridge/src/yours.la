@@ -4,13 +4,20 @@
  * when it starts and each file written back after it changes. One actor,
  * so two tabs opening apps and a pin from the sidebar never write a file at
  * once. The files and their rules are core's, as on the desktop.
+ *
+ * All apps' answers come from here too (PRP-089), through core's
+ * (`core.guest.appanswers`), so the list it's answered from and the one an
+ * index names are one list.
  */
 import std.json;
+import cbor { Value };
+import core.guest.appanswers { app_at, apps_answer, pinned_with, unpinned };
 import core.data.appslist {
     App as Kept,
     Apps,
     MAX_APPS_FILE,
     apps_file,
+    listed,
     no_apps,
     opened,
     read_apps,
@@ -88,8 +95,34 @@ actor Yours {
             ),
         ),
     ).expect("pins hold no floats");
-    /** Your apps, for tests and for All apps. */
+    /** Your apps, for tests. */
     fun apps(self): Apps = self.apps;
+    /** All apps' `apps` answer: your apps A–Z, each with whether it's pinned. */
+    fun apps_answer(self): Value = apps_answer(listed(self.apps), self.pins);
+    /** Pins the app at `i` in All apps' list, last, as `pin` does; nothing past either end. */
+    fun pin_at(mut self, i: i64) {
+        if let .Some(a) = app_at(listed(self.apps), i) {
+            let more = pinned_with(self.pins, a);
+            if more.len != self.pins.len && more.len <= MAX_PINS {
+                self.pins = more;
+                self.write_pins();
+            }
+        }
+    }
+    /** Unpins the app at `i` in All apps' list; nothing past either end. */
+    fun unpin_at(mut self, i: i64) {
+        if let .Some(a) = app_at(listed(self.apps), i) {
+            let left = unpinned(self.pins, a);
+            if left.len != self.pins.len {
+                self.pins = left;
+                self.write_pins();
+            }
+        }
+    }
+    /** The address of the app at `i` in All apps' list, to open; `None` past either end. */
+    fun address_at(self, i: i64): Option<string> = app_at(listed(self.apps), i).map(
+        fun(a: Kept) = a.path,
+    );
     fun write_pins(self) {
         if let .Some(s) = self.pins_at {
             save(s, PINS.file, pins_file(self.pins)).unwrap_or(());

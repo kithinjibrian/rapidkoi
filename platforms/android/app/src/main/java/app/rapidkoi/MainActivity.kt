@@ -98,8 +98,11 @@ class MainActivity : ComponentActivity() {
                     is Msg.Unpin -> apps.unpin(msg.host)
                     else -> {}
                 }
+                val pinsBefore = state.pins
                 state = update(state, msg)
                 apps.sync(state)
+                // All apps shows which apps are pinned: it hears when that changed.
+                if (msg is Msg.Pinned && state.pins != pinsBefore) apps.changed(state)
             }
             // The apps' screens, as they arrive; and the apps in step with a
             // state Android brought back.

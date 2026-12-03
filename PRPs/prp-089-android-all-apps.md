@@ -1,6 +1,6 @@
 ## FEATURE: Rapidkoi for Android runs All apps
 
-**Status:** proposed 2026-12-03. Asked for by the owner (2026-12-03): "Run the built-in": the phone runs the desktop's All apps (`allapps.rkb`, DECISION-094), and its answers move into core so both platforms share them; "Show, do nothing": All apps' App info and Forget stay in its menu and do nothing on the phone until their own PRP. Builds on PRP-086 (your apps and pins) and PRP-087 (the phone draws contract 11). Pictures are PRP-088.
+**Status:** approved 2026-12-03. Asked for by the owner (2026-12-03): "Run the built-in": the phone runs the desktop's All apps (`allapps.rkb`, DECISION-094), and its answers move into core so both platforms share them; "Show, do nothing": All apps' App info and Forget stay in its menu and do nothing on the phone until their own PRP. Builds on PRP-086 (your apps and pins) and PRP-087 (the phone draws contract 11). Pictures are PRP-088.
 
 ## OBJECTIVE
 On the phone, the dock's All apps button opens All apps, the same app as on the desktop. It lists every app you've opened, A–Z, with search. A tap opens an app. Its menu pins or unpins an app, and the sidebar shows the change at once. Pressing the button again, or going to another tab, closes All apps and takes you back where you were, as on the desktop.
@@ -20,7 +20,7 @@ Icons are empty boxes until pictures come (PRP-088). Settings isn't listed, sinc
   - **Core:**
     - `assets/apps/` (new) holds the three built-in bundles, moved from the shell's `assets/apps/`, with `bundles/builtins.la` (new) holding them as public constants.
     - `guest/appanswers.la` (new) has the answers: the `apps` value, the app at an index, and pinning and unpinning a list of pins.
-    - `place_of` and `address_shown` move to it from the shell's `guest/home.la`, and `pins_app` moves from `window/pins.la` to `data/pinsfile.la`.
+    - `place_of` and `address_shown` move to `net/whereabouts.la` (new; amended while building: `places` is a local name in the shell, E0311) from the shell's `guest/home.la`, and `pins_app` moves from `window/pins.la` to `data/pinsfile.la`.
   - **Shell:**
     - `window/allapps.la`, `window/newtab.la` and `window/settings_app.la` take their bundles from core.
     - `guest/appanswers.la` keeps only the window's part: adding Settings to the list, and the window's messages.
@@ -32,7 +32,7 @@ Icons are empty boxes until pictures come (PRP-088). Settings isn't listed, sinc
     - `lib.la`: new exports `open_all_apps`, `opening(a)` and `changed(a)`.
   - **Kotlin:**
     - `ShellState.kt`: All apps' tab, its toggle and its closing.
-    - `Shell.kt` splits: the dock moves to `Dock.kt` (new), so both stay under 500 lines.
+    - `Shell.kt` splits: the dock moves to `Dock.kt` (new), so both stay under 500 lines. Its address box shows the desktop's "Rapidkoi" chip for All apps, in place of the shield.
     - `Apps.kt`, `MainActivity.kt`.
   - **Tests and docs:** the tests of each, CHANGELOG, `platforms/android/README.md`, and CLAUDE.md's layout line (built-in apps in core).
 - **Decisions:** DECISION-094 (All apps is a built-in app), DECISION-096 (modules kept for the run), DECISION-084 (Forget), DECISION-116 (pictures). No open decision applies.
@@ -59,7 +59,7 @@ Icons are empty boxes until pictures come (PRP-088). Settings isn't listed, sinc
   - `open_app` keeps the app's address for Kotlin (`opening(a)`, taken once).
   - `app_info` and `forget_app` are dropped: they do nothing on the phone until their PRP.
   - Only the All apps actor answers these asks. Any other app's are dropped, as now.
-- **Hearing changes:** `changed(a)` sends All apps `on_change`, so it asks again. Kotlin calls it when your pins change, from the sidebar or from All apps, and when an app opens.
+- **Hearing changes:** `changed(a)` sends All apps `on_change`, so it asks again. Kotlin calls it when your pins change, from the sidebar or from All apps (amended while building: not when an app opens, since opening any app closes All apps).
 
 **Kotlin**
 - **The button** opens All apps in a tab of its own and brings it to the front, remembering the tab you were on. While All apps is in front, the button is ringed in the accent and another press closes it and shows that tab again.

@@ -14,6 +14,7 @@ fun rules(data: bool): Rules = Rules {
     allowed: allowed_for(None, "rapidkoi://localhost:8000", [], []),
     name: "Notes",
     data: data,
+    own: false,
 };
 
 fun sql(): Effect = Effect.Sql(t("m"), Query { sql: "SELECT 1", params: [], max_rows: MAX_ROWS });
@@ -79,4 +80,27 @@ fun the_time_is_read_in_the_round_to_the_second() {
 fun asks_android_doesnt_answer_are_dropped() {
     let a = kept(no_asks(), [Effect.Pins(t("m")), Effect.Preferences(t("m"))], rules(true));
     assert_eq((a.queue.len, a.unsent.len), (0, 0));
+}
+
+@test
+fun only_all_apps_has_its_asks_kept() {
+    let asks = [
+        Effect.Apps(t("apps")),
+        Effect.PinApp(t("pin"), 0),
+        Effect.UnpinApp(t("unpin"), 1),
+        Effect.OpenApp(t("open"), 2),
+        Effect.AppInfo(t("info"), 0),
+        Effect.ForgetApp(t("forget"), 0),
+    ];
+    // Any other app's are dropped, whatever it declared.
+    assert_eq(kept(no_asks(), asks, rules(false)).queue.len, 0);
+    // All apps' wait for the round, but App info and Forget, which do nothing yet.
+    let own = kept(no_asks(), asks, Rules { own: true, ..rules(false) });
+    assert_eq(own.queue.len, 4);
+    assert(match own.queue[3].1 {
+        .Open(2) => true,
+        _ => false,
+    });
+    // Your apps answer them, never the round alone.
+    assert(ready(own.queue[0].1, 0).is_none());
 }

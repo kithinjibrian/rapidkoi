@@ -5,9 +5,13 @@
  * trust its check found recorded in the library's `Trust`; then its bundle
  * checked and compiled. Blocks on the network, so it runs in the app's
  * actor, never on Android's main thread.
+ *
+ * Rapidkoi's own All apps (PRP-089) opens from the bytes built in, the
+ * only bytes checked as `Origin.BuiltIn`.
  */
 import wasmtime { Engine };
-import core.bundles.loader { Loaded, checked_fetched, compiled_with, why };
+import core.bundles.builtins { ALL_APPS };
+import core.bundles.loader { Loaded, Origin, checked_bytes, checked_fetched, compiled_with, why };
 import core.data.store { open_data, store_at };
 import core.guest.guest { compile };
 import core.guest.limits { FETCH_TIMEOUT_MS };
@@ -57,5 +61,16 @@ fun opened(
     // Trust is recorded above, in `Trust`: this keyring only takes the
     // record `checked_fetched` makes, and is dropped.
     let checked = checked_fetched(keyring(), f).map_err(why)?;
+    compiled_with(checked, fun(bytes: u8[]) = compile(engine, bytes)).map_err(why)
+}
+
+/**
+ * Checks and compiles All apps from the bytes built in: the only bytes that
+ * may hold its permissions.
+ *
+ * @returns the compiled app; or why not, in core's words
+ */
+fun all_apps(engine: Engine): Result<Loaded, string> {
+    let checked = checked_bytes(keyring(), "allapps.rkb", ALL_APPS, Origin.BuiltIn).map_err(why)?;
     compiled_with(checked, fun(bytes: u8[]) = compile(engine, bytes)).map_err(why)
 }

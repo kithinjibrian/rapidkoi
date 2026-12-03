@@ -1,0 +1,62 @@
+/**
+ * Answers All apps' asks, on every platform: the `apps` answer, the app an
+ * index names, and the pins after pinning or unpinning one. Each app is
+ * described as the new tab describes places: a name, a host or a file's
+ * name, and an icon for Rapidkoi to draw, never a folder, a state or a key.
+ *
+ * Takes the list as it's shown: the desktop adds Settings first. Doesn't
+ * decide whether the app may ask, or open anything.
+ */
+import cbor { Value, Entry };
+import data.appslist { App };
+import data.pinsfile { Pin, pins_app };
+import net.whereabouts { place_of, address_shown };
+
+/**
+ * Returns the `apps` answer for `apps`, in their order: `{items: [...]}`,
+ * each `{name, place, icon, from, address, publisher, signed, pinned,
+ * opened}`, `pinned` when one of `pins` is that app.
+ */
+public fun apps_answer(
+    apps: App[],
+    pins: Pin[],
+): Value = Value.Map([entry("items", Value.Array(apps.map(fun(a: App) {
+    let place = place_of(a.path);
+    let own = a.path.starts_with("builtin:");
+    Value.Map([
+        entry("name", Value.Text(a.face.name)),
+        entry("place", Value.Text(place)),
+        // The app gets only a name for the icon: Rapidkoi draws it, and the picture is never sent.
+        entry("icon", Value.Text("icon:{place}")),
+        entry("from", Value.Text(if own { "" } else { place })),
+        entry("address", Value.Text(address_shown(a.path))),
+        entry("publisher", Value.Text(a.host.unwrap_or(""))),
+        entry("signed", Value.Bool(a.host.is_some())),
+        entry("pinned", Value.Bool(pins.any(fun(p: Pin) = pins_app(p, a.path, a.origin)))),
+        entry("opened", Value.int(a.last)),
+    ])
+})))]);
+
+/** The app at `i` in `apps`, or `None` past either end. */
+public fun app_at(apps: App[], i: i64): Option<App> = if i >= 0 && i < apps.len {
+    Some(apps[i])
+} else {
+    None
+};
+
+/** `pins` with `a` pinned at the end; unchanged when it's already pinned. */
+public fun pinned_with(pins: Pin[], a: App): Pin[] {
+    if pins.any(fun(p: Pin) = pins_app(p, a.path, a.origin)) {
+        return pins;
+    }
+    let mut out = pins;
+    out.push(Pin { name: a.face.name, path: a.path, icon: a.face.icon, origin: a.origin });
+    out
+}
+
+/** `pins` without `a`'s pin. */
+public fun unpinned(pins: Pin[], a: App): Pin[] = pins.filter(
+    fun(p: Pin) = !pins_app(p, a.path, a.origin),
+);
+
+fun entry(k: string, v: Value): Entry = Entry { key: Value.Text(k), value: v };
