@@ -76,9 +76,13 @@ fun Sidebar(s: ShellState, send: (Msg) -> Unit) {
                     hold = Hold(s, pin.host, send),
                 )
             }
-            Box(Modifier.width(32.dp).height(1.dp).background(Colours.edge))
             // All apps is the button at the bottom, never a circle.
-            for (tab in s.tabs.filter { it.host == null || (it.host !in pinned && it.host != ALL_APPS) }) {
+            val open = s.tabs.filter { it.host == null || (it.host !in pinned && it.host != ALL_APPS) }
+            // The line parts your pins from the other open apps, as on the desktop: only when there are both.
+            if (s.pins.isNotEmpty() && open.isNotEmpty()) {
+                Box(Modifier.width(32.dp).height(1.dp).background(Colours.edge))
+            }
+            for (tab in open) {
                 val host = tab.host
                 if (host == null) {
                     AppCircle(
