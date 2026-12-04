@@ -1,6 +1,6 @@
 ## FEATURE: Rapidkoi for Android shows pictures from servers and from an app's storage
 
-**Status:** proposed 2026-12-04. Asked for by the owner (2026-12-04): "start pictures", after PRP-088 left a server's picture and a stored one (`blob:`) as empty boxes on the phone. Builds on PRP-085 (requests sent outside the app), PRP-084 (an app's data) and PRP-088 (pictures' bytes to Kotlin).
+**Status:** approved 2026-12-04. Asked for by the owner (2026-12-04): "start pictures", after PRP-088 left a server's picture and a stored one (`blob:`) as empty boxes on the phone. Builds on PRP-085 (requests sent outside the app), PRP-084 (an app's data) and PRP-088 (pictures' bytes to Kotlin).
 
 ## OBJECTIVE
 On the phone, an app's pictures from its servers and from its own storage show, as on the desktop: an empty box while one comes, the picture once it has, and Rapidkoi's broken-picture mark when it can't be shown. The app hears `on_load` or `on_fail`, with the desktop's sentence. A screen naming a server the app may not reach stops the app, as on the desktop.
@@ -17,7 +17,7 @@ On the phone, an app's pictures from its servers and from its own storage show, 
   - `bridge/src/app.la` is 469 lines.
   - Kotlin decodes any picture whose bytes core numbers (`Pictures.kt`, `decode`), at most 2048 px a side.
 - **Changes:**
-  - **Core:** `net/downloads.la` (new): `Kept` and the pure rules above, moved from the shell.
+  - **Core:** `net/downloaded.la` (new; `downloads` would clash with the shell's module where a test imports both): `Kept` and the pure rules above, moved from the shell.
   - **Shell:** `net/downloads.la` keeps `fetch_page`, `arrive` and `told`, on core's; `window/downloaded.la` goes. The desktop doesn't change.
   - **Bridge:**
     - `downloads.la` (new): what a screen's pictures need: the downloads to start, the blobs to read, the refusal that stops the app, and what arrives, kept or failed. Pure, on core's.
@@ -31,7 +31,7 @@ On the phone, an app's pictures from its servers and from its own storage show, 
 
 ### Must Do
 **Core**
-- `Kept`, `checked`, `evicted`, `decoded`, `stamp` and `blob_reply` move to core's `net/downloads.la`, unchanged. The desktop's tests prove it.
+- `Kept`, `checked`, `evicted`, `decoded`, `stamp` and `blob_reply` move to core's `net/downloaded.la`, unchanged. The desktop's tests prove it.
 
 **Bridge**
 - **Checked with each screen:** a server's picture must pass the app's request rules, or the app stops with the desktop's sentence. The phone has no switches yet, so no host is off.
@@ -56,7 +56,7 @@ On the phone, an app's pictures from its servers and from its own storage show, 
 - **Security:** no new host function, and nothing new reaches the app: `on_load` and `on_fail` are contract 11's. A picture reaches only a server the app may already reach, GET only, no headers, capped in time and size, and checked by its header before Kotlin decodes it. Bytes from a server are hostile: `imagesize` reads only their header, and Kotlin's decoder samples them down. This needs your review, as fetching for a guest.
 
 ## TESTS
-- [ ] Core `test/downloads.la` (moved from the shell's where they exist): `checked` for PNG, JPEG, WebP, other bytes, a non-200, too large, too many pixels, over `MAX_DECODED`; `evicted` drops off-screen pictures oldest first; `blob_reply` for a blob, a missing one, and one over 10 MB.
+- [ ] Core `test/downloaded.la` (moved from the shell's where they exist): `checked` for PNG, JPEG, WebP, other bytes, a non-200, too large, too many pixels, over `MAX_DECODED`; `evicted` drops off-screen pictures oldest first; `blob_reply` for a blob, a missing one, and one over 10 MB.
 - [ ] Shell: the existing picture tests pass unchanged.
 - [ ] Bridge `test/downloads.la` (new): a screen's server pictures become at most 6 downloads, in order; one from a server the app may not reach stops it; a blob is read in the round, or refused without a database; a result arriving is kept and the app hears `on_load`; a bad one fails with the sentence and `on_fail`; one no longer on screen is dropped; a kept picture is numbered and a failed one broken; a failed one is tried again when named again.
 - [ ] Bridge `test/app.la`: a picture from a local test server shows after `fetch` and a round.

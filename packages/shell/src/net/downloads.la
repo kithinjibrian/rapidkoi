@@ -9,38 +9,26 @@
  *
  * Pictures not yet kept are fetched in kivuli tasks, at most
  * `MAX_DOWNLOADS` a page at a time, in the order the screen shows them;
- * one from a server is a plain GET with no headers. A result is checked by its header
- * (through `imagesize`) before it's kept, and the app is told through the
- * picture's `on_load` or `on_fail`. Kept pictures off screen are dropped,
- * least recently shown first, once all kept pictures decoded would take
- * more than `MAX_DECODED` bytes. Nothing is sent from `update` itself:
- * it only returns the tasks.
+ * one from a server is a plain GET with no headers. A result is checked,
+ * and kept pictures off screen dropped, by core's rules (`net.downloaded`,
+ * every platform's), and the app is told through the picture's `on_load`
+ * or `on_fail`. Nothing is sent from `update` itself: it only returns the
+ * tasks.
  */
 import kivuli { Cmd };
-import imagesize { Format, size_of };
 import core.net.network { Request, Reply, NetworkError, check_request, reason };
 import net.fetches { allowed };
 import core.net.requests { send };
 import window.tabs { AppPage, Tab, Screen, handle, close_page };
-import window.downloaded { Kept };
+import core.net.downloaded { Kept, checked, evicted, decoded, stamp_of, blob_reply };
 import window.window { Model, with_tab, app };
 import window.actions { Msg };
 import core.guest.nodes { Picture };
-import core.guest.effectkinds { BlobRead };
 import core.guest.pictures { pictures_in, asset_of, blob_of, icon_of, check_pictures, cant_have };
 import core.bundles.permissions { holds_built_in };
-import core.data.databases { Call, call };
 import data.databasenames { db_in };
 import core.data.store { Store };
-import cbor { Value };
-import core.guest.limits {
-    MAX_DOWNLOADS,
-    MAX_DECODED,
-    MAX_PICTURE,
-    MAX_IMAGE_PX,
-    MAX_IMAGE_PIXELS,
-    PICTURE_TIMEOUT_MS,
-};
+import core.guest.limits { MAX_DOWNLOADS, MAX_PICTURE, PICTURE_TIMEOUT_MS };
 import ui.render;
 
 /**
@@ -169,82 +157,8 @@ fun from_blob(
     fun(got: Reply) = Msg.Pictured(id, load, source, got),
 );
 
-/**
- * A blob's bytes as a picture download's result: the whole blob, at most
- * `MAX_PICTURE` bytes, or the sentence why not. Touches the disk: run it
- * in a task.
- */
-fun blob_reply(fs: Fs, s: Store, db: string, key: string): Reply {
-    let read = BlobRead { key: key, from: 0, len: MAX_PICTURE + 1, hash: None };
-    let no_headers: Map<string, string> = Map {};
-    match call(fs, s, db, Call.BlobGet(read)) {
-        .Answer(v, _) => match (
-            v.get("bytes"),
-            v.get("size").and_then(fun(n: Value) = n.as_i64()),
-        ) {
-            (.Some(.Bytes(b)), .Some(size)) if size <= MAX_PICTURE => Reply.Got(200, no_headers, b),
-            (.Some(_), .Some(_)) => Reply.Failed(
-                "This picture is larger than {MAX_PICTURE / (1024 * 1024)} MB",
-            ),
-            _ => Reply.Failed("This app's files couldn't be read"),
-        },
-        .Failed(why) => Reply.Failed(why),
-    }
-}
-
-/** What's kept, with pictures off screen dropped, least recently shown first, until the rest fit `MAX_DECODED` bytes decoded. */
-fun evicted(kept: (string, Kept)[], on: fun(string): bool): (string, Kept)[] {
-    let mut out = kept;
-    while decoded(out) > MAX_DECODED {
-        let mut oldest = -1;
-        let mut at = -1;
-        for i in 0..out.len {
-            if let .Here(_, _, seen) = out[i].1 {
-                if !on(out[i].0) && (at < 0 || seen < oldest) {
-                    oldest = seen;
-                    at = i;
-                }
-            }
-        }
-        // Only pictures off screen are dropped. Each on screen was let in
-        // only while everything kept still fit `MAX_DECODED` (`checked`).
-        if at < 0 {
-            break;
-        }
-        let mut rest: (string, Kept)[] = [];
-        for i in 0..out.len {
-            if i != at {
-                rest.push(out[i]);
-            }
-        }
-        out = rest;
-    }
-    out
-}
-
-/** The decoded size of everything kept, in bytes. */
-fun decoded(kept: (string, Kept)[]): i64 {
-    let mut total = 0;
-    for (_, k) of kept {
-        if let .Here(_, d, _) = k {
-            total += d;
-        }
-    }
-    total
-}
-
 /** The latest stamp on a page's kept pictures: the last check that found any of them on screen. */
-fun stamp(p: AppPage): i64 {
-    let mut most = 0;
-    for (_, k) of p.pictures {
-        if let .Here(_, _, s) = k {
-            if s > most {
-                most = s;
-            }
-        }
-    }
-    most
-}
+fun stamp(p: AppPage): i64 = stamp_of(p.pictures);
 
 /** What a page has of one picture, by its source; `None` when it has nothing of it. */
 fun kept_in(p: AppPage, source: string): Option<Kept> {
@@ -291,50 +205,6 @@ fun arrive(m: Model, id: i64, load: i64, source: string, got: Reply): Model = ma
     }),
     _ => m,
 };
-
-/** A result checked: its bytes and decoded size in bytes, or the sentence the app gets. */
-fun checked(got: Reply, held: i64): Result<(u8[], i64), string> {
-    let body = match got {
-        .Got(200, _, body) => body,
-        .Got(status, _, _) => {
-            return Err("The server answered {status} for this picture");
-        }
-        // `send` words a body that was too large by the general cap on
-        // responses, but a picture's cap is `MAX_PICTURE`, so the sentence is
-        // rewritten to name it.
-        .Failed(why) => {
-            return Err(
-                if why.contains("was larger than") {
-                    "This picture is larger than {MAX_PICTURE / (1024 * 1024)} MB"
-                } else {
-                    why
-                },
-            );
-        }
-    };
-    let s = match size_of(body) {
-        .Ok(s) => s,
-        .Err(_) => {
-            return Err("This picture isn't a PNG or JPEG");
-        }
-    };
-    if s.format == Format.Webp {
-        return Err("This picture is WebP, which Rapidkoi can't show yet");
-    }
-    if s.format != Format.Png && s.format != Format.Jpeg {
-        return Err("This picture isn't a PNG or JPEG");
-    }
-    if s.width > MAX_IMAGE_PX || s.height > MAX_IMAGE_PX || s.pixels() > MAX_IMAGE_PIXELS {
-        return Err(
-            "This picture is too large ({s.width} × {s.height} px; at most {MAX_IMAGE_PX} × {MAX_IMAGE_PX})",
-        );
-    }
-    let size = s.pixels() * 4;
-    if held + size > MAX_DECODED {
-        return Err("This screen's pictures need more than {MAX_DECODED / (1024 * 1024)} MB");
-    }
-    Ok((body, size))
-}
 
 /** Tells the app a picture came (its `on_load`) or why not (its `on_fail`, with the sentence as the value), as any event is told. */
 fun told(page: AppPage, source: string, outcome: Result<(), string>): AppPage {
