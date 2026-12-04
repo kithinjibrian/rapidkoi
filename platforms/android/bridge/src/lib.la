@@ -16,11 +16,16 @@ import core.data.store {
     save,
     store_at,
 };
+import std.json;
+import core.data.appfacts { host_of, trusted };
+import core.data.databases { name_of };
 import core.guest.limits { CONTRACT_VERSION };
+import core.trust.verify { Identity, keyring_of };
 import core.guest.placeholders { add_missing };
 import core.net.dialing { reaching };
 import app { App, sent };
 import data { Data };
+import info { forgettable, info_json };
 import trust { Trust };
 import yours { Yours };
 
@@ -136,6 +141,92 @@ extern fun open_all_apps(s: Scope, stored: Held<Data>, mine: Held<Yours>): Held<
 
 /** The address All apps asked to open, after a round, taken once; empty when it asked for none. */
 extern fun opening(a: Held<App>): string = a.value().to_open().unwrap_or("");
+
+/**
+ * The app All apps asked App info for, after a round, taken once: JSON
+ * `{"address", "forget"}`, `forget` when its Forget was asked, so App info
+ * opens with Forget's question; empty when it asked for none.
+ */
+extern fun asked_info(a: Held<App>): string = match a.value().to_info() {
+    .Some((at, ask)) => json.stringify(
+        json.Value.Object(Map { "address": json.Value.Text(at), "forget": json.Value.Bool(ask) }),
+    ).expect("an ask holds no floats"),
+    .None => "",
+};
+
+/**
+ * App info for your app at `address`, as JSON (`info.info_json`), read
+ * from the data folder `folder`, absolute, without starting it or fetching
+ * anything; empty when it isn't one of your apps. It blocks on the disk:
+ * Kotlin calls it on a thread of its own, never the screen's.
+ */
+extern fun app_info(
+    fs: Fs,
+    net: Net,
+    clock: Clock,
+    keys: Held<Trust>,
+    mine: Held<Yours>,
+    folder: string,
+    address: string,
+): string {
+    let y = mine.value();
+    match y.app_of(address) {
+        .Some(a) => info_json(
+            fs,
+            reaching(net, clock),
+            keys.value(),
+            folder,
+            a,
+            y.pinned(address),
+            clock.now_ms(),
+        ),
+        .None => "",
+    }
+}
+
+/** Pins (`on`) or unpins your app at `address`, from App info. */
+extern fun set_pinned(y: Held<Yours>, address: string, on: bool) {
+    y.value().set_pinned(address, on);
+}
+
+/**
+ * Forgets your app at `address` (DECISION-084): it leaves your pins and
+ * your apps, and its database and kept copy are removed through `stored`,
+ * so no call runs at the same time. Its trusted key stays. Kotlin calls it
+ * after the app's tabs have ended. Rapidkoi's own apps are never forgotten.
+ *
+ * @returns "{name}'s data couldn't be removed" when its data couldn't all
+ *     be, or empty
+ */
+extern fun forget(
+    keys: Held<Trust>,
+    stored: Held<Data>,
+    mine: Held<Yours>,
+    address: string,
+): string {
+    let y = mine.value();
+    let a = match y.app_of(address) {
+        .Some(a) if forgettable(a.path) => a,
+        _ => {
+            return "";
+        }
+    };
+    let ids: Identity[] = match host_of(a) {
+        .Some(h) => keys.value().known(h),
+        .None => [],
+    };
+    let database = name_of(trusted(keyring_of(ids), a), a.path);
+    let copy_of = match (host_of(a), a.origin) {
+        (.Some(h), .Some(o)) => Some((h, o)),
+        _ => None,
+    };
+    y.forget(address);
+    match stored.value().forget(database, copy_of) {
+        // The reason stays inside: the person gets the desktop's sentence.
+        .Some(_) => "{a.face.name}'s data couldn't be removed",
+        .None => "",
+    }
+}
 
 /** Your apps or pins changed: All apps hears it and asks for them again. */
 extern fun changed(a: Held<App>) {

@@ -1,0 +1,186 @@
+// App info and Forget on Android: an app's facts read without starting
+// it, in the desktop's words, and Forget removing its pin, its place in
+// your apps, its database and its kept copy, keeping its trusted key.
+// Writes only in the test's own folder.
+import std.json;
+import cbor { Value };
+import core.data.appslist { App as Kept };
+import core.data.databases { Call, Queried, name_of };
+import core.data.kept { has, keep, kept_for };
+import core.data.remembered { Face };
+import core.data.store { store_at };
+import core.guest.effectkinds { BatchStep, Query };
+import core.guest.limits { MAX_ROWS };
+import core.net.dialing { reaching };
+import core.trust.verify { Identity, Record, Standing, Trust as Signed };
+import bridge { app_info, forget, set_pinned };
+import bridge.data { Data };
+import bridge.info { info_json };
+import bridge.trust { Trust };
+import bridge.yours { Yours };
+import testkit { TestFs };
+
+const NOTES: string = "rapidkoi://notes.dafifi.net";
+
+fun notes(): Kept = Kept {
+    path: NOTES,
+    origin: Some([7; 32]),
+    host: Some("notes.dafifi.net"),
+    face: Face { path: NOTES, name: "Notes", icon: None, colour: None },
+    first: 946_684_800_000,
+    last: 946_771_200_000,
+};
+
+/** Rapidkoi's keys, your apps holding Notes, and apps' data, in the test's folder. */
+fun three(dir: Dir, root: Scope): (Held<Trust>, Held<Data>, Held<Yours>) {
+    let folder = dir.path().unwrap();
+    let keys = root.spawn(Trust.start(TestFs { root: dir }, folder));
+    keys.record(Record {
+        from: None,
+        now: Identity {
+            host: "notes.dafifi.net",
+            key: [7; 32],
+            sequence: 1,
+            separate: false,
+            since: 946_684_800_000,
+            origin: [7; 32],
+            name: None,
+            default: false,
+        },
+    });
+    let mine = root.spawn(Yours.start(TestFs { root: dir }, folder));
+    mine.opened(notes());
+    let stored = root.spawn(Data.start(TestFs { root: dir }, folder));
+    (Held.new(keys), Held.new(stored), Held.new(mine))
+}
+
+/** The rows of `section` in App said's JSON, as `label: value`. */
+fun rows(said: string, section: string): string[] {
+    let v = json.parse(said).expect("App said is JSON");
+    let xs = match json.get(v, section) {
+        .Some(.Array(xs)) => xs,
+        _ => [],
+    };
+    xs.map(fun(r) = "{text(r, "label")}: {text(r, "value")}")
+}
+
+fun text(v: json.Value, field: string): string = json.get(v, field).and_then(
+    fun(x) = json.as_text(x),
+).unwrap_or("");
+
+fun write(sql: string): Call = Call.Write([
+    BatchStep.Statement(Query { sql: sql, params: [], max_rows: MAX_ROWS }),
+]);
+
+/** Notes' database's name, as its loads name it. */
+fun notes_db(): string = name_of(
+    Some(Signed {
+        host: "notes.dafifi.net",
+        key: [7; 32],
+        standing: Standing.Trusted,
+        build: [],
+        separate: false,
+        since: 0,
+        origin: [7; 32],
+    }),
+    NOTES,
+).expect("a signed app has a database");
+
+@test
+fun app_info_says_who_and_when_in_the_desktops_words(
+    dir: Dir,
+    root: Scope,
+    net: Net,
+    clock: Clock,
+) {
+    let (keys, _, mine) = three(dir, root);
+    let fs = TestFs { root: dir };
+    let said = app_info(fs, net, clock, keys, mine, dir.path().unwrap(), NOTES);
+    // No kept copy: what's known is the key you trust, and when you used it.
+    assert_eq(text(json.parse(said).unwrap(), "name"), "Notes");
+    assert_eq(rows(said, "used"), ["First opened: 1 Jan 2000", "Last opened: 2 Jan 2000"]);
+    assert(rows(said, "publisher")[0].starts_with("Signed: "));
+    assert_eq(text(json.parse(said).unwrap(), "data"), "Nothing saved");
+    assert(said.contains("\"forgettable\":true") && said.contains("\"pinned\":false"));
+    set_pinned(mine, NOTES, true);
+    assert(
+        app_info(fs, net, clock, keys, mine, dir.path().unwrap(), NOTES).contains(
+            "\"pinned\":true",
+        ),
+    );
+    // Not one of your apps: nothing.
+    assert_eq(app_info(fs, net, clock, keys, mine, dir.path().unwrap(), "rapidkoi://x.com"), "");
+}
+
+@test
+fun settings_info_comes_from_its_bundle_and_isnt_forgettable(
+    dir: Dir,
+    root: Scope,
+    net: Net,
+    clock: Clock,
+) {
+    let (keys, _, _) = three(dir, root);
+    let settings = Kept {
+        path: "builtin:settings",
+        origin: None,
+        host: None,
+        face: Face { path: "builtin:settings", name: "Settings", icon: None, colour: None },
+        first: 0,
+        last: 0,
+    };
+    let said = info_json(
+        TestFs { root: dir },
+        reaching(net, clock),
+        keys.value(),
+        dir.path().unwrap(),
+        settings,
+        false,
+        0,
+    );
+    assert(text(json.parse(said).unwrap(), "version").len > 0);
+    assert(said.contains("\"forgettable\":false"));
+    assert_eq(rows(said, "used"), []);
+}
+
+@test
+fun forget_removes_the_pin_the_app_its_data_and_its_copy(dir: Dir, root: Scope) {
+    let (keys, stored, mine) = three(dir, root);
+    set_pinned(mine, NOTES, true);
+    match stored.value().call(notes_db(), write("CREATE TABLE t (x)"), 1) {
+        .Answer(_, _) => {}
+        .Failed(why) => panic(why),
+    }
+    let copy = kept_for(store_at(dir, dir.path().unwrap()), "notes.dafifi.net", [7; 32]);
+    assert(keep(copy, [7; 32], [1], [2]).is_ok() && has(copy));
+    assert_eq(forget(keys, stored, mine, NOTES), "");
+    assert_eq(mine.value().pins_json(), "[]");
+    assert_eq(mine.value().apps().items.len, 0);
+    assert(!has(copy));
+    // The table is gone with its database.
+    match stored.value().call(
+        notes_db(),
+        Call.Read(Query { sql: "SELECT x FROM t", params: [], max_rows: MAX_ROWS }),
+        1,
+    ) {
+        .Answer(_, _) => panic("the database was kept"),
+        .Failed(_) => {}
+    }
+    // Its trusted key stays.
+    assert_eq(keys.value().known("notes.dafifi.net").len, 1);
+}
+
+@test
+fun rapidkoi_s_own_apps_are_never_forgotten(dir: Dir, root: Scope) {
+    let (keys, stored, mine) = three(dir, root);
+    mine.value().opened(Kept {
+        path: "builtin:settings",
+        origin: None,
+        host: None,
+        face: Face { path: "builtin:settings", name: "Settings", icon: None, colour: None },
+        first: 1,
+        last: 1,
+    });
+    let before = mine.value().apps().items.len;
+    assert_eq(forget(keys, stored, mine, "builtin:settings"), "");
+    assert_eq(mine.value().apps().items.len, before);
+}

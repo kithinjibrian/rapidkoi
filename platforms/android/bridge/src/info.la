@@ -1,0 +1,89 @@
+/**
+ * App info on Android (PRP-090): what Rapidkoi knows about one of your
+ * apps without starting it, read by core (`core.data.appfacts`) and said
+ * in the shield's words (`core.trust.shieldfacts`), as JSON for Kotlin to
+ * draw. Nothing is fetched, and whom you trust is never changed by looking.
+ *
+ * Reads the disk: Kotlin calls it off the screen's thread.
+ */
+import std.json;
+import core.data.appfacts { host_of, read_facts, trusted };
+import core.data.appslist { App as Kept };
+import core.data.store { open_data, store_at };
+import core.net.dialing { Network };
+import core.trust.shieldfacts { checked_words, date, facts_of, signature_label, size };
+import core.trust.verify { Identity, keyring_of };
+import trust { Trust };
+
+/**
+ * App info for `a` as JSON: `{"name", "version", "description",
+ * "publisher": [{"label", "value"}], "used": [{"label", "value"}], "data",
+ * "pinned", "forgettable"}`, each text empty when it's not known, in the
+ * desktop's words and order.
+ *
+ * @param folder the data folder, absolute
+ * @param pinned whether `a` is pinned
+ * @param now the time, in milliseconds since 1970, for Updates' words
+ */
+fun info_json(
+    fs: Fs,
+    reach: Network,
+    keys: Trust,
+    folder: string,
+    a: Kept,
+    pinned: bool,
+    now: i64,
+): string {
+    let held = open_data(fs, folder).ok().map(fun(dir: Dir) = store_at(dir, folder));
+    let ids: Identity[] = match host_of(a) {
+        .Some(h) => keys.known(h),
+        .None => [],
+    };
+    let f = read_facts(fs, reach, held, ids, a, trusted(keyring_of(ids), a));
+    let shield = facts_of(a.path, f.trust, f.manifest, f.cached);
+    let mut publisher = [row("Signed", signature_label(shield.signature))];
+    if let .Some(who) = shield.publisher {
+        publisher.push(row("Publisher", who));
+    }
+    if let .Some(when) = shield.since {
+        publisher.push(row("Known", when));
+    }
+    if let .Some(v) = shield.version {
+        publisher.push(row("Version", v));
+    }
+    if let .Some(c) = f.cached {
+        publisher.push(row("Updates", checked_words(c, now)));
+    }
+    let mut used: json.Value[] = [];
+    if a.first > 0 {
+        used.push(row("First opened", date(a.first)));
+    }
+    if a.last > 0 {
+        used.push(row("Last opened", date(a.last)));
+    }
+    // What the app keeps here, as the desktop counts it: its database and its kept copy.
+    let kept = f.data.unwrap_or(0) + f.cached.map(fun(c) = c.size).unwrap_or(0);
+    json.stringify(
+        json.Value.Object(Map {
+            "name": json.Value.Text(a.face.name),
+            "version": json.Value.Text(f.manifest.map(fun(m) = m.version).unwrap_or("")),
+            "description": json.Value.Text(
+                f.manifest.and_then(fun(m) = m.description).unwrap_or(""),
+            ),
+            "publisher": json.Value.Array(publisher),
+            "used": json.Value.Array(used),
+            "data": json.Value.Text(if held.is_some() { size(kept) } else { "" }),
+            "pinned": json.Value.Bool(pinned),
+            "forgettable": json.Value.Bool(forgettable(a.path)),
+        }),
+    ).expect("App info holds no floats")
+}
+
+/** Whether the app at `path` can be forgotten: Rapidkoi's own apps are part of Rapidkoi, never. */
+fun forgettable(path: string): bool = !path.starts_with("builtin:");
+
+/** One fact's row. */
+fun row(label: string, value: string): json.Value = json.Value.Object(Map {
+    "label": json.Value.Text(label),
+    "value": json.Value.Text(value),
+});

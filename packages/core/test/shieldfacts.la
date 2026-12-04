@@ -1,0 +1,49 @@
+// What Rapidkoi says about an app's trust, in its words: since when it has
+// known a publisher, when a kept copy was last checked, and sizes. Pure;
+// no display.
+import core.data.appfacts { Cached };
+import core.trust.shieldfacts { Signature, checked_words, known_since, signature_label, size };
+
+@test
+fun known_since_reads_a_date_or_says_it_was_not_recorded() {
+    // 18 October 2026, 09:00 UTC; 29 February 2000 (a leap day).
+    assert_eq(known_since(1_792_314_000_000), "Same publisher since 18 Oct 2026");
+    assert_eq(known_since(951_782_400_000), "Same publisher since 29 Feb 2000");
+    assert_eq(known_since(0), "Same publisher since first use (date not recorded)");
+}
+
+@test
+fun checked_words_say_how_long_ago_or_since_when() {
+    // 18 October 2026, 09:00 UTC.
+    let at = 1_792_314_000_000;
+    let seen = fun(checked: i64, reached: bool, now: i64) = checked_words(
+        Cached { checked: checked, reached: reached, size: 0, newer: None, moved: None },
+        now,
+    );
+    assert_eq(seen(at, true, at + 20_000), "Checked just now");
+    assert_eq(seen(at, true, at + 5 * 60_000), "Checked 5 min ago");
+    assert_eq(seen(at, true, at + 60 * 60_000), "Checked 1 hour ago");
+    assert_eq(seen(at, true, at + 3 * 60 * 60_000), "Checked 3 hours ago");
+    assert_eq(seen(at, true, at + 3 * 86_400_000), "Checked 18 Oct 2026");
+    // Offline, it says since when it hasn't been checked.
+    assert_eq(seen(at, false, at + 3 * 86_400_000), "Not checked since 18 Oct 2026");
+    assert_eq(seen(0, false, at), "Not checked yet");
+}
+
+@test
+fun a_signature_has_its_rows_words() {
+    assert_eq(
+        [Signature.Signed, Signature.NotConfirmed, Signature.NewPublisher, Signature.NotSigned].map(
+            signature_label,
+        ),
+        ["Signed app", "Not confirmed yet", "New publisher", "Not signed"],
+    );
+}
+
+@test
+fun a_size_is_in_plain_words() {
+    assert_eq(size(0), "Nothing saved");
+    assert_eq(size(900), "900 B");
+    assert_eq(size(12 * 1024), "12 KB");
+    assert_eq(size(3_565_158), "3.4 MB");
+}

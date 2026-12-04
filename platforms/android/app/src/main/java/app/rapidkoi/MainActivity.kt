@@ -96,11 +96,20 @@ class MainActivity : ComponentActivity() {
                     is Msg.LongPress -> apps.hold(msg.tab, msg.id)
                     is Msg.PinApp -> state.tabs.firstOrNull { it.host == msg.host }?.let { apps.pin(it.id) }
                     is Msg.Unpin -> apps.unpin(msg.host)
+                    is Msg.InfoPin -> apps.setPinned(msg.address, msg.on)
                     else -> {}
                 }
                 val pinsBefore = state.pins
                 state = update(state, msg)
                 apps.sync(state)
+                when (msg) {
+                    is Msg.ShowInfo -> if (state.info?.address == msg.address) apps.appInfo(msg.address)
+                    // Its tabs closed in `update` and stopped in `sync`: core forgets it once they've ended.
+                    is Msg.Forget -> apps.forget(msg.address)
+                    // All apps lists your apps again, without the one forgotten.
+                    is Msg.Forgot -> apps.changed(state)
+                    else -> {}
+                }
                 // All apps shows which apps are pinned: it hears when that changed.
                 if (msg is Msg.Pinned && state.pins != pinsBefore) apps.changed(state)
             }
@@ -111,6 +120,13 @@ class MainActivity : ComponentActivity() {
                 apps.sync(state)
                 for (msg in apps.shown) send(msg)
             }
+            // What went wrong shows for a few seconds.
+            LaunchedEffect(state.notice) {
+                if (state.notice != null) {
+                    delay(4_000)
+                    send(Msg.NoticeGone)
+                }
+            }
             // "5 minutes ago" stays true: the tab in front is drawn again each minute.
             LaunchedEffect(Unit) {
                 while (true) {
@@ -118,8 +134,8 @@ class MainActivity : ComponentActivity() {
                     apps.redraw(state.current)
                 }
             }
-            // The shell takes Back only to close the menu or show itself;
-            // otherwise Back is Android's.
+            // The shell takes Back only to close the menu, App info or its
+            // question, or to show itself; otherwise Back is Android's.
             BackHandler(enabled = handlesBack(state)) { send(Msg.Back) }
             Shell(state, send)
         }

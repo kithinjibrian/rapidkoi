@@ -1,0 +1,152 @@
+/**
+ * What Rapidkoi knows about one of your apps without starting it, on every
+ * platform, for App info: its manifest and trust, checked as opening
+ * would check them, its kept copy's facts, and its database's size.
+ * Nothing is fetched, and whom you trust is never changed by looking.
+ *
+ * Reads the disk: run `read_facts` in a task, or off the screen's thread.
+ */
+import std.crypto { equal };
+import bundles.builtins { SETTINGS };
+import bundles.loader { Checked, Origin, checked_bytes, checked_file, vetted };
+import bundles.bundle { Manifest };
+import data.appslist { App };
+import data.databases { name_of, size_of as database_size };
+import data.kept { files, has, kept_for, read_meta, size_of };
+import data.store { Store };
+import net.address { is_address, parse, shown };
+import net.dialing { Network };
+import trust.verify { Identity, Keyring, Standing, Trust, check_site_at, keyring_of, known_for };
+
+/** Settings' path and key: no host or file, so a name of its own. */
+const SETTINGS_KEY: string = "builtin:settings";
+
+/** A signed app's kept copy, as Rapidkoi last checked it against its site. */
+public struct Cached {
+    /** When its site was last reached and checked, in milliseconds since 1970, or 0 for never. */
+    public checked: i64,
+    /** Whether the last try reached the site: false when offline. */
+    public reached: bool,
+    /** How many bytes the kept copy takes. */
+    public size: i64,
+    /** A newer version kept and not yet running here, which the address box offers. */
+    public newer: Option<string>,
+    /** The key its site moved on to. The copy you have stays the version you chose, and doesn't update. */
+    public moved: Option<u8[]>,
+} with Eq
+
+/** What was read for an app that isn't open: each part `None` when it couldn't be read. */
+public struct Facts {
+    /** Its manifest, checked as at opening. */
+    public manifest: Option<Manifest>,
+    /** Who signed it, checked as at opening, or as last trusted. */
+    public trust: Option<Trust>,
+    /** Its kept copy, when it's a signed app Rapidkoi keeps. */
+    public cached: Option<Cached>,
+    /** Its database's size in bytes. */
+    public data: Option<i64>,
+} with Eq
+
+/** Nothing read. */
+public fun no_facts(): Facts = Facts { manifest: None, trust: None, cached: None, data: None };
+
+/**
+ * Reads what App info needs for an app that isn't running, checked as
+ * opening would check it, without starting it or fetching anything:
+ * Settings' bundle, a local file, or a signed app's kept copy; and its
+ * database's size. Other built-in apps give no manifest.
+ *
+ * @param held the data folder, when there is one
+ * @param ids whom you trust, a copy: what's read is never recorded
+ * @param before the app's trust as known before reading, kept when nothing read gives one
+ */
+public fun read_facts(
+    fs: Fs,
+    reach: Network,
+    held: Option<Store>,
+    ids: Identity[],
+    a: App,
+    before: Option<Trust>,
+): Facts {
+    let ring = keyring_of(ids);
+    let mut f = no_facts();
+    if a.path == SETTINGS_KEY {
+        f = from_checked(checked_bytes(ring, "settings.rkb", SETTINGS, Origin.BuiltIn).ok());
+    } else if !is_address(a.path) && !a.path.starts_with("builtin:") {
+        f = from_checked(checked_file(fs, reach, ring, a.path).ok());
+    } else {
+        match (held, host_of(a), a.origin) {
+            (.Some(s), .Some(h), .Some(o)) => {
+                let k = kept_for(s, h, o);
+                if has(k) {
+                    // It's checked as a site is, but the result isn't
+                    // recorded, so looking at an app never changes whom you
+                    // trust.
+                    f = from_checked(
+                        check_site_at(
+                            known_for(ring, h),
+                            h,
+                            files(k),
+                            None,
+                            reach.clock.now_ms(),
+                        ).ok().and_then(
+                            fun(vr) = vetted(vr.0.opened, Some(vr.0.trust), Origin.External).ok(),
+                        ),
+                    );
+                    let meta = read_meta(k);
+                    f = Facts {
+                        cached: Some(Cached {
+                            checked: meta.map(fun(x) = x.checked).unwrap_or(0),
+                            reached: false,
+                            size: size_of(k),
+                            newer: None,
+                            moved: meta.and_then(fun(x) = x.moved),
+                        }),
+                        ..f,
+                    };
+                }
+            }
+            _ => {}
+        }
+    }
+    let trust = match f.trust {
+        .Some(t) => Some(t),
+        .None => before,
+    };
+    let data = match held {
+        .Some(s) => name_of(trust, a.path).map(fun(name: string) = database_size(fs, s, name)),
+        .None => None,
+    };
+    Facts { data: data, ..f }
+}
+
+/** An app's host: as your apps keep it, or else its address's for a signed app. */
+public fun host_of(a: App): Option<string> = match (a.host, a.origin) {
+    (.Some(h), _) => Some(h),
+    (.None, .Some(_)) if is_address(a.path) => parse(a.path).ok().map(shown),
+    _ => None,
+};
+
+/** An app's trust as the keyring has it: the identity with its first key, trusted. */
+public fun trusted(ring: Keyring, a: App): Option<Trust> = match (host_of(a), a.origin) {
+    (.Some(h), .Some(o)) => known_for(ring, h).iter().find(
+        fun(k: Identity) = equal(k.origin, o),
+    ).map(
+        fun(k: Identity) = Trust {
+            host: h,
+            key: k.key,
+            standing: Standing.Trusted,
+            build: [],
+            separate: k.separate,
+            since: k.since,
+            origin: k.origin,
+        },
+    ),
+    _ => None,
+};
+
+/** A checked app's manifest and trust. */
+fun from_checked(c: Option<Checked>): Facts = match c {
+    .Some(x) => Facts { manifest: x.manifest, trust: x.trust, ..no_facts() },
+    .None => no_facts(),
+};

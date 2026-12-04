@@ -12,6 +12,10 @@ package app.rapidkoi
  * All apps (PRP-089) is Rapidkoi's own app, in a tab the dock doesn't
  * draw: its button opens it and closes it again, and going to any other
  * tab closes it, as on the desktop.
+ *
+ * App info (PRP-090) opens in All apps' place, for the app All apps named,
+ * with Forget's question when its Forget was asked; it closes with All
+ * apps.
  */
 
 /** All apps' tab's host: no address, so a name of its own, as the desktop's. */
@@ -20,6 +24,25 @@ const val ALL_APPS = "builtin:allapps"
 
 /** A pinned app, in the sidebar's top part: its name, its host, its colour (ARGB), or null when it names none. */
 data class Pin(val name: String, val host: String, val colour: Long?)
+
+/** A fact's row in App info: its label and its value, in the desktop's words. */
+data class Fact(val label: String, val value: String)
+
+/** What core read about an app for App info, without starting it; texts empty when not known. */
+data class AppFacts(
+    val name: String,
+    val version: String,
+    val description: String,
+    val publisher: List<Fact>,
+    val used: List<Fact>,
+    /** What it keeps here, in words; empty when there's no data folder. */
+    val data: String,
+    /** Whether it can be forgotten: Rapidkoi's own apps can't. */
+    val forgettable: Boolean,
+)
+
+/** App info, open in All apps' place: for the app at `address`, its facts once read, and Forget's question. */
+data class Info(val address: String, val asking: Boolean, val facts: AppFacts? = null)
 
 /**
  * An open tab: an app by its host, or an empty tab (`host` null), and the
@@ -46,6 +69,10 @@ data class ShellState(
     val holding: String? = null,
     /** The tab in front when All apps opened, to go back to when its button closes it. */
     val beforeAllApps: Int? = null,
+    /** App info, in All apps' place; null when it's closed. */
+    val info: Info? = null,
+    /** What went wrong, shown at the bottom of the page for a few seconds; null when nothing did. */
+    val notice: String? = null,
 ) {
     companion object {
         /** A new window: one empty tab, the shell shown, no pins until core's arrive. */
@@ -128,6 +155,30 @@ sealed interface Msg {
 
     /** Unpin, in the menu of the pin at `host`: core's to do. */
     data class Unpin(val host: String) : Msg
+
+    /** All apps asked App info for the app at `address`, with Forget's question when `forget`. */
+    data class ShowInfo(val address: String, val forget: Boolean) : Msg
+
+    /** App info's facts for the app at `address` arrived. */
+    data class Facts(val address: String, val facts: AppFacts) : Msg
+
+    /** App info's Pin to dock (`on`) or Unpin from dock: core's to do; the pins follow. */
+    data class InfoPin(val address: String, val on: Boolean) : Msg
+
+    /** Forget this app…: the question. */
+    data object AskForget : Msg
+
+    /** Cancel, in Forget's question. */
+    data object KeepApp : Msg
+
+    /** Forget, in Forget's question: the app's tabs close, and core forgets it once they've ended. */
+    data class Forget(val address: String) : Msg
+
+    /** Core forgot the app: `said` when its data couldn't all be removed. */
+    data class Forgot(val said: String?) : Msg
+
+    /** The notice's few seconds are up. */
+    data object NoticeGone : Msg
 }
 
 /** The tabs whose app runs in core: every tab with a host, All apps' included, its host by its id. */
@@ -143,10 +194,10 @@ fun holdChoice(s: ShellState, host: String): Msg = if (s.isPinned(host)) Msg.Unp
 fun ShellState.front(): Tab = tabs.first { it.id == current }
 
 /**
- * Whether the shell takes Back: to close the menu, or to show a hidden
- * shell. Otherwise Back is Android's (and, once apps run, the app's first).
+ * Whether the shell takes Back: to close the menu, App info or its
+ * question, or to show a hidden shell. Otherwise Back is Android's (and, once apps run, the app's first).
  */
-fun handlesBack(s: ShellState): Boolean = s.menu || !s.shown
+fun handlesBack(s: ShellState): Boolean = s.menu || !s.shown || s.info != null
 
 /** All apps' tab, when it's open. */
 fun ShellState.allApps(): Tab? = tabs.firstOrNull { it.host == ALL_APPS }
@@ -159,7 +210,7 @@ fun update(s: ShellState, msg: Msg): ShellState {
     val after = step(s, msg)
     val all = after.allApps() ?: return after
     return if (s.current == all.id && after.current != all.id) {
-        closed(after, all.id).copy(beforeAllApps = null)
+        closed(after, all.id).copy(beforeAllApps = null, info = null)
     } else {
         after
     }
@@ -193,7 +244,7 @@ private fun step(s: ShellState, msg: Msg): ShellState = when (msg) {
             s.current == all.id -> {
                 val gone = closed(s, all.id)
                 val back = s.beforeAllApps?.takeIf { id -> gone.tabs.any { it.id == id } }
-                (if (back != null) gone.copy(current = back) else gone).copy(beforeAllApps = null)
+                (if (back != null) gone.copy(current = back) else gone).copy(beforeAllApps = null, info = null)
             }
             else -> s.copy(current = all.id, shown = true, draft = "")
         }
@@ -207,6 +258,8 @@ private fun step(s: ShellState, msg: Msg): ShellState = when (msg) {
     Msg.Handle -> s.copy(shown = true)
     Msg.Back -> when {
         s.menu -> s.copy(menu = false)
+        s.info?.asking == true -> s.copy(info = s.info.copy(asking = false))
+        s.info != null -> s.copy(info = null)
         !s.shown -> s.copy(shown = true)
         else -> s
     }
@@ -220,6 +273,20 @@ private fun step(s: ShellState, msg: Msg): ShellState = when (msg) {
     is Msg.Hold -> s.copy(holding = msg.host)
     // Core pins or unpins, and the pins it then keeps arrive as `Pinned`.
     Msg.LetGo, is Msg.PinApp, is Msg.Unpin -> s.copy(holding = null)
+    // Only while All apps is in front, whose place it takes.
+    is Msg.ShowInfo -> if (s.front().host == ALL_APPS) s.copy(info = Info(msg.address, msg.forget)) else s
+    // Facts for an App info since closed, or another app's, go nowhere.
+    is Msg.Facts -> if (s.info?.address == msg.address) s.copy(info = s.info.copy(facts = msg.facts)) else s
+    is Msg.InfoPin -> s
+    Msg.AskForget -> s.copy(info = s.info?.copy(asking = true))
+    Msg.KeepApp -> s.copy(info = s.info?.copy(asking = false))
+    is Msg.Forget -> {
+        val host = hostOf(msg.address)
+        val gone = s.tabs.filter { it.host != null && it.host == host }.fold(s) { at, t -> closed(at, t.id) }
+        gone.copy(info = null)
+    }
+    is Msg.Forgot -> s.copy(notice = msg.said)
+    Msg.NoticeGone -> s.copy(notice = null)
 }
 
 /** The app at `host`'s tab in front, opened if it isn't. */

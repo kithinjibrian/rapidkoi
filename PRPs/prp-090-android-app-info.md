@@ -1,6 +1,6 @@
 ## FEATURE: Rapidkoi for Android shows App info and forgets apps
 
-**Status:** proposed 2026-12-04. Asked for by the owner (2026-12-04): "What the phone has": App info shows the desktop's left column and App data, while Account and App settings wait until the phone has identity and people; "In All apps' place", as on the desktop. Builds on PRP-089 (All apps on the phone), where App info and Forget did nothing. Pictures are still PRP-088, waiting on lughac (0.18.34 passes no bytes across `--jni`).
+**Status:** approved 2026-12-04. Asked for by the owner (2026-12-04): "What the phone has": App info shows the desktop's left column and App data, while Account and App settings wait until the phone has identity and people; "In All apps' place", as on the desktop. Builds on PRP-089 (All apps on the phone), where App info and Forget did nothing. Pictures are still PRP-088, waiting on lughac (0.18.34 passes no bytes across `--jni`).
 
 ## OBJECTIVE
 On the phone, All apps' App info opens Rapidkoi's App info for that app, in All apps' place. It shows the app's letter, name and version, its description, **Open** and **Pin to dock** (or **Unpin from dock**), and these sections:
@@ -93,14 +93,14 @@ Back closes the question, then App info. Leaving All apps closes App info with i
 - **Security:** no new host function. All apps gets no more than before: it names an app by its index, and Rapidkoi decides everything else. App info's facts never reach a guest. Forget removes files only under the data folder, named by core's own naming (`kept_for`, the database's name), never by anything an app sent. This needs your review, as it deletes files.
 
 ## TESTS
-- [ ] Core `test/appfacts.la`, `test/shieldfacts.la`, `test/forgetting.la`: moved from the shell's tests where they exist. Plus: a kept copy's facts read without recording trust; each signature's words; Forget removing both, and the sentence when each can't be removed.
-- [ ] Shell: App info's, the shield's and the ⚙'s existing tests pass unchanged.
-- [ ] Bridge:
+- [x] Core `test/appfacts.la`, `test/shieldfacts.la`, `test/forgetting.la`: moved from the shell's tests where they exist. Plus: a kept copy's facts read without recording trust; each signature's words; Forget removing both, and the sentence when each can't be removed.
+- [x] Shell: App info's, the shield's and the ⚙'s existing tests pass unchanged.
+- [x] Bridge:
   - All apps' App info and Forget give the address once, Forget marked;
   - Rapidkoi's own apps aren't forgotten;
   - `app_info` for a kept app gives its rows;
   - `forget` removes the database, the kept copy, the pin and the app from your apps, and keeps the trusted key.
-- [ ] Kotlin:
+- [x] Kotlin:
   - App info opens over All apps and closes with Back, after the question;
   - leaving All apps closes it;
   - Forget's question shows, and Cancel keeps the app;
@@ -109,6 +109,6 @@ Back closes the question, then App info. Leaving All apps closes App info with i
 
 ## ACCEPTANCE
 - [ ] `./scripts/check.sh` passes, and the bridge's and Kotlin's tests.
-- [ ] `./platforms/android/build.sh debug` builds and installs.
+- [x] `./platforms/android/build.sh debug` builds and installs.
 - [ ] For the owner, on the phone: All apps › App info on Notes shows its facts. Pin and Unpin follow in the dock. Forget asks first; then Notes' tab closes, it leaves All apps and the dock, and opening it again starts with no notes.
 - [ ] For the owner, on the desktop: App info, the shield and the ⚙ look as before.
