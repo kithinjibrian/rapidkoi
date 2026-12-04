@@ -5,17 +5,18 @@
 // out of the actor to be sent, and their replies wait for a round.
 import cbor { Value };
 import core.data.databases { Call, name_of };
-import core.guest.effectkinds { Query };
+import core.guest.effectkinds { BatchStep, Query };
 import core.guest.limits { MAX_ROWS };
 import core.net.dialing { reaching };
 import core.net.network { Reply };
 import std.http { Request as Incoming, Response };
-import bridge.app { App, sent };
+import bridge.app { App };
+import bridge.outgoing { sent };
 import bridge.data { Data };
 import bridge.trust { Trust };
 import bridge.yours { Yours };
 import support { bundled, serving };
-import testkit { TestFs, counting, guest_of, counter_tree, result_of, kv, t };
+import testkit { TestFs, boxed, counting, guest_of, counter_tree, leaf, png, result_of, kv, t };
 import std.task { sleep };
 
 /** The library's actors, started on the test's folder. */
@@ -216,7 +217,7 @@ fun a_request_is_sent_outside_the_app_and_answered_in_a_round(
             .Got(status, _, body) => assert_eq((status, body), (200, "GET".to_bytes())),
             .Failed(why) => panic(why),
         }
-        running.arrived(o.msg, got);
+        running.arrived(o.to, got);
         assert_eq((running.sending(), running.waiting()), (0, true));
         assert_eq(running.answer(0), false);
         server.cancel("done");
@@ -261,7 +262,7 @@ fun a_reply_after_the_app_closed_is_dropped(dir: Dir, root: Scope, net: Net, clo
         let o = running.take().unwrap();
         server.cancel("done");
         running.close();
-        running.arrived(o.msg, Reply.Failed("late"));
+        running.arrived(o.to, Reply.Failed("late"));
         // Its page has stopped, so the round drops it.
         assert_eq(running.answer(0), false);
         running.stop();
@@ -312,5 +313,86 @@ fun an_app_that_didnt_open_isnt_kept_or_pinned(dir: Dir, root: Scope, net: Net, 
     assert_eq(running.place(5), None);
     assert_eq(l.mine.apps().items.len, 0);
     running.stop();
+    stopped(l);
+}
+
+/** An app showing one picture from `src`, whose every update keeps its state. */
+fun picturing(src: string): string = guest_of(
+    result_of(kv([])),
+    None,
+    Some(result_of(kv([]))),
+    cbor.encode(boxed([], [leaf("image", [("src", t(src)), ("on_load", t("shown"))])])),
+);
+
+/** A development server for the app in `body`, with a 2 × 2 PNG at `/cat.png`. */
+fun with_picture(net: Net, port: i64, body: u8[]): Result<(), string> = http.serve(
+    net,
+    "127.0.0.1:{port}",
+    fun(r: Incoming): Response = if r.path == "/.well-known/rapidkoi/app.rkb" {
+        http.bytes(200, body)
+    } else if r.path == "/cat.png" {
+        http.bytes(200, png(2, 2))
+    } else {
+        http.text(404, "")
+    },
+);
+
+@test
+fun a_server_s_picture_shows_after_it_s_fetched_and_a_round(
+    dir: Dir,
+    root: Scope,
+    net: Net,
+    clock: Clock,
+) {
+    let l = library(dir, root);
+    let src = "http://localhost:18805/cat.png";
+    let r = scope s {
+        let server = s.spawn(with_picture(net, 18805, bundled(picturing(src), 11)));
+        sleep(100);
+        let running = running_at(dir, root, l, net, clock, "rapidkoi://localhost:18805");
+        // It waits to be sent, as a request does, and is drawn empty meanwhile.
+        assert_eq((running.sending(), running.waiting()), (1, false));
+        assert(!running.screen(0, Map<i64, i64> {}).contains("\"p\""));
+        let o = running.take().unwrap();
+        assert_eq(running.take().is_none(), true);
+        running.arrived(o.to, sent(o, reaching(net, clock)));
+        assert_eq(running.waiting(), true);
+        assert_eq(running.answer(0), false);
+        assert(running.screen(0, Map<i64, i64> {}).contains("\"p\":0"));
+        assert_eq(running.picture(0), Some(png(2, 2)));
+        server.cancel("done");
+        running.close();
+        running.stop();
+    };
+    r.unwrap();
+    stopped(l);
+}
+
+@test
+fun a_stored_picture_is_read_in_a_round(dir: Dir, root: Scope, net: Net, clock: Clock) {
+    let l = library(dir, root);
+    let at = "rapidkoi://localhost:18806";
+    let wrote = l.stored.call(
+        name_of(None, at).unwrap(),
+        Call.Write([BatchStep.BlobSet("cat", png(2, 2), None)]),
+        0,
+    );
+    assert(match wrote {
+        .Answer(_, _) => true,
+        .Failed(_) => false,
+    });
+    let r = scope s {
+        let server = s.spawn(serving(net, 18806, 200, bundled(picturing("blob:cat"), 11)));
+        sleep(100);
+        let running = running_at(dir, root, l, net, clock, at);
+        assert_eq((running.sending(), running.waiting()), (0, true));
+        assert_eq(running.answer(0), false);
+        assert(running.screen(0, Map<i64, i64> {}).contains("\"p\":0"));
+        assert_eq(running.picture(0), Some(png(2, 2)));
+        server.cancel("done");
+        running.close();
+        running.stop();
+    };
+    r.unwrap();
     stopped(l);
 }

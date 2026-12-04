@@ -182,12 +182,14 @@ fun DrawingView(d: Drawing, cover: Boolean, modifier: Modifier = Modifier) {
 
 /**
  * What a screen's picture shows in its box: its drawing, an app's letter
- * mark, or nothing while it comes, so nothing moves when it arrives.
+ * mark, Rapidkoi's broken-picture mark when it can't be shown, or nothing
+ * while it comes, so nothing moves when it arrives.
  */
 @Composable
 fun PictureContent(n: Node.Picture, d: Drawing?) {
     when {
         n.letter != null -> LetterMark(n.letter)
+        n.broken -> DrawingView(Drawing.Broken, n.cover)
         d != null -> DrawingView(d, n.cover)
     }
 }

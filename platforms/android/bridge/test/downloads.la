@@ -1,0 +1,150 @@
+// A screen's pictures from servers and storage on Android (PRP-092): what
+// comes, what stops the app, what's kept or failed when a result lands,
+// and what the app hears. Pure: trees are read from CBOR as a guest's
+// would be, with no guest.
+import bridge.downloads { Pictured, no_pictures, looked, landed, telling, begun };
+import bridge.page { Page };
+import bridge.pending { Role, Rules };
+import core.guest.events { Happened };
+import core.guest.nodes { Node };
+import core.guest.tree { read_tree };
+import core.net.downloaded { Kept };
+import core.net.network { Reply, Request };
+import core.net.requests { allowed_for };
+import cbor { Value, encode };
+import testkit { boxed, guest_of, leaf, png, result_of, kv, t };
+import support { started };
+
+const AT: string = "http://localhost:8000";
+
+fun read(shape: Value): Node = read_tree(encode(shape)).expect("the fixture is a valid tree").root;
+
+fun image(src: string): Value = leaf("image", [
+    ("src", t(src)),
+    ("on_load", t("loaded")),
+    ("on_fail", t("failed")),
+]);
+
+fun screen(sources: string[]): Node = read(boxed([], sources.map(image)));
+
+/** The rules of an app from `rapidkoi://localhost:8000`, keeping data or not. */
+fun rules(data: bool): Rules = Rules {
+    allowed: allowed_for(None, "rapidkoi://localhost:8000", [], []),
+    name: "Pictures",
+    data: data,
+    role: Role.Outside,
+};
+
+fun ok(body: u8[]): Reply {
+    let no_headers: Map<string, string> = Map {};
+    Reply.Got(200, no_headers, body)
+}
+
+fun looked_at(root: Node, s: Pictured, data: bool): (Pictured, (string, string)[]) = looked(
+    root,
+    s,
+    rules(data),
+).expect("it may have them");
+
+@test
+fun a_screen_s_server_pictures_come_six_at_a_time_in_order_as_plain_gets() {
+    let mut sources: string[] = [];
+    for i of range(0, 8) {
+        sources.push("{AT}/{i}.png");
+    }
+    let (s, refused) = looked_at(screen(["asset:a.png"] + sources), no_pictures(), false);
+    assert_eq(refused.len, 0);
+    assert_eq(s.fetching.map(fun(f: (string, Request)) = f.0), [
+        "{AT}/0.png",
+        "{AT}/1.png",
+        "{AT}/2.png",
+        "{AT}/3.png",
+        "{AT}/4.png",
+        "{AT}/5.png",
+    ]);
+    let r = s.fetching[0].1;
+    assert_eq((r.method, r.headers.len, r.body.len), ("GET", 0, 0));
+    // The bundle's picture is the bundle's: nothing comes for it.
+    assert(!s.kept.any(fun(e: (string, Kept)) = e.0 == "asset:a.png"));
+}
+
+@test
+fun a_server_the_app_may_not_reach_stops_it() {
+    assert(looked(screen(["https://api.acme.com/a.png"]), no_pictures(), rules(true)).is_err());
+}
+
+@test
+fun a_stored_picture_is_read_in_the_round_or_fails_without_data() {
+    let (s, refused) = looked_at(screen(["blob:cat"]), no_pictures(), true);
+    assert_eq((s.reading, refused.len), ([("blob:cat", "cat")], 0));
+    let (none, why) = looked_at(screen(["blob:cat"]), no_pictures(), false);
+    assert_eq((none.reading.len, none.kept), (0, [("blob:cat", Kept.Gone)]));
+    assert_eq(why, [("blob:cat", "This app keeps no files here")]);
+}
+
+@test
+fun a_result_is_kept_and_the_app_hears_on_load() {
+    let root = screen(["{AT}/a.png"]);
+    let (s, _) = looked_at(root, no_pictures(), false);
+    let (kept, told) = landed(root, s.kept, "{AT}/a.png", ok(png(2, 2)));
+    assert_eq(kept, [("{AT}/a.png", Kept.Here(png(2, 2), 16, 1))]);
+    assert_eq(told, Some(Ok(())));
+    assert(match telling(root, "{AT}/a.png", Ok(())) {
+        .Some(.Message(msg, .None)) => msg == t("loaded"),
+        _ => false,
+    });
+}
+
+@test
+fun a_bad_result_fails_with_the_sentence_and_the_app_hears_on_fail() {
+    let root = screen(["{AT}/a.png"]);
+    let (s, _) = looked_at(root, no_pictures(), false);
+    let (kept, told) = landed(root, s.kept, "{AT}/a.png", ok([1, 2, 3]));
+    assert_eq(kept, [("{AT}/a.png", Kept.Gone)]);
+    assert_eq(told, Some(Err("This picture isn't a PNG or JPEG")));
+    assert(match telling(root, "{AT}/a.png", Err("This picture isn't a PNG or JPEG")) {
+        .Some(.Message(msg, .Some(why))) => msg == t(
+            "failed",
+        ) && why == "This picture isn't a PNG or JPEG",
+        _ => false,
+    });
+}
+
+@test
+fun a_result_no_longer_on_screen_or_not_coming_is_dropped() {
+    let (s, _) = looked_at(screen(["{AT}/a.png"]), no_pictures(), false);
+    let (kept, told) = landed(screen([]), s.kept, "{AT}/a.png", ok(png(2, 2)));
+    assert_eq((kept.len, told), (0, None));
+    let (again, none) = landed(screen(["{AT}/b.png"]), [], "{AT}/b.png", ok(png(2, 2)));
+    assert_eq((again.len, none), (0, None));
+}
+
+@test
+fun a_failed_picture_is_tried_again_when_named_again() {
+    let root = screen(["{AT}/a.png"]);
+    let gone = Pictured { kept: [("{AT}/a.png", Kept.Gone)], ..no_pictures() };
+    // Still named, it stays failed.
+    let (s, _) = looked_at(root, gone, false);
+    assert_eq(s.fetching.len, 0);
+    // Off screen it's forgotten, so naming it again sends it again.
+    let (off, _) = looked_at(screen([]), gone, false);
+    assert_eq(off.kept.len, 0);
+    let (back, _) = looked_at(root, off, false);
+    assert_eq(back.fetching.len, 1);
+}
+
+@test
+fun a_screen_naming_a_server_the_app_may_not_reach_stops_it_with_why() {
+    let wat = guest_of(
+        result_of(kv([])),
+        None,
+        None,
+        encode(boxed([], [image("https://api.acme.com/a.png")])),
+    );
+    let run = begun((started(wat), []), rules(true));
+    assert(match run.page {
+        .Stopped(why) => why.contains("api.acme.com"),
+        _ => false,
+    });
+    assert_eq(run.pictured.kept.len, 0);
+}

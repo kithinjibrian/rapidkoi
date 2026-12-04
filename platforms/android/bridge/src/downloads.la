@@ -1,0 +1,227 @@
+/**
+ * An app's pictures from its servers and its own storage on Android
+ * (PRP-092), as the desktop's `net.downloads` keeps them, on core's rules
+ * (`core.net.downloaded`). After each step the screen's pictures are
+ * checked (`looked`): a server's must be one the app may reach, or the app
+ * stops; at most `MAX_DOWNLOADS` come at once, in the order the screen
+ * shows them. A server's waits for Kotlin's `fetch` to send it, a stored
+ * one (`blob:`) for the round to read it; each result waits for the round
+ * (`landed`), and the app is told through the picture's `on_load` or
+ * `on_fail` (`telling`). The actor steps its app through `went` and
+ * `told`, so every new screen is checked.
+ */
+import cbor { Value };
+import core.guest.effectkinds { Effect };
+import core.guest.events { Happened };
+import core.guest.limits { MAX_DOWNLOADS };
+import core.guest.nodes { Node, Picture };
+import core.guest.pictures { asset_of, blob_of, cant_have, icon_of, pictures_in };
+import core.net.downloaded { Kept, checked, evicted, decoded, stamp_of };
+import core.net.network { NetworkError, Reply, Request, check_request, reason };
+import page { Page, close, step };
+import pending { Asks, Rules, kept as kept_asks, no_asks };
+
+/** What an app has of its pictures from servers and storage, and what they wait on. */
+struct Pictured {
+    /** What it has of each, by source. */
+    kept: (string, Kept)[],
+    /** Server pictures waiting for Kotlin's `fetch`: each source and its checked GET. */
+    fetching: (string, Request)[],
+    /** Stored pictures waiting for the round: each source and its blob's key. */
+    reading: (string, string)[],
+    /** Results waiting for the round, by source. */
+    came: (string, Reply)[],
+}
+
+/** No pictures. */
+fun no_pictures(): Pictured = Pictured { kept: [], fetching: [], reading: [], came: [] };
+
+/** An app's page, with what it asked for and what it has of its pictures. */
+struct Run {
+    page: Page,
+    asks: Asks,
+    pictured: Pictured,
+}
+
+/**
+ * `run` after a step gave `stepped`, a page and what it asked for: the
+ * asks kept and the new screen's pictures checked. Pictures that fail at
+ * once are told to the app, and each telling's screen is checked in turn.
+ * A screen naming a server the app may not reach stops it; a stopped app
+ * has no pictures.
+ */
+fun went(run: Run, stepped: (Page, Effect[]), r: Rules): Run {
+    let (p, asked) = stepped;
+    let asks = kept_asks(run.asks, asked, r);
+    let root = match p {
+        .Running(_, _, d, _) => d.root,
+        .Stopped(_) => {
+            return Run { page: p, asks: asks, pictured: no_pictures() };
+        }
+    };
+    match looked(root, run.pictured, r) {
+        .Err(why) => {
+            close(p);
+            Run { page: Page.Stopped(cant_have(why)), asks: asks, pictured: no_pictures() }
+        }
+        .Ok((pictured, refused)) => {
+            let mut out = Run { page: p, asks: asks, pictured: pictured };
+            // Each failed now and stays failed while named, so the next
+            // check refuses none of them again.
+            for (source, why) of refused {
+                out = told(out, source, Err(why), r);
+            }
+            out
+        }
+    }
+}
+
+/** The run of a page just started, which asked for `stepped.1`. */
+fun begun(stepped: (Page, Effect[]), r: Rules): Run = went(
+    Run { page: stepped.0, asks: no_asks(), pictured: no_pictures() },
+    stepped,
+    r,
+);
+
+/** Whether answers or pictures wait for a round. */
+fun due(
+    run: Run,
+): bool = run.asks.queue.len > 0 || run.pictured.reading.len > 0 || run.pictured.came.len > 0;
+
+/**
+ * `run` with `results` taken in, in order (`landed`), the app told of
+ * each; a stopped app's are dropped.
+ */
+fun taken_in(run: Run, results: (string, Reply)[], r: Rules): Run {
+    let mut out = run;
+    for (source, got) of results {
+        if let .Running(_, _, d, _) = out.page {
+            let (kept, outcome) = landed(d.root, out.pictured.kept, source, got);
+            out.pictured.kept = kept;
+            if let .Some(o) = outcome {
+                out = told(out, source, o, r);
+            }
+        }
+    }
+    out
+}
+
+/** `run` after the app is told of `source`'s outcome, when the picture names a message for it. */
+fun told(run: Run, source: string, outcome: Result<(), string>, r: Rules): Run = match run.page {
+    .Running(_, _, d, _) => match telling(d.root, source, outcome) {
+        .Some(h) => went(run, step(run.page, h), r),
+        .None => run,
+    },
+    .Stopped(_) => run,
+};
+
+/**
+ * The screen in `root` checked for its pictures: what's kept brought up to
+ * date, new ones waiting to come, and the pictures that fail at once with
+ * the sentence the app gets (a stored one from an app that keeps no data,
+ * or a host switched off).
+ *
+ * @returns why the app stops when it names a server it may not reach
+ */
+fun looked(root: Node, s: Pictured, r: Rules): Result<(Pictured, (string, string)[]), string> {
+    let wanted = pictures_in(root).filter(
+        fun(q: Picture) = asset_of(q.source).is_none() && icon_of(q.source).is_none(),
+    ).map(fun(q: Picture) = q.source);
+    let on = fun(source: string): bool = wanted.any(fun(w: string) = w == source);
+    // Each check stamps what's on screen, so the least recently shown can
+    // be dropped first.
+    let now = stamp_of(s.kept) + 1;
+    let mut kept: (string, Kept)[] = [];
+    for (source, k) of s.kept {
+        match k {
+            .Here(b, d, _) if on(source) => kept.push((source, Kept.Here(b, d, now))),
+            // A failed picture is tried again when the screen names it again.
+            .Gone if !on(source) => {}
+            _ => kept.push((source, k)),
+        }
+    }
+    let mut out = Pictured { kept: kept, ..s };
+    let mut coming = kept.filter(fun(e: (string, Kept)) = e.1 == Kept.Coming).len;
+    let mut refused: (string, string)[] = [];
+    for source of wanted {
+        if out.kept.any(fun(e: (string, Kept)) = e.0 == source) || coming >= MAX_DOWNLOADS {
+            continue;
+        }
+        // A blob the app stored is read from its own database: no server is involved.
+        if let .Some(key) = blob_of(source) {
+            if r.data {
+                out.kept.push((source, Kept.Coming));
+                out.reading.push((source, key));
+                coming += 1;
+            } else {
+                out.kept.push((source, Kept.Gone));
+                refused.push((source, "This app keeps no files here"));
+            }
+            continue;
+        }
+        let get = Request { method: "GET", url: source, headers: [], body: [] };
+        match check_request(get, r.allowed) {
+            .Ok(c) => {
+                out.kept.push((source, Kept.Coming));
+                out.fetching.push((source, c));
+                coming += 1;
+            }
+            // Switched off by the person: the picture fails, the app runs on.
+            .Err(.Off(host)) => {
+                out.kept.push((source, Kept.Gone));
+                refused.push((source, reason(NetworkError.Off(host), r.name)));
+            }
+            .Err(e) => {
+                return Err(reason(e, r.name));
+            }
+        }
+    }
+    out.kept = evicted(out.kept, on);
+    Ok((out, refused))
+}
+
+/**
+ * A result for `source` taken into what's kept: dropped when the picture
+ * isn't coming or the screen in `root` no longer names it; otherwise
+ * checked, and kept or failed.
+ *
+ * @returns what's kept, and what the app is told: `None` when dropped
+ */
+fun landed(
+    root: Node,
+    kept: (string, Kept)[],
+    source: string,
+    got: Reply,
+): ((string, Kept)[], Option<Result<(), string>>) {
+    if !kept.any(fun(e: (string, Kept)) = e.0 == source && e.1 == Kept.Coming) {
+        return (kept, None);
+    }
+    let rest = kept.filter(fun(e: (string, Kept)) = e.0 != source);
+    if !pictures_in(root).any(fun(q: Picture) = q.source == source) {
+        return (rest, None);
+    }
+    match checked(got, decoded(rest)) {
+        .Ok((bytes, size)) => (
+            rest + [(source, Kept.Here(bytes, size, stamp_of(kept) + 1))],
+            Some(Ok(())),
+        ),
+        .Err(why) => (rest + [(source, Kept.Gone)], Some(Err(why))),
+    }
+}
+
+/**
+ * What the app hears of `source`'s outcome: its `on_load`, or its
+ * `on_fail` with the sentence as the value, as a press's message goes in;
+ * `None` when the picture names no message for it.
+ */
+fun telling(root: Node, source: string, outcome: Result<(), string>): Option<Happened> {
+    let named = pictures_in(root).filter(fun(q: Picture) = q.source == source);
+    if named.len == 0 {
+        return None;
+    }
+    match (outcome, named[0].on_load, named[0].on_fail) {
+        (.Ok(_), .Some(msg), _) => Some(Happened.Message(msg, None)),
+        (.Err(why), _, .Some(msg)) => Some(Happened.Message(msg, Some(why))),
+        _ => None,
+    }
+}

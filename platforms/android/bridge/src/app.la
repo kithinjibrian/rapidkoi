@@ -12,6 +12,9 @@
  * keeps asking never holds up its tab. A request is sent by `take`n and
  * `arrived`, outside the actor, on a thread of Kotlin's, so a slow server
  * never holds up the tab either; its reply waits for the next round.
+ * Its pictures from servers and storage (PRP-092) are checked with each
+ * screen (`downloads`): a server's goes out as a request does, a stored
+ * one is read in the round, and each result is taken in the round.
  *
  * Rapidkoi's own All apps (PRP-089) and new tab (PRP-091) are `App`s
  * too, started from the bytes built in (`built_in`): their asks are
@@ -19,9 +22,8 @@
  * they open waits for Kotlin to take (`to_open`). An app from an address
  * gives the place it's at, for your recent places (`place`).
  */
-import cbor { Value };
 import wasmtime { Engine };
-import core.data.databases { Call, Queried, name_of };
+import core.data.databases { name_of };
 import core.guest.contract { reply };
 import core.data.appslist { App as Kept };
 import core.data.pinsfile { Pin };
@@ -29,10 +31,12 @@ import core.data.recent { Place };
 import core.data.remembered { Face };
 import core.guest.events { Happened };
 import core.net.dialing { Network };
-import core.net.network { Reply, Request };
-import core.guest.limits { MAX_BODY_DOWN, REQUEST_TIMEOUT_MS };
-import core.net.requests { allowed_for, body_of, send, whole };
-import pending { Asks, Role, Rules, Unsent, Waiting, kept, no_asks, ready };
+import core.net.network { Reply };
+import core.net.downloaded { blob_answered, blob_call };
+import core.net.requests { allowed_for };
+import pending { Role, Rules, Waiting, ready };
+import downloads { Run, begun, due, taken_in, went };
+import outgoing { Destined, Outgoing };
 import data { Data, Heard };
 import opening { built_in as built_in_loaded, opened };
 import core.guest.placeholders { moments as moments_in };
@@ -52,19 +56,9 @@ import screens { json_of, stopped_json };
 import trust { Trust };
 import yours { Yours };
 
-/**
- * A request taken to send: its `msg`, the checked request, and, when a
- * blob is its body, where to read it: the library's `Data`, the app's
- * database and the blob's key.
- */
-struct Outgoing {
-    msg: Value,
-    request: Request,
-    blob: Option<(Data, string, string)>,
-}
-
 actor App {
-    page: Page,
+    /** Its page, what it asked for, and what it has of its pictures. */
+    run: Run,
     stored: Data,
     /** This app's id in `stored`, so it doesn't hear of its own changes. */
     me: i64,
@@ -72,8 +66,6 @@ actor App {
     name: Option<string>,
     /** What it may reach, its name for sentences, and whether it keeps data. */
     rules: Rules,
-    /** What it asked for and waits on. */
-    asks: Asks,
     /** Where its database's changes stood when it last heard of them. */
     seen: i64,
     /** The app as your apps keep it; `None` when it didn't open, and for Rapidkoi's own. */
@@ -85,7 +77,7 @@ actor App {
     /** The address All apps asked App info for, and whether with Forget's question, until Kotlin takes it. */
     info_asked: Option<(string, bool)>,
     /** The bytes of the last screen's pictures, by the numbers it gave them. */
-    pictures: u8[][],
+    numbered: u8[][],
     /**
      * Opens the app at `address`, checked against `keys`, keeping its copy
      * in the data folder `folder` and its data through `stored`: running, or
@@ -151,18 +143,17 @@ actor App {
             .Err(why) => (Page.Stopped(why), None, no_rules(), [], None),
         };
         Self {
-            page: first,
+            run: begun((first, asks), rules),
             stored: stored,
             me: me,
             name: name,
             rules: rules,
-            asks: kept(no_asks(), asks, rules),
             seen: seen,
             kept: held,
             mine: None,
             open_asked: None,
             info_asked: None,
-            pictures: [],
+            numbered: [],
         }
     }
     /**
@@ -179,18 +170,17 @@ actor App {
         };
         let rules = Rules { role: role, ..no_rules() };
         Self {
-            page: first,
+            run: begun((first, asks), rules),
             stored: stored,
             me: stored.join(),
             name: None,
             rules: rules,
-            asks: kept(no_asks(), asks, rules),
             seen: stored.mark(),
             kept: None,
             mine: Some(mine),
             open_asked: None,
             info_asked: None,
-            pictures: [],
+            numbered: [],
         }
     }
     /** The app as a pin holds it: its name, address, icon and first key; `None` when it didn't open. */
@@ -203,7 +193,7 @@ actor App {
      * screen's title, with its app's face. `None` while it isn't running,
      * and for Rapidkoi's own apps.
      */
-    fun place(self, now: i64): Option<(Place, Face)> = match (self.page, self.kept) {
+    fun place(self, now: i64): Option<(Place, Face)> = match (self.run.page, self.kept) {
         (.Running(_, _, d, _), .Some(k)) => Some(
             (
                 Place {
@@ -221,78 +211,90 @@ actor App {
     };
     /** Presses the box numbered `id` on the screen. */
     fun press(mut self, id: i64) {
-        let (p, asks) = pressed(self.page, id);
-        self.page = p;
-        self.asks = kept(self.asks, asks, self.rules);
+        self.run = went(self.run, pressed(self.run.page, id), self.rules);
     }
     /** Sends the typing box or slider numbered `id` its new `text`. */
     fun change(mut self, id: i64, text: string) {
-        let (p, asks) = changed(self.page, id, text);
-        self.page = p;
-        self.asks = kept(self.asks, asks, self.rules);
+        self.run = went(self.run, changed(self.run.page, id, text), self.rules);
     }
     /** Sends Enter numbered `id` with its typing box's `text`. */
     fun submit(mut self, id: i64, text: string) {
-        let (p, asks) = submitted(self.page, id, text);
-        self.page = p;
-        self.asks = kept(self.asks, asks, self.rules);
+        self.run = went(self.run, submitted(self.run.page, id, text), self.rules);
     }
     /** Long-presses the box, or picks the menu item, numbered `id`. */
     fun hold(mut self, id: i64) {
-        let (p, asks) = held(self.page, id);
-        self.page = p;
-        self.asks = kept(self.asks, asks, self.rules);
+        self.run = went(self.run, held(self.run.page, id), self.rules);
     }
-    /** Whether answers wait for a round. */
-    fun waiting(self): bool = self.asks.queue.len > 0;
-    /** How many requests wait to be sent. */
-    fun sending(self): i64 = self.asks.unsent.len;
+    /** Whether answers or pictures wait for a round. */
+    fun waiting(self): bool = due(self.run);
+    /** How many requests and pictures wait to be sent. */
+    fun sending(self): i64 = self.run.asks.unsent.len + self.run.pictured.fetching.len;
     /**
-     * Takes the first request waiting to be sent, counting it out.
+     * Takes the first request waiting to be sent, counting it out, else
+     * the first picture waiting to come from a server: pictures count with
+     * requests here, but not against `MAX_IN_FLIGHT`, as on the desktop.
      *
-     * @returns the request, or `None` when none waits
+     * @returns what to send, or `None` when nothing waits
      */
     fun take(mut self): Option<Outgoing> {
-        if self.asks.unsent.len == 0 {
-            return None;
+        let unsent = self.run.asks.unsent;
+        if unsent.len == 0 {
+            let fetching = self.run.pictured.fetching;
+            if fetching.len == 0 {
+                return None;
+            }
+            self.run.pictured.fetching = fetching.iter().skip(1).collect();
+            let (source, get) = fetching[0];
+            return Some(Outgoing { to: Destined.Picture(source), request: get, blob: None });
         }
-        let first = self.asks.unsent[0];
-        let mut rest: Unsent[] = [];
-        for i in 1..self.asks.unsent.len {
-            rest.push(self.asks.unsent[i]);
-        }
-        self.asks.unsent = rest;
-        self.asks.out += 1;
+        let first = unsent[0];
+        self.run.asks.unsent = unsent.iter().skip(1).collect();
+        self.run.asks.out += 1;
         // The blob is read by its database's name; `kept` refused a blob
         // body for an app without one.
         let blob = match (first.blob, self.name) {
             (.Some(key), .Some(n)) => Some((self.stored, n, key)),
             _ => None,
         };
-        Some(Outgoing { msg: first.msg, request: first.request, blob: blob })
+        Some(Outgoing { to: Destined.Answer(first.msg), request: first.request, blob: blob })
     }
-    /** A request's reply arrived: it waits for the next round. */
-    fun arrived(mut self, msg: Value, got: Reply) {
-        if self.asks.out > 0 {
-            self.asks.out -= 1;
+    /** What was sent came back: a request's reply or a picture's result, waiting for the next round. */
+    fun arrived(mut self, to: Destined, got: Reply) {
+        match to {
+            .Answer(msg) => {
+                if self.run.asks.out > 0 {
+                    self.run.asks.out -= 1;
+                }
+                self.run.asks.queue.push((msg, Waiting.Ready(reply(got))));
+            }
+            .Picture(source) => self.run.pictured.came.push((source, got)),
         }
-        self.asks.queue.push((msg, Waiting.Ready(reply(got))));
     }
     /**
-     * Runs a round: every waiting answer, in order, given to the app
+     * Runs a round: its stored pictures read and every picture's result
+     * taken in, then every waiting answer, in order, given to the app
      * (`on_answer`, or `on_fail` with the sentence); a data call runs
      * through `Data`, and the time is `now`, in milliseconds, rounded down
      * to the second. Asks the answers make wait for the next round. A
      * stopped app's answers are dropped.
      *
-     * @returns whether answers wait for another round
+     * @returns whether answers or pictures wait for another round
      */
     fun answer(mut self, now: i64): bool {
-        let round = self.asks.queue;
-        self.asks.queue = [];
+        let mut results = self.run.pictured.came;
+        for (source, key) of self.run.pictured.reading {
+            // `looked` reads blobs only for an app that keeps data.
+            let n = self.name.expect("an app reading its blobs has a database");
+            results.push((source, blob_answered(self.stored.call(n, blob_call(key), self.me))));
+        }
+        self.run.pictured.came = [];
+        self.run.pictured.reading = [];
+        self.run = taken_in(self.run, results, self.rules);
+        let round = self.run.asks.queue;
+        self.run.asks.queue = [];
         for (msg, w) of round {
-            if let .Stopped(_) = self.page {
-                self.asks.queue = [];
+            if let .Stopped(_) = self.run.page {
+                self.run.asks.queue = [];
                 return false;
             }
             let value = match (w, self.mine) {
@@ -345,11 +347,9 @@ actor App {
                     "only Rapidkoi's own apps wait on yours, and only data calls on `Data`",
                 ),
             };
-            let (p, asks) = step(self.page, Happened.Answer(msg, value));
-            self.page = p;
-            self.asks = kept(self.asks, asks, self.rules);
+            self.run = went(self.run, step(self.run.page, Happened.Answer(msg, value)), self.rules);
         }
-        self.asks.queue.len > 0
+        due(self.run)
     }
     /**
      * Its tab came to the front: the app hears which tables its other tabs
@@ -359,9 +359,7 @@ actor App {
      */
     fun resume(mut self) {
         if self.mine.is_some() {
-            let (p, asks) = step(self.page, Happened.Resume);
-            self.page = p;
-            self.asks = kept(self.asks, asks, self.rules);
+            self.run = went(self.run, step(self.run.page, Happened.Resume), self.rules);
             return;
         }
         let n = match self.name {
@@ -379,9 +377,7 @@ actor App {
                 return;
             }
         };
-        let (p, asks) = step(self.page, h);
-        self.page = p;
-        self.asks = kept(self.asks, asks, self.rules);
+        self.run = went(self.run, step(self.run.page, h), self.rules);
     }
     /** The address All apps asked to open, taken once; `None` when it asked for none. */
     fun to_open(mut self): Option<string> {
@@ -397,12 +393,10 @@ actor App {
     }
     /** Your apps or pins changed: the app hears `on_change`, so All apps asks for them again. */
     fun changed(mut self) {
-        let (p, asks) = step(self.page, Happened.Change);
-        self.page = p;
-        self.asks = kept(self.asks, asks, self.rules);
+        self.run = went(self.run, step(self.run.page, Happened.Change), self.rules);
     }
     /** The moments the screen shows, for their offsets in your zone. */
-    fun moments(self): i64[] = match self.page {
+    fun moments(self): i64[] = match self.run.page {
         .Running(_, _, d, _) => moments_in(d.root),
         .Stopped(_) => [],
     };
@@ -412,31 +406,32 @@ actor App {
      * Its pictures' bytes are kept for `picture`, by the numbers it gives.
      */
     fun screen(mut self, now: i64, offsets: Map<i64, i64>): string {
-        let (json, bytes) = match self.page {
+        let (json, bytes) = match self.run.page {
             .Running(_, _, d, given) => {
                 // Only All apps holds your apps, and only it may name their icons.
                 let mine = self.mine;
                 let f = filled(
                     d.root,
                     given.assets,
+                    self.run.pictured.kept,
                     fun(place: string) = mine.and_then(fun(y: Yours) = y.face_at(place)),
                 );
                 (json_of(d, now, offsets, f.drawn), f.bytes)
             }
             .Stopped(why) => (stopped_json(why), []),
         };
-        self.pictures = bytes;
+        self.numbered = bytes;
         json
     }
     /** The bytes of picture `n` of the last screen given; `None` past its pictures. */
-    fun picture(self, n: i64): Option<u8[]> = if n >= 0 && n < self.pictures.len {
-        Some(self.pictures[n])
+    fun picture(self, n: i64): Option<u8[]> = if n >= 0 && n < self.numbered.len {
+        Some(self.numbered[n])
     } else {
         None
     };
     /** Closes the app's guest, when its tab closes. */
     fun close(self) {
-        closed(self.page);
+        closed(self.run.page);
     }
 }
 
@@ -447,23 +442,3 @@ fun no_rules(): Rules = Rules {
     data: false,
     role: Role.Outside,
 };
-
-/**
- * Sends a request taken from an app, its blob read as its body first. It
- * blocks, up to `REQUEST_TIMEOUT_MS`: run it on a thread of its own, never
- * in the app's actor.
- *
- * @returns the reply, or why it failed, as the desktop words it
- */
-fun sent(o: Outgoing, net: Network): Reply {
-    let r = match o.blob {
-        .Some((stored, n, key)) => match body_of(stored.call(n, whole(key), 0)) {
-            .Ok(body) => Request { body: body, ..o.request },
-            .Err(why) => {
-                return Reply.Failed(why);
-            }
-        },
-        .None => o.request,
-    };
-    send(r, net, REQUEST_TIMEOUT_MS, MAX_BODY_DOWN)
-}

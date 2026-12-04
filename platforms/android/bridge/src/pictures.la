@@ -4,13 +4,15 @@
  * the screen shows them. A picture from the bundle is its bytes; an
  * `icon:` is that app's icon, or its name's letter when Rapidkoi holds
  * none, as the desktop draws it. One from a server or the app's storage
- * is an empty box for now.
+ * (PRP-092) is its bytes once it's here, Rapidkoi's broken-picture mark
+ * once it failed, and an empty box while it comes.
  *
  * Whether the screen may name them is checked before (`page`): only
  * Rapidkoi's own apps name `icon:`, and every asset is in the bundle.
  */
 import core.guest.nodes { Node, Picture };
 import core.guest.pictures { asset_of, icon_of, pictures_in };
+import core.net.downloaded { Kept };
 
 /** What Kotlin is told of one picture. */
 enum Drawn {
@@ -20,6 +22,8 @@ enum Drawn {
     Letter(string),
     /** Nothing yet: an empty box of its size. */
     Waiting,
+    /** It can't be shown: Rapidkoi's broken-picture mark. */
+    Broken,
 } with Eq
 
 /** One screen's pictures: what each source is drawn as, and the bytes each number names. */
@@ -32,36 +36,42 @@ struct Filled {
  * What the pictures in `root` are drawn as.
  *
  * @param assets the bundle's pictures by name
+ * @param kept what the app has of its pictures from servers and storage
  * @param face an app's name and icon by its place, from your apps; `None`
  *     for a place Rapidkoi doesn't know
  */
 fun filled(
     root: Node,
     assets: (string, u8[])[],
+    kept: (string, Kept)[],
     face: fun(string): Option<(string, Option<u8[]>)>,
 ): Filled {
     let mut drawn = Map<string, Drawn> {};
     let mut bytes: u8[][] = [];
     for p of pictures_in(root) {
-        match held(p, assets, face) {
+        match held(p, assets, kept, face) {
             .Some(b) => {
                 drawn[p.source] = Drawn.Numbered(bytes.len);
                 bytes.push(b);
             }
             .None => {
-                drawn[p.source] = instead(p, face);
+                drawn[p.source] = instead(p, kept, face);
             }
         }
     }
     Filled { drawn: drawn, bytes: bytes }
 }
 
-/** The bytes Rapidkoi holds for `p`: the bundle's, or an app's icon. */
+/** The bytes Rapidkoi holds for `p`: the bundle's, an app's icon, or one that came. */
 fun held(
     p: Picture,
     assets: (string, u8[])[],
+    kept: (string, Kept)[],
     face: fun(string): Option<(string, Option<u8[]>)>,
 ): Option<u8[]> {
+    if let .Some(.Here(b, _, _)) = kept_of(kept, p.source) {
+        return Some(b);
+    }
     if let .Some(name) = asset_of(p.source) {
         return assets.iter().find(fun(a: (string, u8[])) = a.0 == name).map(
             fun(a: (string, u8[])) = a.1,
@@ -71,14 +81,22 @@ fun held(
 }
 
 /** What's drawn for a picture Rapidkoi holds no bytes for. */
-fun instead(p: Picture, face: fun(string): Option<(string, Option<u8[]>)>): Drawn = match icon_of(
-    p.source,
-) {
-    .Some(place) => Drawn.Letter(
+fun instead(
+    p: Picture,
+    kept: (string, Kept)[],
+    face: fun(string): Option<(string, Option<u8[]>)>,
+): Drawn = match (icon_of(p.source), kept_of(kept, p.source)) {
+    (.Some(place), _) => Drawn.Letter(
         letter(face(place).map(fun(f: (string, Option<u8[]>)) = f.0).unwrap_or(place)),
     ),
-    .None => Drawn.Waiting,
+    (_, .Some(.Gone)) => Drawn.Broken,
+    _ => Drawn.Waiting,
 };
+
+/** What the app has of `source`; `None` when it has nothing of it. */
+fun kept_of(kept: (string, Kept)[], source: string): Option<Kept> = kept.iter().find(
+    fun(e: (string, Kept)) = e.0 == source,
+).map(fun(e: (string, Kept)) = e.1);
 
 /** The first letter of `name`, capitalised, as the desktop's mark has it; `?` for none. */
 fun letter(name: string): string {

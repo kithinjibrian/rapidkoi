@@ -14,22 +14,24 @@ class PicturesTest {
           {"k": "picture", "axis": "column", "p": 0, "src": "asset:add.svg", "fit": "cover", "tint": "accent"},
           {"k": "box", "axis": "row", "kids": [
             {"k": "picture", "axis": "column", "letter": "C"},
-            {"k": "picture", "axis": "column", "label": "A cat"}
+            {"k": "picture", "axis": "column", "label": "A cat"},
+            {"k": "picture", "axis": "column", "broken": true}
           ]}
         ]}}
     """.trimIndent()
 
     @Test
-    fun a_screens_pictures_read_in_order_with_their_number_letter_fit_and_colour() {
+    fun a_screens_pictures_read_in_order_with_their_number_letter_fit_colour_or_broken() {
         val s = parseScreen(screen) as Screen.Drawn
         val pics = picturesOf(s.root)
-        assertEquals(3, pics.size)
+        assertEquals(4, pics.size)
         assertEquals(
             Node.Picture(null, Look(), p = 0, src = "asset:add.svg", cover = true, color = Tint.Named("accent")),
             pics[0],
         )
         assertEquals(Node.Picture(null, Look(), letter = "C"), pics[1])
         assertEquals(Node.Picture("A cat", Look()), pics[2])
+        assertEquals(Node.Picture(null, Look(), broken = true), pics[3])
     }
 
     @Test

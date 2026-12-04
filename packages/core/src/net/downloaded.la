@@ -9,7 +9,7 @@
 import imagesize { Format, size_of };
 import net.network { Reply };
 import guest.effectkinds { BlobRead };
-import data.databases { Call, call };
+import data.databases { Call, Queried, call };
 import data.store { Store };
 import cbor { Value };
 import guest.limits { MAX_DECODED, MAX_PICTURE, MAX_IMAGE_PX, MAX_IMAGE_PIXELS };
@@ -137,10 +137,22 @@ public fun stamp_of(kept: (string, Kept)[]): i64 {
  * `MAX_PICTURE` bytes, or the sentence why not. Touches the disk: run it
  * off the screen's thread.
  */
-public fun blob_reply(fs: Fs, s: Store, db: string, key: string): Reply {
-    let read = BlobRead { key: key, from: 0, len: MAX_PICTURE + 1, hash: None };
+public fun blob_reply(fs: Fs, s: Store, db: string, key: string): Reply = blob_answered(
+    call(fs, s, db, blob_call(key)),
+);
+
+/** The call that reads a stored picture's blob `key`: one byte past `MAX_PICTURE`, to tell one too large. */
+public fun blob_call(key: string): Call = Call.BlobGet(BlobRead {
+    key: key,
+    from: 0,
+    len: MAX_PICTURE + 1,
+    hash: None,
+});
+
+/** A stored picture's read (`blob_call`) as a download's result, as `blob_reply` gives it. */
+public fun blob_answered(q: Queried): Reply {
     let no_headers: Map<string, string> = Map {};
-    match call(fs, s, db, Call.BlobGet(read)) {
+    match q {
         .Answer(v, _) => match (
             v.get("bytes"),
             v.get("size").and_then(fun(n: Value) = n.as_i64()),

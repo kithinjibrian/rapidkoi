@@ -2,11 +2,12 @@
 // checked by its header, what's kept evicted past `MAX_DECODED`, and a
 // stored blob read as a download's result. Real SQLite and files, in each
 // test's own folder.
-import core.net.downloaded { Kept, checked, evicted, decoded, stamp_of, blob_reply };
+import core.net.downloaded { Kept, checked, evicted, decoded, stamp_of, blob_reply, blob_answered };
 import core.net.network { Reply };
 import core.data.databases { Call, Queried, name_of, call };
 import core.guest.effectkinds { BatchStep };
 import core.guest.limits { MAX_DECODED, MAX_PICTURE };
+import cbor { Value };
 import testkit { png, TestFs };
 import support { store_of };
 
@@ -133,4 +134,13 @@ fun a_stored_blob_is_read_whole_and_one_missing_or_too_large_fails(dir: Dir) {
     assert_eq(blob_reply(fs, s, db, "cat"), ok(png(2, 2)));
     assert_eq(blob_reply(fs, s, db, "huge"), Reply.Failed("This picture is larger than 10 MB"));
     assert_eq(blob_reply(fs, s, db, "none"), Reply.Failed("This app has no blob with that key"));
+}
+
+@test
+fun a_read_that_failed_or_answered_no_bytes_fails() {
+    assert_eq(blob_answered(Queried.Failed("Busy")), Reply.Failed("Busy"));
+    assert_eq(
+        blob_answered(Queried.Answer(Value.Null, [])),
+        Reply.Failed("This app's files couldn't be read"),
+    );
 }

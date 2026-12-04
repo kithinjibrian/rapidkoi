@@ -154,7 +154,8 @@ sealed interface Node {
 
     /**
      * A picture in its box: its bytes by number `p` and named `src`, or an
-     * app's `letter` when Rapidkoi holds no icon for it, or neither yet;
+     * app's `letter` when Rapidkoi holds no icon for it, or `broken` when it
+     * can't be shown, or none of them yet;
      * `cover` crops to fill the box, and `color` (the JSON's `tint`) tints an SVG.
      */
     data class Picture(
@@ -163,6 +164,7 @@ sealed interface Node {
         val p: Int? = null,
         val src: String? = null,
         val letter: String? = null,
+        val broken: Boolean = false,
         val cover: Boolean = false,
         val color: Tint? = null,
     ) : Node
@@ -212,6 +214,7 @@ private fun nodeOf(o: JSONObject): Node = when (o.optString("k")) {
         p = o.number("p"),
         src = o.text("src"),
         letter = o.text("letter"),
+        broken = o.optBoolean("broken"),
         cover = o.optString("fit") == "cover",
         color = if (o.has("tint")) tintOf(o.get("tint")) else null,
     )

@@ -8,8 +8,9 @@ data kept in a database per app as on the desktop (PRP-084), its requests
 sent to its servers and the time given as on the desktop (PRP-085). Your
 pins and every app you open are kept as on the desktop (PRP-086), and an
 app's screen is drawn as on the desktop (PRP-087), with its bundle's
-pictures and apps' icons, drawn by AndroidSVG when they're SVGs; pictures
-from servers and apps' storage are still empty boxes (PRP-088). All
+pictures and apps' icons, drawn by AndroidSVG when they're SVGs (PRP-088),
+and its pictures from its servers and its own storage, fetched and checked
+on core's rules as on the desktop (PRP-092). All
 apps is the desktop's, run from the bytes built into core (PRP-089), and
 its App info and Forget are the desktop's, but Account and App settings
 (PRP-090). Core

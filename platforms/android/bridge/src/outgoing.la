@@ -1,0 +1,53 @@
+/**
+ * What an app's actor hands Kotlin to send (PRP-085, PRP-092): a request
+ * the app asked for, or a picture its screen names from a server. Each is
+ * sent outside the actor, on a thread of Kotlin's, so a slow server never
+ * holds up the tab.
+ */
+import cbor { Value };
+import core.guest.limits { MAX_BODY_DOWN, MAX_PICTURE, PICTURE_TIMEOUT_MS, REQUEST_TIMEOUT_MS };
+import core.net.dialing { Network };
+import core.net.network { Reply, Request };
+import core.net.requests { body_of, send, whole };
+import data { Data };
+
+/** Where a reply goes: the app's answer to `msg`, or the arrival of the picture from `source`. */
+enum Destined {
+    Answer(Value),
+    Picture(string),
+}
+
+/**
+ * Something taken to send: where its reply goes, the checked request,
+ * and, when a blob is its body, where to read it: the library's `Data`,
+ * the app's database and the blob's key.
+ */
+struct Outgoing {
+    to: Destined,
+    request: Request,
+    blob: Option<(Data, string, string)>,
+}
+
+/**
+ * Sends `o`, its blob read as its body first: an app's request within
+ * `REQUEST_TIMEOUT_MS` and `MAX_BODY_DOWN`, a picture within
+ * `PICTURE_TIMEOUT_MS` and `MAX_PICTURE`, as on the desktop. It blocks:
+ * run it on a thread of its own, never in the app's actor.
+ *
+ * @returns the reply, or why it failed, as the desktop words it
+ */
+fun sent(o: Outgoing, net: Network): Reply {
+    let r = match o.blob {
+        .Some((stored, n, key)) => match body_of(stored.call(n, whole(key), 0)) {
+            .Ok(body) => Request { body: body, ..o.request },
+            .Err(why) => {
+                return Reply.Failed(why);
+            }
+        },
+        .None => o.request,
+    };
+    match o.to {
+        .Answer(_) => send(r, net, REQUEST_TIMEOUT_MS, MAX_BODY_DOWN),
+        .Picture(_) => send(r, net, PICTURE_TIMEOUT_MS, MAX_PICTURE),
+    }
+}

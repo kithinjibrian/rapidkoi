@@ -1,9 +1,11 @@
 // What Kotlin draws of a screen's pictures: the bundle's by number, an
-// app's icon by number or its letter, and the rest empty boxes. Pure:
+// app's icon by number or its letter, a server's or a stored one by number
+// once it's here, broken once it failed, and an empty box while it comes. Pure:
 // trees are read from CBOR as a guest's would be, with no guest.
 import bridge.pictures { Drawn, filled };
 import core.guest.nodes { Node };
 import core.guest.tree { read_tree };
+import core.net.downloaded { Kept };
 import cbor { Value, encode };
 import testkit { boxed, leaf, png, t };
 
@@ -23,7 +25,7 @@ fun face(place: string): Option<(string, Option<u8[]>)> = match place {
 @test
 fun the_bundle_s_pictures_are_numbered_in_the_order_shown_each_once() {
     let root = read(boxed([], [image("asset:b.png"), image("asset:a.svg"), image("asset:b.png")]));
-    let f = filled(root, [("a.svg", SVG.to_bytes()), ("b.png", png(4, 4))], face);
+    let f = filled(root, [("a.svg", SVG.to_bytes()), ("b.png", png(4, 4))], [], face);
     assert_eq(f.drawn.get("asset:b.png"), Some(Drawn.Numbered(0)));
     assert_eq(f.drawn.get("asset:a.svg"), Some(Drawn.Numbered(1)));
     assert_eq(f.bytes, [png(4, 4), SVG.to_bytes()]);
@@ -38,7 +40,7 @@ fun an_icon_is_the_app_s_own_or_its_letter() {
             image("icon:zeta.example"),
         ]),
     );
-    let f = filled(root, [], face);
+    let f = filled(root, [], [], face);
     assert_eq(f.drawn.get("icon:notes.dafifi.net"), Some(Drawn.Numbered(0)));
     assert_eq(f.bytes, [SVG.to_bytes()]);
     // With no icon, the app's name's letter; for a place Rapidkoi doesn't know, the place's.
@@ -47,10 +49,34 @@ fun an_icon_is_the_app_s_own_or_its_letter() {
 }
 
 @test
-fun a_picture_from_a_server_or_the_app_s_storage_waits() {
+fun a_picture_from_a_server_or_the_app_s_storage_waits_until_it_s_here() {
     let root = read(boxed([], [image("https://a.com/c.png"), image("blob:cat")]));
-    let f = filled(root, [], face);
+    let f = filled(root, [], [], face);
     assert_eq(f.drawn.get("https://a.com/c.png"), Some(Drawn.Waiting));
     assert_eq(f.drawn.get("blob:cat"), Some(Drawn.Waiting));
     assert_eq(f.bytes.len, 0);
+}
+
+@test
+fun one_that_came_is_numbered_in_order_and_one_that_failed_is_broken() {
+    let root = read(
+        boxed([], [
+            image("blob:cat"),
+            image("asset:b.png"),
+            image("https://a.com/c.png"),
+            image("https://a.com/d.png"),
+        ]),
+    );
+    let kept = [
+        ("blob:cat", Kept.Here(png(2, 2), 16, 1)),
+        ("https://a.com/c.png", Kept.Gone),
+        ("https://a.com/d.png", Kept.Coming),
+    ];
+    let f = filled(root, [("b.png", png(4, 4))], kept, face);
+    // Numbered in the order shown, whatever they came from.
+    assert_eq(f.drawn.get("blob:cat"), Some(Drawn.Numbered(0)));
+    assert_eq(f.drawn.get("asset:b.png"), Some(Drawn.Numbered(1)));
+    assert_eq(f.bytes, [png(2, 2), png(4, 4)]);
+    assert_eq(f.drawn.get("https://a.com/c.png"), Some(Drawn.Broken));
+    assert_eq(f.drawn.get("https://a.com/d.png"), Some(Drawn.Waiting));
 }
