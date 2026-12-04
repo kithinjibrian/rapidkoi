@@ -58,6 +58,13 @@ fun spaceOf(m: Measure): Dp = when (m) {
     }
 }
 
+/** A typing box's padding, down and across: the app's, or Rapidkoi's own (`sm` by `md`) where it names none. */
+fun fieldPadding(l: Look): Pair<Dp, Dp> =
+    (l.padding?.first?.let(::spaceOf) ?: Sizes.spaceSm) to (l.padding?.second?.let(::spaceOf) ?: Sizes.spaceMd)
+
+/** A typing box's corner: the app's, or Rapidkoi's `medium`. */
+fun fieldCorner(l: Look): Dp = l.corner?.let(::cornerOf) ?: Sizes.cornerMedium
+
 /** A corner: `small`, `medium`, `large`, or `round` whatever the box's size. */
 fun cornerOf(m: Measure): Dp = when (m) {
     is Measure.Px -> m.px.dp

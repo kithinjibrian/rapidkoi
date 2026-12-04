@@ -454,6 +454,22 @@ Its first use is sync: what earlier entries call "the relay" (DECISION-068 to 07
 
 ## DEFERRED — Acknowledged, not yet needed
 
+### DECISION-117 — Responsiveness: apps that fit any screen, laid out by Rapidkoi
+
+**Status:** deferred (parked by the owner, 2026-12-04: "damn this is a hard one, let's park it"). Meanwhile Notes and Settings stay unusable on the phone; no workaround.
+**Raised:** 2026-12-04, checking PRP-088 on the phone (the owner: "i can't open a note", then "in general responsiveness is what we should think about"). Notes is a list fixed at 320 dp beside the open note; the phone's page is about 304 dp, so the note opens unseen. Settings (a side of 240, content of 680) breaks the same way; All apps and New tab, built from wraps, adapt. The privacy rules say apps never learn the width: "Screen width: Adapt (rules like 'when narrow, stack', applied by Rapidkoi)" (the table above). Research: `docs/source/research/2026-12-04-responsiveness.md`.
+
+**Question:** How do apps fit a phone, a tablet and a desktop window without learning the size?
+
+**Options:**
+- **A. A list and detail node, a presentational `narrow` look, and fixed widths that never exceed their parent** (contract 12). `split(list, detail)`: Rapidkoi shows both when there's room, else one, with its own back step that never reaches the app (as SwiftUI's `NavigationSplitView`, Compose's list and detail, libadwaita's `AdwNavigationSplitView`). The `narrow` look, as `pressed` and `focus` are, changes only direction, gap, sizes, padding and text size, never what can be pressed, so the messages an app gets are the same at every size. Narrow is Rapidkoi's (below 600 dp of page). Desktop: the split is a kivuli widget first (generic, and kivuli measures, so the shell never holds the width); the `narrow` look needs kivuli's width (DECISION-043). Android: Compose has both.
+- **B. A `narrow` look with a `hidden` style** (the first form of this entry). Simpler, but a control shown only when narrow (a back arrow) sends its message only on a phone: the app learns the size.
+- **C. Notes and Settings show one pane everywhere.** No contract change; the desktop loses side-by-side panes, and every two-pane app meets the same wall.
+- **D. Tell apps the width, or a size class.** Against the privacy rules: ruled out unless they change.
+
+**Recommended (Claude):** A, in order: the split first (fixes Notes and Settings), then the fixed-width rule, then the `narrow` look when an app needs it. A contract change: a DECISIONS entry, version 12, the Rust SDK first, a kivuli request for the split.
+---
+
 ### DECISION-111 — Android's bridge gives core its capabilities through lughac
 
 **Status:** resolved 2026-12-02 (lughac milestone 300, its PRP-316; used by PRP-081)
@@ -808,7 +824,7 @@ Its first use is sync: what earlier entries call "the relay" (DECISION-068 to 07
 
 ### DECISION-116 — Pictures on Android: bytes from core to Kotlin (lughac)
 
-**Status:** resolved (the owner, 2026-12-03: "lughac byte[]", and PRP-087 goes ahead without pictures); not built: waits on lughac (`docs/specs/lughac-jni-bytes.md`)
+**Status:** resolved (the owner, 2026-12-03: "lughac byte[]", and PRP-087 goes ahead without pictures); built by PRP-088 on lughac 0.18.35 (`docs/specs/lughac-jni-bytes.md`)
 **Raised:** 2026-12-03, PRP-087's discovery (the phone draws the rest of contract 11): an app's pictures are bytes core holds (`asset:` from its bundle, its icon; `blob:` and http pictures later), and Kotlin must have them to draw them. lughac's `--jni` door passes numbers, `bool`, strings and handles only (Lugha's milestone 286; anything else is E0487). DECISION-105 left "byte arrays across `--jni`" to check before Android; nothing needed it until now.
 
 **Question:** How do a picture's bytes get from core to Kotlin?
