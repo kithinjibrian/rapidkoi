@@ -85,14 +85,17 @@ import kotlin.math.sin
  * fit is cut off.
  */
 
-/** Tab `tab`'s screen, in the page and cut to it; or why its app stopped, centred. */
+/**
+ * Tab `tab`'s screen, filling the page exactly and cut to it, as on the
+ * desktop: the app keeps its own margins. Or why its app stopped, centred.
+ */
 @Composable
 fun AppScreen(tab: Int, screen: Screen, send: (Msg) -> Unit, modifier: Modifier) {
     when (screen) {
         is Screen.Stopped -> Box(modifier.padding(Sizes.spaceLg), contentAlignment = Alignment.Center) {
             Text(screen.why, color = Colours.text, fontSize = Sizes.body, textAlign = TextAlign.Center)
         }
-        is Screen.Drawn -> Box(modifier.clipToBounds().padding(Sizes.spaceLg)) {
+        is Screen.Drawn -> Box(modifier.clipToBounds()) {
             Draw(tab, screen.root, send, Colours.text, Modifier.fillMaxSize())
         }
     }
