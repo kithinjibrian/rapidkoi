@@ -38,6 +38,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -84,14 +85,17 @@ import kotlin.math.sin
  * fit is cut off.
  */
 
-/** Tab `tab`'s screen, in the page and cut to it; or why its app stopped, centred. */
+/**
+ * Tab `tab`'s screen, filling the page exactly and cut to it, as on the
+ * desktop: the app keeps its own margins. Or why its app stopped, centred.
+ */
 @Composable
 fun AppScreen(tab: Int, screen: Screen, send: (Msg) -> Unit, modifier: Modifier) {
     when (screen) {
         is Screen.Stopped -> Box(modifier.padding(Sizes.spaceLg), contentAlignment = Alignment.Center) {
             Text(screen.why, color = Colours.text, fontSize = Sizes.body, textAlign = TextAlign.Center)
         }
-        is Screen.Drawn -> Box(modifier.clipToBounds().padding(Sizes.spaceLg)) {
+        is Screen.Drawn -> Box(modifier.clipToBounds()) {
             Draw(tab, screen.root, send, Colours.text, Modifier.fillMaxSize())
         }
     }
@@ -161,20 +165,22 @@ private fun Boxed(tab: Int, n: Node.Box, send: (Msg) -> Unit, color: Color, modi
     m = m.clip(shape).background(look.background?.let(::colourOf) ?: Color.Transparent)
     look.gradient?.let { g -> m = m.drawBehind { gradient(g) } }
     look.border?.let { b -> m = m.border(BorderStroke(b.width.dp, colourOf(b.color)), shape) }
-    // The same chain whatever the box's state: when a press comes and goes
-    // (Reset leaving 0), a chain changing shape left the background undrawn.
-    m = m.combinedClickable(
-        interactionSource = touches,
-        indication = null,
-        enabled = n.press != null || holds,
-        role = if (n.press != null) Role.Button else null,
-        onClick = { n.press?.let { send(Msg.Press(tab, it)) } },
-        onLongClick = when {
-            n.context != null -> { { send(Msg.LongPress(tab, n.context)) } }
-            n.menu != null -> { { menuOpen = true } }
-            else -> null
-        },
-    )
+    // Only a box that can be pressed takes touches: a disabled clickable
+    // still swallows them, so a card's inner boxes kept its press from it.
+    val interactive = n.press != null || holds
+    if (interactive) {
+        m = m.combinedClickable(
+            interactionSource = touches,
+            indication = null,
+            role = if (n.press != null) Role.Button else null,
+            onClick = { n.press?.let { send(Msg.Press(tab, it)) } },
+            onLongClick = when {
+                n.context != null -> { { send(Msg.LongPress(tab, n.context)) } }
+                n.menu != null -> { { menuOpen = true } }
+                else -> null
+            },
+        )
+    }
     m = m.semantics { told(n.facts) }
     // A box that can't be pressed now, such as Reset at 0, shows it.
     if (n.facts.disabled && n.look.states["disabled"] == null) m = m.alpha(0.5f)
@@ -189,25 +195,29 @@ private fun Boxed(tab: Int, n: Node.Box, send: (Msg) -> Unit, color: Color, modi
     )
     val gap = look.gap?.let(::spaceOf) ?: 0.dp
     val inner = look.color?.let(::colourOf) ?: color
-    Box(modifier, propagateMinConstraints = true) {
-        when (n.look.axis) {
-            "row" -> Row(m, horizontalArrangement = Arrangement.spacedBy(gap)) {
-                for (k in n.kids) Draw(tab, k, send, inner, placed(k))
+    // Made again when a press comes or goes (Reset leaving 0): a chain
+    // changing shape in place left the background undrawn.
+    key(interactive) {
+        Box(modifier, propagateMinConstraints = true) {
+            when (n.look.axis) {
+                "row" -> Row(m, horizontalArrangement = Arrangement.spacedBy(gap)) {
+                    for (k in n.kids) Draw(tab, k, send, inner, placed(k))
+                }
+                "layers" -> Box(m) {
+                    n.kids.forEachIndexed { i, k -> Draw(tab, k, send, inner, if (i == 0) Modifier else layered(k)) }
+                }
+                "wrap" -> Wrap(gap, n.look.perLine, n.look.equal, fit = false, m) {
+                    for (k in n.kids) Draw(tab, k, send, inner, Modifier)
+                }
+                "fit" -> Wrap(gap, null, false, fit = true, m) {
+                    for (k in n.kids) Draw(tab, k, send, inner, Modifier)
+                }
+                else -> Column(m, verticalArrangement = Arrangement.spacedBy(gap)) {
+                    for (k in n.kids) Draw(tab, k, send, inner, placed(k))
+                }
             }
-            "layers" -> Box(m) {
-                n.kids.forEachIndexed { i, k -> Draw(tab, k, send, inner, if (i == 0) Modifier else layered(k)) }
-            }
-            "wrap" -> Wrap(gap, n.look.perLine, n.look.equal, fit = false, m) {
-                for (k in n.kids) Draw(tab, k, send, inner, Modifier)
-            }
-            "fit" -> Wrap(gap, null, false, fit = true, m) {
-                for (k in n.kids) Draw(tab, k, send, inner, Modifier)
-            }
-            else -> Column(m, verticalArrangement = Arrangement.spacedBy(gap)) {
-                for (k in n.kids) Draw(tab, k, send, inner, placed(k))
-            }
+            n.menu?.let { entries -> Menu(entries, menuOpen, { menuOpen = false }) { send(Msg.LongPress(tab, it)) } }
         }
-        n.menu?.let { entries -> Menu(entries, menuOpen, { menuOpen = false }) { send(Msg.LongPress(tab, it)) } }
     }
 }
 

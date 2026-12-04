@@ -1,0 +1,133 @@
+// Answering the new tab's Recent, on every platform: the `recent` answer
+// and the place an index names. Pure; no guest, no display.
+import core.guest.recentanswers { recent_answer, recent_at };
+import core.data.recent { Place, Recent };
+import core.data.remembered { Face };
+import cbor { Value };
+import testkit { kv, t };
+
+fun place(
+    address: string,
+    path: string,
+    name: string,
+    title: Option<string>,
+    seen: i64,
+): Place = Place {
+    address: address,
+    path: path,
+    origin: None,
+    name: name,
+    title: title,
+    seen: seen,
+};
+
+/** The colour a platform gives an app that names none: here, one per name. */
+fun given(
+    p: Place,
+): string = "#{p.name.len}{p.name.len}{p.name.len}{p.name.len}{p.name.len}{p.name.len}";
+
+fun places_of(v: Value): Value[] = match v.get("places") {
+    .Some(.Array(xs)) => xs,
+    _ => [],
+};
+
+@test
+fun recent_is_answered_newest_first_with_names_icons_and_times_never_paths() {
+    let r = Recent {
+        places: [
+            place("quote.wasm", "apps/quote.wasm", "quote", Some("Today"), 2),
+            place("notes.wasm", "apps/notes.wasm", "notes", None, 1),
+        ],
+        apps: [],
+    };
+    assert_eq(
+        recent_answer(r, given),
+        kv([
+            (
+                "places",
+                Value.Array([
+                    kv([
+                        ("name", t("quote")),
+                        ("place", t("quote.wasm")),
+                        ("icon", t("icon:quote.wasm")),
+                        ("title", t("Today")),
+                        ("address", t("quote.wasm")),
+                        ("seen", Value.int(2)),
+                        ("colors", kv([("primary", t("#555555"))])),
+                    ]),
+                    kv([
+                        ("name", t("notes")),
+                        ("place", t("notes.wasm")),
+                        ("icon", t("icon:notes.wasm")),
+                        ("address", t("notes.wasm")),
+                        ("seen", Value.int(1)),
+                        ("colors", kv([("primary", t("#555555"))])),
+                    ]),
+                ]),
+            ),
+        ]),
+    );
+    assert_eq(
+        recent_answer(Recent { places: [], apps: [] }, given),
+        kv([("places", Value.Array([]))]),
+    );
+}
+
+@test
+fun each_app_is_listed_once_by_its_newest_place_and_the_index_follows() {
+    // Otherwise one app's places could fill every card on the new tab.
+    let r = Recent {
+        places: [
+            place(
+                "rapidkoi://notes.dafifi.net/@0.9.0?note=5",
+                "rapidkoi://notes.dafifi.net",
+                "Notes",
+                None,
+                3,
+            ),
+            place(
+                "rapidkoi://notes.dafifi.net/@0.9.0?note=4",
+                "rapidkoi://notes.dafifi.net",
+                "Notes",
+                None,
+                2,
+            ),
+            place("counter.wasm", "counter.wasm", "Counter", None, 1),
+        ],
+        apps: [],
+    };
+    let shown = places_of(recent_answer(r, given)).map(
+        fun(x: Value) = x.get("address").and_then(fun(a: Value) = a.as_text()).unwrap_or(""),
+    );
+    assert_eq(shown, ["rapidkoi://notes.dafifi.net/@0.9.0?note=5", "counter.wasm"]);
+    // 1 is Counter, not Notes' older place.
+    assert_eq(recent_at(r, 1).map(fun(p: Place) = p.address), Some("counter.wasm"));
+    assert_eq(
+        recent_at(r, 0).map(fun(p: Place) = p.address),
+        Some("rapidkoi://notes.dafifi.net/@0.9.0?note=5"),
+    );
+    assert_eq(recent_at(r, 2), None);
+    assert_eq(recent_at(r, -1), None);
+}
+
+@test
+fun an_app_s_own_colour_wins_over_the_given_one() {
+    let r = Recent {
+        places: [place("notes.wasm", "notes.wasm", "Notes", None, 1)],
+        apps: [Face { path: "notes.wasm", name: "Notes", icon: None, colour: Some("#14b8a6") }],
+    };
+    let colour = places_of(recent_answer(r, given))[0].get("colors").and_then(
+        fun(c: Value) = c.get("primary"),
+    );
+    assert_eq(colour, Some(t("#14b8a6")));
+}
+
+@test
+fun a_built_in_app_s_place_shows_no_address() {
+    // `builtin:settings` isn't an address anyone types, so none is shown.
+    let r = Recent {
+        places: [place("builtin:settings", "builtin:settings", "Settings", None, 1)],
+        apps: [],
+    };
+    assert_eq(places_of(recent_answer(r, given))[0].get("address"), Some(t("")));
+}

@@ -100,9 +100,11 @@ Without the four variables, `bundleRelease` builds an unsigned bundle.
   goes to Kotlin as JSON (`screens.la`, its looks by `looks.la`). Its asks (`pending.la`) wait for
   rounds Kotlin queues: its data answered through one actor (`data.la`)
   running core's database calls, and its requests' replies, sent by core
-  on Kotlin's threads, outside the app. Your apps and pins are one actor
-  (`yours.la`) writing core's files, which answers All apps' asks too:
-  All apps is an `App` started from core's built-in bytes (`all_apps`),
-  the only one whose asks for your apps are kept. App info's facts are
+  on Kotlin's threads, outside the app. Your apps, pins and recent places
+  are one actor (`yours.la`) writing core's files, which answers All
+  apps' and the new tab's asks too: each is an `App` started from core's
+  built-in bytes (`built_in`, by its `Role`), the only one whose asks for
+  your apps or places are kept. An app from an address gives its place
+  for Kotlin to record (`remember`). App info's facts are
   core's, read without starting the app (`info.la`), and Forget clears an
   app's data through the data actor. Its tests: `lughac test bridge/test/`.

@@ -1,0 +1,70 @@
+/**
+ * When a window's place goes into recent places, and what that place is:
+ * its address, app and title. The list itself is core's
+ * (`core.data.recent`); when a window's place is recorded is
+ * `window.remembering`.
+ */
+import core.data.remembered { Face };
+import core.data.recent { Place, Recent, record };
+import core.net.address { parse, link_of, local_link };
+import core.bundles.bundle { Manifest };
+import window.tabs { AppPage };
+import core.people.people { People, shows_in_recent, app_key };
+
+/**
+ * Records a page's place at `now` (milliseconds since 1970), if its place
+ * is kept at all (`shown`).
+ */
+fun remember(r: Recent, who: People, p: AppPage, now: i64): Recent = if shown(who, p) {
+    record(r, place_of(p, now), Face {
+        path: p.path,
+        name: p.name,
+        icon: p.icon,
+        colour: p.manifest.and_then(fun(m: Manifest) = m.primary_color),
+    })
+} else {
+    r
+};
+
+/**
+ * Whether a page's place is kept: it's running, it isn't the new tab or
+ * All apps, and its app's Show in Recent is on. The setting is keyed as
+ * permissions are, by host when signed and by path otherwise. Rapidkoi's
+ * other built-in apps, such as Settings, are kept like any app.
+ */
+fun shown(who: People, p: AppPage): bool {
+    let running = match p.screen {
+        .Running(_, _, _) => true,
+        _ => false,
+    };
+    let key = match p.trust {
+        .Some(t) => app_key(t.host, t.origin),
+        .None => p.path,
+    };
+    // All apps is left out as the new tab is, because both are where you
+    // go to find apps rather than places you were.
+    running && p.path != "builtin:newtab" && p.path != "builtin:allapps" && shows_in_recent(
+        who,
+        key,
+    )
+}
+
+/**
+ * What opens a page's place again: a site's link with its fields, or a
+ * local file's path.
+ */
+fun address_of(p: AppPage): string = match parse(p.path) {
+    .Ok(a) => link_of(a, p.manifest.map(fun(m: Manifest) = m.version), p.fields),
+    // A local app's fields stay in its place too: `counter.rkb?count=2`.
+    .Err(_) => if p.path.starts_with("builtin:") { p.path } else { local_link(p.path, p.fields) },
+};
+
+/** A page's place, seen at `now`. */
+fun place_of(p: AppPage, now: i64): Place = Place {
+    address: address_of(p),
+    path: p.path,
+    origin: p.trust.map(fun(t) = t.origin),
+    name: p.name,
+    title: p.title,
+    seen: now,
+};

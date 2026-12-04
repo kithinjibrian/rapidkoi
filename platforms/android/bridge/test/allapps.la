@@ -8,6 +8,7 @@ import core.data.appslist { App as Kept };
 import core.data.remembered { Face };
 import bridge.app { App };
 import bridge.data { Data };
+import bridge.pending { Role };
 import bridge.yours { Yours };
 import testkit { TestFs };
 
@@ -15,7 +16,7 @@ const NOW: i64 = 946_684_800_000;
 
 /** Your apps holding Notes (signed) and a Counter at another address. */
 fun yours_with_two(dir: Dir, root: Scope): Yours {
-    let mine = root.spawn(Yours.start(TestFs { root: dir }, dir.path().unwrap()));
+    let mine = root.spawn(Yours.start(TestFs { root: dir }, dir.path().unwrap(), []));
     mine.opened(kept("notes.dafifi.net", "Notes"));
     mine.opened(kept("counter.dafifi.net", "Counter"));
     mine
@@ -33,7 +34,7 @@ fun kept(host: string, name: string): Kept = Kept {
 /** All apps, started on your apps, with its first asks answered. */
 fun all_apps(dir: Dir, root: Scope, mine: Yours): App {
     let stored = root.spawn(Data.start(TestFs { root: dir }, dir.path().unwrap()));
-    let a = root.spawn(App.all_apps(stored, mine));
+    let a = root.spawn(App.built_in(stored, mine, Role.AllApps));
     settled(a);
     a
 }
@@ -157,7 +158,7 @@ fun pictures_in(v: json.Value): json.Value[] {
 
 @test
 fun all_apps_shows_each_app_s_icon_or_its_letter(dir: Dir, root: Scope) {
-    let mine = root.spawn(Yours.start(TestFs { root: dir }, dir.path().unwrap()));
+    let mine = root.spawn(Yours.start(TestFs { root: dir }, dir.path().unwrap(), []));
     let svg = "<svg xmlns='http://www.w3.org/2000/svg'/>".to_bytes();
     let notes = kept("notes.dafifi.net", "Notes");
     mine.opened(Kept { face: Face { icon: Some(svg), ..notes.face }, ..notes });

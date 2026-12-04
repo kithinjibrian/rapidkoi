@@ -45,6 +45,12 @@ import org.json.JSONObject
  * the app's tabs to end first, so no round of theirs reaches its data
  * after it's gone.
  *
+ * The new tab (PRP-091) runs in every empty tab, from the bytes built
+ * into core, and hears when its tab comes to the front; a place it opens
+ * arrives as a [Msg.OpenApp]. Your recent places are core's: an app's tab
+ * records where it is when its app first shows a screen, when its title
+ * changes, and when another tab comes to the front.
+ *
  * Pictures (PRP-088): after each screen, the tab's thread asks core for
  * the bytes of each picture it hasn't decoded and decodes them into
  * [decoded]; apps' icons, for the dock and App info, are decoded on
@@ -74,7 +80,9 @@ class Apps(application: Application) : AndroidViewModel(application) {
 
     private val opening = lazy {
         val scope = Core.openScope()
-        Keys(scope, Core.openTrust(scope, folder), Core.openData(scope, folder), Core.openYours(scope, folder))
+        // A recent place's app that names no colour gets one of the publishers', as the dock draws them.
+        val palette = Colours.publishers.joinToString(",") { svgColour(it) }
+        Keys(scope, Core.openTrust(scope, folder), Core.openData(scope, folder), Core.openYours(scope, folder, palette))
     }
     private val keys: Keys by opening
 
@@ -120,8 +128,10 @@ class Apps(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
-        // A tab coming to the front hears what its app's other tabs changed.
+        // A tab coming to the front hears what its app's other tabs changed;
+        // the one leaving it records where its app is.
         if (s.current != front) {
+            front?.let { tabs[it]?.remember() }
             front = s.current
             tabs[s.current]?.call { Core.resume(it) }
         }
@@ -258,6 +268,10 @@ class Apps(application: Application) : AndroidViewModel(application) {
         /** Whether its screen was asked for again, while it had none. Main thread only. */
         var asked = true
 
+        /** Its app's title at the place last recorded; null before the first. On [worker] only. */
+        private var recorded: String? = null
+        private var recordedOnce = false
+
         /** The keys of the pictures decoded for its last screen. On [worker] only. */
         private var pictures = emptySet<String>()
 
@@ -278,13 +292,19 @@ class Apps(application: Application) : AndroidViewModel(application) {
                 if (app == 0L) {
                     open()
                     // Its icon may be new: it opened from a new copy.
-                    if (host != ALL_APPS) iconOf(host, again = true)
+                    if (!builtIn(host)) iconOf(host, again = true)
                 }
                 step(app)
                 val screen = parseScreen(Core.screen(app))
                 decodePictures(screen)
-                shown.trySend(Msg.Shown(id, screen))
+                shown.trySend(Msg.Shown(id, host, screen))
+                if (screen is Screen.Drawn && (!recordedOnce || screen.title != recorded)) {
+                    recordedOnce = true
+                    recorded = screen.title
+                    Core.remember(app, keys.yours)
+                }
                 if (host == ALL_APPS) allApps(app)
+                if (host == NEW_TAB) hostOf(Core.opening(app))?.let { shown.trySend(Msg.OpenApp(it)) }
                 repeat(Core.sending(app).toInt()) { send(app) }
                 if (Core.waiting(app)) round()
             } catch (e: Core.Panic) {
@@ -379,6 +399,24 @@ class Apps(application: Application) : AndroidViewModel(application) {
             }
         }
 
+        /**
+         * Records where the app is, after what's queued, on its own thread,
+         * since its handle is that thread's. Core records nothing for an app
+         * that hasn't opened or for Rapidkoi's own.
+         */
+        fun remember() = try {
+            worker.execute {
+                if (failed || app == 0L) return@execute
+                try {
+                    Core.remember(app, keys.yours)
+                } catch (e: Core.Panic) {
+                    Log.e("Rapidkoi", "$host's place wasn't recorded", e)
+                }
+            }
+        } catch (e: RejectedExecutionException) {
+            Log.i("Rapidkoi", "$host's tab closed before its place was recorded")
+        }
+
         /** Ends the app and its scope, after what's queued, and lets go of its pictures; then its thread. */
         fun stop() {
             // After its last screen's pictures, which its thread may still be decoding.
@@ -395,6 +433,8 @@ class Apps(application: Application) : AndroidViewModel(application) {
             app = try {
                 if (host == ALL_APPS) {
                     Core.openAllApps(s, keys.data, keys.yours)
+                } else if (host == NEW_TAB) {
+                    Core.openNewTab(s, keys.data, keys.yours)
                 } else {
                     Core.openApp(s, keys.held, keys.data, keys.yours, folder, "rapidkoi://$host")
                 }
@@ -410,7 +450,7 @@ class Apps(application: Application) : AndroidViewModel(application) {
             end()
             failed = true
             val why = getApplication<Application>().getString(R.string.app_crashed)
-            shown.trySend(Msg.Shown(id, Screen.Stopped(why)))
+            shown.trySend(Msg.Shown(id, host, Screen.Stopped(why)))
         }
 
         /** Ends the app and its scope, once; what failed on the way is logged. */

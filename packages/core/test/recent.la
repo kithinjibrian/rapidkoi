@@ -1,19 +1,7 @@
 // Recent places, pure: recording moves a place to the front with its newest
 // title and time, keeps the newest 100 and each app once, and forgetting an
-// app or searching works on them. A local app's place keeps its fields,
-// checked on an echo stand-in. No display.
-import rapidkoi.window.recent {
-    Place,
-    Recent,
-    no_recent,
-    record,
-    forget_app,
-    matching,
-    address_of,
-};
-import rapidkoi.window.tabs { AppPage, open_module };
-import wasmtime { Engine, Module };
-import testkit { echo };
+// app or searching works on them.
+import core.data.recent { Place, Recent, no_recent, record, forget_app, matching };
 import core.data.remembered { Face };
 
 fun place(address: string, path: string, title: Option<string>, seen: i64): Place = Place {
@@ -105,24 +93,4 @@ fun places_match_by_title_name_or_address_ignoring_case() {
     assert_eq(matching(r, "dafifi").len, 1);
     assert_eq(matching(r, "weather").len, 0);
     assert_eq(matching(r, "  ").len, 0);
-}
-
-@test
-fun a_local_app_s_place_keeps_its_fields() {
-    // A local file's fields follow `?` in its address, so Recent, a
-    // notification or a widget reopens it where you were.
-    let engine = Engine.new();
-    let p = open_module(
-        "Counter",
-        "/home/a/counter.rkb",
-        engine,
-        Module.from_text(engine, echo()).unwrap(),
-    );
-    assert_eq(address_of(AppPage { fields: [("count", "2")], ..p }), "/home/a/counter.rkb?count=2");
-    assert_eq(address_of(p), "/home/a/counter.rkb");
-    // Rapidkoi's own apps reopen by their path alone.
-    assert_eq(
-        address_of(AppPage { path: "builtin:settings", fields: [("page", "a")], ..p }),
-        "builtin:settings",
-    );
 }

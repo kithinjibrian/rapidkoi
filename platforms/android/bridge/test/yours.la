@@ -3,14 +3,19 @@
 // only in the test's own folder.
 import core.data.appslist { App };
 import core.data.pinsfile { Pin };
+import core.data.recent { Place };
 import core.data.remembered { Face };
+import cbor { Value };
 import bridge.yours { Yours };
 import testkit { TestFs };
 
 fun started(dir: Dir, root: Scope): Yours {
     let folder = dir.path().unwrap();
-    root.spawn(Yours.start(TestFs { root: dir }, folder))
+    root.spawn(Yours.start(TestFs { root: dir }, folder, PALETTE))
 }
+
+/** The publishers' colours, as Kotlin gives them. */
+const PALETTE: string[] = ["#111111", "#222222"];
 
 fun app(host: string, colour: Option<string>, at: i64): App = App {
     path: "rapidkoi://{host}",
@@ -144,5 +149,57 @@ fun an_app_s_face_is_found_by_its_place_its_icon_first(dir: Dir, root: Scope) {
     let a = app("notes.dafifi.net", None, 1);
     mine.opened(App { face: Face { icon: Some(icon), ..a.face }, ..a });
     assert_eq(mine.face_at("notes.dafifi.net"), Some(("Notes", Some(icon))));
+    mine.stop();
+}
+
+fun place(host: string, seen: i64): Place = Place {
+    address: "rapidkoi://{host}",
+    path: "rapidkoi://{host}",
+    origin: Some([7; 32]),
+    name: "Notes",
+    title: Some("Shopping"),
+    seen: seen,
+};
+
+fun colour_of(v: Value): Option<Value> = match v.get("places") {
+    .Some(.Array(xs)) if xs.len > 0 => xs[0].get("colors").and_then(
+        fun(c: Value) = c.get("primary"),
+    ),
+    _ => None,
+};
+
+@test
+fun a_place_is_written_and_read_back_by_the_next_start(dir: Dir, root: Scope) {
+    let first = started(dir, root);
+    first.remember(place("notes.dafifi.net", 1000), app("notes.dafifi.net", None, 1).face);
+    first.recent();
+    first.stop();
+    assert(dir.is_file("recent"));
+    let again = started(dir, root);
+    assert_eq(again.recent().places, [place("notes.dafifi.net", 1000)]);
+    assert_eq(again.recent_address(0), Some("rapidkoi://notes.dafifi.net"));
+    assert_eq(again.recent_address(1), None);
+    again.stop();
+}
+
+@test
+fun a_place_s_colour_is_its_app_s_else_the_palette_s_by_its_first_key(dir: Dir, root: Scope) {
+    let mine = started(dir, root);
+    mine.remember(place("notes.dafifi.net", 1), app("notes.dafifi.net", None, 1).face);
+    // Its first key starts with 7: the palette's colour 7 % 2.
+    assert_eq(colour_of(mine.recent_answer()), Some(Value.Text("#222222")));
+    mine.remember(place("notes.dafifi.net", 2), app("notes.dafifi.net", Some("#14b8a6"), 1).face);
+    assert_eq(colour_of(mine.recent_answer()), Some(Value.Text("#14b8a6")));
+    mine.stop();
+}
+
+@test
+fun forgetting_an_app_removes_its_places(dir: Dir, root: Scope) {
+    let mine = started(dir, root);
+    mine.opened(app("notes.dafifi.net", None, 1));
+    mine.remember(place("notes.dafifi.net", 1), app("notes.dafifi.net", None, 1).face);
+    mine.remember(place("counter.dafifi.net", 2), app("counter.dafifi.net", None, 1).face);
+    mine.forget("rapidkoi://notes.dafifi.net");
+    assert_eq(mine.recent().places, [place("counter.dafifi.net", 2)]);
     mine.stop();
 }

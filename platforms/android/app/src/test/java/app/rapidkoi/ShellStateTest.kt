@@ -118,14 +118,25 @@ class ShellStateTest {
         val id = counter.front().id
         assertNull(counter.front().screen)
         val drawn = Screen.Drawn("Counter", Node.Text("Count: 0", Look(), Facts()))
-        val shown = counter.after(Msg.Shown(id, drawn))
+        val shown = counter.after(Msg.Shown(id, "counter.dafifi.net", drawn))
         assertEquals(drawn, shown.front().screen)
-        val stopped = shown.after(Msg.Shown(id, Screen.Stopped("This app crashed")))
+        val stopped = shown.after(Msg.Shown(id, "counter.dafifi.net", Screen.Stopped("This app crashed")))
         assertEquals(Screen.Stopped("This app crashed"), stopped.front().screen)
         // A screen for a tab that has closed is dropped.
         val closed = shown.after(Msg.Close(id))
-        assertEquals(closed, closed.after(Msg.Shown(id, drawn)))
+        assertEquals(closed, closed.after(Msg.Shown(id, "counter.dafifi.net", drawn)))
         assertTrue(closed.tabs.none { it.id == id })
+    }
+
+    @Test
+    fun the_new_tab_s_screen_shows_in_an_empty_tab_and_never_on_the_app_that_took_its_place() {
+        val drawn = Screen.Drawn(null, Node.Text("RECENT", Look(), Facts()))
+        val fresh = start.after(Msg.Shown(start.current, NEW_TAB, drawn))
+        assertEquals(drawn, fresh.front().screen)
+        val notes = fresh.after(Msg.OpenApp("notes.dafifi.net"))
+        assertNull(notes.front().screen)
+        // Its last screen, sent before it stopped, arrives late.
+        assertEquals(notes, notes.after(Msg.Shown(start.current, NEW_TAB, drawn)))
     }
 
     @Test
@@ -136,11 +147,25 @@ class ShellStateTest {
     }
 
     @Test
-    fun every_tab_with_a_host_runs_its_app_and_an_empty_tab_doesnt() {
+    fun every_tab_runs_its_app_and_an_empty_tab_the_new_tab() {
         val two = start.after(Msg.Type("notes.dafifi.net"), Msg.Go, Msg.NewTab, Msg.Type("counter.dafifi.net"), Msg.Go, Msg.NewTab)
-        val (notes, counter) = two.tabs.take(2).map { it.id }
-        assertEquals(mapOf(notes to "notes.dafifi.net", counter to "counter.dafifi.net"), appTabs(two))
-        assertEquals(emptyMap<Int, String>(), appTabs(start))
+        val (notes, counter, empty) = two.tabs.map { it.id }
+        assertEquals(mapOf(notes to "notes.dafifi.net", counter to "counter.dafifi.net", empty to NEW_TAB), appTabs(two))
+        assertEquals(mapOf(start.current to NEW_TAB), appTabs(start))
+    }
+
+    @Test
+    fun a_place_opened_from_the_new_tab_takes_its_place_or_shows_its_tab() {
+        val notes = start.after(Msg.OpenPin("notes.dafifi.net"))
+        val fresh = notes.after(Msg.NewTab)
+        // Not open: it opens in the new tab's place.
+        val counter = fresh.after(Msg.OpenApp("counter.dafifi.net"))
+        assertEquals(listOf("notes.dafifi.net", "counter.dafifi.net"), counter.tabs.map { it.host })
+        assertEquals(fresh.current, counter.current)
+        // Open already: its tab comes to the front, and the new tab stays.
+        val back = counter.after(Msg.NewTab, Msg.OpenApp("notes.dafifi.net"))
+        assertEquals(notes.current, back.current)
+        assertEquals(listOf("notes.dafifi.net", "counter.dafifi.net", null), back.tabs.map { it.host })
     }
 
     @Test

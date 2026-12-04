@@ -1,0 +1,128 @@
+// Rapidkoi's new tab on Android (PRP-091): started from the bytes built
+// in, its Recent answered from your recent places in the round. A tap gives
+// Kotlin the place's address, once. Restore and Notifications are answered
+// empty. Writes only in the test's own folder.
+import std.json;
+import core.data.recent { Place };
+import core.data.remembered { Face };
+import bridge.app { App };
+import bridge.data { Data };
+import bridge.pending { Role };
+import bridge.yours { Yours };
+import testkit { TestFs };
+
+const NOW: i64 = 946_684_800_000;
+
+fun yours_in(dir: Dir, root: Scope): Yours {
+    let palette = ["#111111", "#222222"];
+    root.spawn(Yours.start(TestFs { root: dir }, dir.path().unwrap(), palette))
+}
+
+fun place(host: string, name: string, title: Option<string>, seen: i64): (Place, Face) = (
+    Place {
+        address: "rapidkoi://{host}",
+        path: "rapidkoi://{host}",
+        origin: Some([7; 32]),
+        name: name,
+        title: title,
+        seen: seen,
+    },
+    Face { path: "rapidkoi://{host}", name: name, icon: None, colour: None },
+);
+
+/** Rapidkoi's own app `role`, started on your places, with its first asks answered. */
+fun own(dir: Dir, root: Scope, mine: Yours, role: Role): App {
+    let stored = root.spawn(Data.start(TestFs { root: dir }, dir.path().unwrap()));
+    let a = root.spawn(App.built_in(stored, mine, role));
+    settled(a);
+    a
+}
+
+/** Runs rounds until nothing waits. */
+fun settled(a: App) {
+    while a.answer(NOW) {}
+}
+
+fun screen(a: App): string = a.screen(NOW, Map<i64, i64> {});
+
+/** The first pressable box in `v` whose words include `words`, depth first. */
+fun pressing(v: json.Value, words: string): Option<i64> {
+    let kids = match json.get(v, "kids") {
+        .Some(.Array(xs)) => xs,
+        _ => [],
+    };
+    for k of kids {
+        if let .Some(found) = pressing(k, words) {
+            return Some(found);
+        }
+    }
+    let press = json.get(v, "press").and_then(fun(p) = json.as_i64(p));
+    if press.is_some() && json.stringify(v).unwrap_or("").contains("\"{words}\"") {
+        press
+    } else {
+        None
+    }
+}
+
+@test
+fun recent_lists_your_places_newest_first(dir: Dir, root: Scope) {
+    let mine = yours_in(dir, root);
+    let (n, nf) = place("notes.dafifi.net", "Notes", Some("Shopping"), 1);
+    let (c, cf) = place("counter.dafifi.net", "Counter", None, 2);
+    mine.remember(n, nf);
+    mine.remember(c, cf);
+    let a = own(dir, root, mine, Role.NewTab);
+    let s = screen(a);
+    assert(s.contains("\"Counter\"") && s.contains("\"Shopping\""));
+    // Newest first: the Counter comes before Notes' place.
+    assert(s.split("\"Counter\"")[0].len < s.split("\"Shopping\"")[0].len);
+    a.close();
+}
+
+@test
+fun a_tap_gives_kotlin_the_place_s_address_once(dir: Dir, root: Scope) {
+    let mine = yours_in(dir, root);
+    let (n, nf) = place("notes.dafifi.net", "Notes", Some("Shopping"), 1);
+    mine.remember(n, nf);
+    let a = own(dir, root, mine, Role.NewTab);
+    let root_box = json.get(json.parse(screen(a)).expect("JSON"), "root").expect("it's running");
+    a.press(pressing(root_box, "Shopping").expect("the place opens"));
+    settled(a);
+    assert_eq(a.to_open(), Some("rapidkoi://notes.dafifi.net"));
+    assert_eq(a.to_open(), None);
+    a.close();
+}
+
+@test
+fun with_no_places_restore_or_notices_the_new_tab_runs_empty(dir: Dir, root: Scope) {
+    let a = own(dir, root, yours_in(dir, root), Role.NewTab);
+    let s = screen(a);
+    // It runs: its wordmark is drawn.
+    assert(s.contains("asset:wordmark.svg"));
+    assert(!s.contains("RECENT") && !s.contains("Restore"));
+    a.close();
+}
+
+@test
+fun all_apps_gets_no_recent_places(dir: Dir, root: Scope) {
+    // Only the new tab answers Recent's asks: All apps lists your apps, not places.
+    let mine = yours_in(dir, root);
+    let (n, nf) = place("notes.dafifi.net", "Notes", Some("Shopping"), 1);
+    mine.remember(n, nf);
+    let a = own(dir, root, mine, Role.AllApps);
+    assert(!screen(a).contains("\"Shopping\""));
+    a.close();
+}
+
+@test
+fun brought_to_the_front_it_asks_for_your_places_again(dir: Dir, root: Scope) {
+    let mine = yours_in(dir, root);
+    let a = own(dir, root, mine, Role.NewTab);
+    let (n, nf) = place("notes.dafifi.net", "Notes", Some("Shopping"), 1);
+    mine.remember(n, nf);
+    assert(!screen(a).contains("\"Shopping\""));
+    a.resume();
+    settled(a);
+    assert(screen(a).contains("\"Shopping\""));
+    a.close();
+}

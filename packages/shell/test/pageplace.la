@@ -1,0 +1,26 @@
+// A window's place: a local app's keeps its fields, checked on an echo
+// stand-in. The list itself is core's (`core/test/recent.la`). No display.
+import rapidkoi.window.pageplace { address_of };
+import rapidkoi.window.tabs { AppPage, open_module };
+import wasmtime { Engine, Module };
+import testkit { echo };
+
+@test
+fun a_local_app_s_place_keeps_its_fields() {
+    // A local file's fields follow `?` in its address, so Recent, a
+    // notification or a widget reopens it where you were.
+    let engine = Engine.new();
+    let p = open_module(
+        "Counter",
+        "/home/a/counter.rkb",
+        engine,
+        Module.from_text(engine, echo()).unwrap(),
+    );
+    assert_eq(address_of(AppPage { fields: [("count", "2")], ..p }), "/home/a/counter.rkb?count=2");
+    assert_eq(address_of(p), "/home/a/counter.rkb");
+    // Rapidkoi's own apps reopen by their path alone.
+    assert_eq(
+        address_of(AppPage { path: "builtin:settings", fields: [("page", "a")], ..p }),
+        "builtin:settings",
+    );
+}
