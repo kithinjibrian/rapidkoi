@@ -16,10 +16,19 @@ package app.rapidkoi
  * App info (PRP-090) opens in All apps' place, for the app All apps named,
  * with Forget's question when its Forget was asked; it closes with All
  * apps.
+ *
+ * An empty tab runs Rapidkoi's new tab (PRP-091), whose Recent opens an
+ * app in its place.
  */
 
 /** All apps' tab's host: no address, so a name of its own, as the desktop's. */
 const val ALL_APPS = "builtin:allapps"
+
+/** The app an empty tab runs: Rapidkoi's new tab, by the desktop's name for it. */
+const val NEW_TAB = "builtin:newtab"
+
+/** Whether `host` is one of Rapidkoi's own apps, which aren't fetched and have no icon of their own. */
+fun builtIn(host: String): Boolean = host == ALL_APPS || host == NEW_TAB
 
 
 /** A pinned app, in the sidebar's top part: its name, its host, its colour (ARGB), or null when it names none. */
@@ -99,7 +108,7 @@ sealed interface Msg {
     /** The dock's All apps button: All apps in front, or, while it is, closed. */
     data object AllApps : Msg
 
-    /** An app All apps opened: its tab, opened if it isn't. */
+    /** An app All apps or the new tab opened: its tab, opened if it isn't. */
     data class OpenApp(val host: String) : Msg
 
     data class Switch(val id: Int) : Msg
@@ -126,8 +135,8 @@ sealed interface Msg {
 
     data object CloseMenu : Msg
 
-    /** Tab `tab`'s app gave a screen, or stopped. */
-    data class Shown(val tab: Int, val screen: Screen) : Msg
+    /** Tab `tab`'s app, the one at `host`, gave a screen, or stopped. */
+    data class Shown(val tab: Int, val host: String, val screen: Screen) : Msg
 
     /** The box numbered `id` on tab `tab`'s screen was pressed: the app's to answer. */
     data class Press(val tab: Int, val id: Int) : Msg
@@ -181,8 +190,8 @@ sealed interface Msg {
     data object NoticeGone : Msg
 }
 
-/** The tabs whose app runs in core: every tab with a host, All apps' included, its host by its id. */
-fun appTabs(s: ShellState): Map<Int, String> = s.tabs.mapNotNull { t -> t.host?.let { t.id to it } }.toMap()
+/** The apps running in core, by their tab's id: each tab's host, All apps' included, and the new tab in an empty one. */
+fun appTabs(s: ShellState): Map<Int, String> = s.tabs.associate { it.id to (it.host ?: NEW_TAB) }
 
 /** Whether the app at `host` is pinned. */
 fun ShellState.isPinned(host: String): Boolean = pins.any { it.host == host }
@@ -265,8 +274,11 @@ private fun step(s: ShellState, msg: Msg): ShellState = when (msg) {
     }
     Msg.OpenMenu -> s.copy(menu = true)
     Msg.CloseMenu -> s.copy(menu = false)
-    // A screen for a tab that has closed meanwhile goes nowhere.
-    is Msg.Shown -> s.copy(tabs = s.tabs.map { if (it.id == msg.tab) it.copy(screen = msg.screen) else it })
+    // A screen for a tab that has closed meanwhile goes nowhere, and so
+    // does the new tab's once an app has taken its place.
+    is Msg.Shown -> s.copy(
+        tabs = s.tabs.map { if (it.id == msg.tab && (it.host ?: NEW_TAB) == msg.host) it.copy(screen = msg.screen) else it },
+    )
     // The app answers with a new screen (`Apps`), not the shell.
     is Msg.Press, is Msg.Change, is Msg.Submit, is Msg.LongPress -> s
     is Msg.Pinned -> s.copy(pins = msg.pins)
