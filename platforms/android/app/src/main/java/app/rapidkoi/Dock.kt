@@ -63,10 +63,12 @@ fun Sidebar(s: ShellState, send: (Msg) -> Unit) {
             // A pin naming no colour, and each open app, takes the next of
             // the instance colours.
             var colour = 0
+            val icons = LocalDecoded.current
             for (pin in s.pins) {
                 val tab = s.tabs.firstOrNull { it.host == pin.host }
                 AppCircle(
                     name = pin.name,
+                    icon = icons.drawings[iconKey(pin.host)],
                     colour = pin.colour?.let { Color(it) } ?: Colours.instances[colour++ % Colours.instances.size],
                     current = tab != null && tab.id == s.current,
                     onOpen = { send(Msg.OpenPin(pin.host)) },
@@ -90,6 +92,7 @@ fun Sidebar(s: ShellState, send: (Msg) -> Unit) {
                 } else {
                     AppCircle(
                         name = host,
+                        icon = icons.drawings[iconKey(host)],
                         colour = Colours.instances[colour % Colours.instances.size],
                         current = tab.id == s.current,
                         onOpen = { send(Msg.Switch(tab.id)) },
@@ -146,8 +149,8 @@ private class Hold(s: ShellState, host: String, val send: (Msg) -> Unit) {
 }
 
 /**
- * One app in the dock: its colour and first letter (an empty tab has no
- * letter), ringed in the accent with a × while it's in front. An app's
+ * One app in the dock: its icon, or its colour and first letter (an empty
+ * tab has no letter), ringed in the accent with a × while it's in front. An app's
  * long-press opens its menu (`hold`); the empty tab has none.
  */
 @Composable
@@ -155,6 +158,7 @@ private fun AppCircle(
     name: String,
     colour: Color,
     current: Boolean,
+    icon: Drawing? = null,
     onOpen: () -> Unit,
     onClose: (() -> Unit)?,
     letter: Boolean = true,
@@ -178,7 +182,9 @@ private fun AppCircle(
                 .semantics { contentDescription = name },
             contentAlignment = Alignment.Center,
         ) {
-            if (letter) {
+            if (icon != null) {
+                DrawingView(icon, cover = false)
+            } else if (letter) {
                 Text(
                     name.take(1).uppercase(),
                     color = Colours.onAccent,

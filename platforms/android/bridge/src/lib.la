@@ -2,7 +2,8 @@
  * The door from Rapidkoi for Android into core: each `extern fun` here is
  * a function the app calls through JNI, as `app.rapidkoi.core.Core`
  * (`lughac build --shared --jni`). Only what crosses JNI crosses here:
- * numbers, `bool`, `char`, strings and handles, held values (an app's
+ * numbers, `bool`, `char`, strings, bytes (copies, Kotlin's `ByteArray`)
+ * and handles, held values (an app's
  * actor, kept between calls until Kotlin releases it) and scopes Kotlin
  * opened (`Core.openScope`, `Core.closeScope`); the capabilities an export
  * names are the runtime's to give, not the app's to pass.
@@ -304,6 +305,21 @@ extern fun screen(clock: Clock, a: Held<App>): string {
     );
     running.screen(clock.now_ms(), offsets)
 }
+
+/**
+ * The bytes of picture `n` of the app's last screen, by the number its
+ * JSON gave it: a PNG, a JPEG or an SVG, as the bundle's rules allow;
+ * `None` past its pictures.
+ */
+extern fun picture(a: Held<App>, n: i64): Option<u8[]> = a.value().picture(n);
+
+/**
+ * The icon of the app at `place`, a host or a file's name, as your pins or
+ * apps hold it: a PNG or an SVG; `None` when Rapidkoi holds none.
+ */
+extern fun icon(y: Held<Yours>, place: string): Option<u8[]> = y.value().face_at(place).and_then(
+    fun(f: (string, Option<u8[]>)) = f.1,
+);
 
 /** Closes the app's guest and ends its actor, when its tab closes. */
 extern fun close_app(a: Held<App>) {

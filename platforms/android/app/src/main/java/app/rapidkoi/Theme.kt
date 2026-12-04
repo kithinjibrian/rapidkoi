@@ -25,6 +25,15 @@ object Colours {
     val onDanger = Color(0xFFFFFFFF)
     val caution = Color(0xFFF5B942)
 
+    /** The publishers' colours: an app without an icon has its letter on one, as the desktop's mark does. */
+    val publishers = listOf(
+        Color(0xFF2BB3A3),
+        Color(0xFF9A7CF8),
+        Color(0xFF5FA8F5),
+        Color(0xFF4CC38A),
+        Color(0xFF4CC9E8),
+    )
+
     /** An open app's circle that isn't pinned takes these in turn, as the desktop's instances do. */
     val instances = listOf(
         Color(0xFFFF7700),

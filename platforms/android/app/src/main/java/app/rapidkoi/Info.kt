@@ -76,8 +76,13 @@ fun InfoPage(info: Info, pinned: Boolean, send: (Msg) -> Unit, modifier: Modifie
 @Composable
 private fun Facts(address: String, f: AppFacts, pinned: Boolean, send: (Msg) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Sizes.spaceMd)) {
-        // Its letter stands for its icon until pictures come (PRP-088).
-        Text(f.name.take(1).uppercase(), color = Colours.text, fontSize = Sizes.title, fontWeight = FontWeight.Bold)
+        // Its icon, or its letter when it has none.
+        val icon = hostOf(address)?.let { LocalDecoded.current.drawings[iconKey(it)] }
+        if (icon != null) {
+            Box(Modifier.size(Sizes.touch)) { DrawingView(icon, cover = false) }
+        } else {
+            Text(f.name.take(1).uppercase(), color = Colours.text, fontSize = Sizes.title, fontWeight = FontWeight.Bold)
+        }
         Column {
             Text(f.name, color = Colours.text, fontSize = Sizes.title, fontWeight = FontWeight.Bold)
             if (f.version.isNotEmpty()) Text(f.version, color = Colours.dim, fontSize = Sizes.body)

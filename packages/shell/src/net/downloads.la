@@ -17,7 +17,7 @@
  * it only returns the tasks.
  */
 import kivuli { Cmd };
-import imagesize { Format, size_of, format_of };
+import imagesize { Format, size_of };
 import core.net.network { Request, Reply, NetworkError, check_request, reason };
 import net.fetches { allowed };
 import core.net.requests { send };
@@ -27,7 +27,7 @@ import window.window { Model, with_tab, app };
 import window.actions { Msg };
 import core.guest.nodes { Picture };
 import core.guest.effectkinds { BlobRead };
-import core.guest.pictures { pictures_in, asset_of, blob_of, icon_of };
+import core.guest.pictures { pictures_in, asset_of, blob_of, icon_of, check_pictures, cant_have };
 import core.bundles.permissions { holds_built_in };
 import core.data.databases { Call, call };
 import data.databasenames { db_in };
@@ -70,18 +70,9 @@ fun fetch_page(m: Model, t: Tab): (AppPage, Cmd<Msg>[]) {
         }
     };
     let assets = p.program.map(fun(g) = g.assets).unwrap_or([]);
-    // Other apps' icons are Rapidkoi's own apps' alone, so no other app can
-    // learn, from what loads, which apps you have.
     let own = p.manifest.map(fun(mf) = holds_built_in(mf.permissions)).unwrap_or(false);
-    if !own && shown.any(fun(q: Picture) = icon_of(q.source).is_some()) {
-        return (stopped(p, "Only Rapidkoi's own apps can show other apps' icons"), []);
-    }
-    for pic of shown {
-        if let .Some(name) = asset_of(pic.source) {
-            if let .Err(why) = check_asset(assets, name, pic) {
-                return (stopped(p, why), []);
-            }
-        }
+    if let .Err(why) = check_pictures(shown, assets, own) {
+        return (stopped(p, why), []);
     }
     let wanted = shown.filter(
         fun(q: Picture) = asset_of(q.source).is_none() && icon_of(q.source).is_none(),
@@ -146,27 +137,10 @@ fun fetch_page(m: Model, t: Tab): (AppPage, Cmd<Msg>[]) {
     (page, sends)
 }
 
-/** A picture from the bundle: there, and an SVG if it's to take a colour. */
-fun check_asset(assets: (string, u8[])[], name: string, pic: Picture): Result<(), string> {
-    for (n, bytes) of assets {
-        if n == name {
-            if pic.colour.is_some() && format_of(bytes) != Some(Format.Svg) {
-                return Err("\"{name}\" isn't an SVG, so it takes no color");
-            }
-            return Ok(());
-        }
-    }
-    Err("its bundle has no \"{name}\"")
-}
-
 /** The page stopped: its screen names what it can't have. */
 fun stopped(p: AppPage, why: string): AppPage {
     close_page(p);
-    AppPage {
-        screen: Screen.Stopped("This app's screen names a picture it can't have: {why}", true),
-        asks: [],
-        ..p,
-    }
+    AppPage { screen: Screen.Stopped(cant_have(why), true), asks: [], ..p }
 }
 
 /** One download, in a task: the page's tab and load come back with it. */

@@ -152,8 +152,20 @@ sealed interface Node {
         val look: Look,
     ) : Node
 
-    /** A picture: an empty box of its size until pictures' bytes can cross (DECISION-116). */
-    data class Picture(val label: String?, val look: Look) : Node
+    /**
+     * A picture in its box: its bytes by number `p` and named `src`, or an
+     * app's `letter` when Rapidkoi holds no icon for it, or neither yet;
+     * `cover` crops to fill the box, and `color` (the JSON's `tint`) tints an SVG.
+     */
+    data class Picture(
+        val label: String?,
+        val look: Look,
+        val p: Int? = null,
+        val src: String? = null,
+        val letter: String? = null,
+        val cover: Boolean = false,
+        val color: Tint? = null,
+    ) : Node
 
     /** A kind Rapidkoi doesn't draw. */
     data object None : Node
@@ -194,7 +206,15 @@ private fun nodeOf(o: JSONObject): Node = when (o.optString("k")) {
         label = o.getString("label"),
         look = lookOf(o),
     )
-    "picture" -> Node.Picture(o.text("label"), lookOf(o))
+    "picture" -> Node.Picture(
+        label = o.text("label"),
+        look = lookOf(o),
+        p = o.number("p"),
+        src = o.text("src"),
+        letter = o.text("letter"),
+        cover = o.optString("fit") == "cover",
+        color = if (o.has("tint")) tintOf(o.get("tint")) else null,
+    )
     else -> Node.None
 }
 
