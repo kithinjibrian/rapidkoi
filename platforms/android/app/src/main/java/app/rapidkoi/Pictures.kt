@@ -134,9 +134,15 @@ fun decode(bytes: ByteArray, colour: Color?): Drawing = try {
     } else {
         val text = bytes.toString(Charsets.UTF_8)
         val svg = SVG.getFromString(if (colour != null) coloured(text, colour) else text)
-        // Drawn at its box's size: one with no viewBox scales by its own size.
+        // Drawn at its box's size: one with no viewBox scales by its own
+        // size, and its own width and height give way to the box's, or it
+        // would be drawn at them and cropped.
         if (svg.documentViewBox == null && svg.documentWidth > 0 && svg.documentHeight > 0) {
             svg.setDocumentViewBox(0f, 0f, svg.documentWidth, svg.documentHeight)
+        }
+        if (svg.documentViewBox != null) {
+            svg.setDocumentWidth("100%")
+            svg.setDocumentHeight("100%")
         }
         Drawing.Vector(svg)
     }
