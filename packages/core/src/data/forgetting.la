@@ -1,0 +1,34 @@
+/**
+ * Forget's files, on every platform (DECISION-084): an app's database and
+ * its kept copy, each named by Rapidkoi's own naming (`databases.name_of`,
+ * `kept.kept_for`), never by anything an app sent. The rest of Forget
+ * (its tabs, pin, place in your apps, settings) is each platform's.
+ */
+import data.databases { clear };
+import data.kept { Kept, reason, remove };
+import data.store { Store };
+
+/**
+ * Removes the database named `database` in `s` and the kept copy `copy_of`,
+ * each when there is one; both are tried, whatever the other does.
+ *
+ * @returns why the data couldn't all be removed, the database's reason
+ *     first; `None` when nothing failed
+ */
+public fun forget_files(s: Store, database: Option<string>, copy_of: Option<Kept>): Option<string> {
+    let copy = match copy_of {
+        .Some(k) => match remove(k) {
+            .Err(e) => Some(reason(e)),
+            .Ok(()) => None,
+        },
+        .None => None,
+    };
+    let db = match database {
+        .Some(name) => match clear(s, name) {
+            .Err(why) => Some(why),
+            .Ok(()) => None,
+        },
+        .None => None,
+    };
+    if db.is_some() { db } else { copy }
+}

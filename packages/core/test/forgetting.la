@@ -1,0 +1,38 @@
+// Forget's files: an app's database and its kept copy are both removed,
+// and when one can't be, the sentence says why, the database's first.
+// Writes only in the test's own folder.
+import core.data.forgetting { forget_files };
+import core.data.databases { file_of };
+import core.data.kept { has, keep, kept_for };
+import support { store_of };
+
+@test
+fun the_database_and_the_kept_copy_both_go(dir: Dir) {
+    let s = store_of(dir);
+    dir.make_dirs("databases").unwrap();
+    dir.write_bytes(file_of("notes"), [1, 2, 3]).unwrap();
+    let k = kept_for(s, "notes.dafifi.net", [7; 32]);
+    keep(k, [1; 32], [2], [3]).unwrap();
+    assert(has(k));
+    assert_eq(forget_files(s, Some("notes"), Some(k)), None);
+    assert_eq(dir.is_file(file_of("notes")), false);
+    assert_eq(has(k), false);
+}
+
+@test
+fun nothing_to_remove_is_no_failure(dir: Dir) {
+    let s = store_of(dir);
+    assert_eq(forget_files(s, Some("notes"), Some(kept_for(s, "notes.dafifi.net", [7; 32]))), None);
+    assert_eq(forget_files(s, None, None), None);
+}
+
+@test
+fun a_database_that_cant_be_removed_says_why_and_the_copy_still_goes(dir: Dir) {
+    let s = store_of(dir);
+    // A folder where the database's file goes, holding a file, can't be removed as a file.
+    dir.make_dirs("{file_of("notes")}/inside").unwrap();
+    let k = kept_for(s, "notes.dafifi.net", [7; 32]);
+    keep(k, [1; 32], [2], [3]).unwrap();
+    assert(forget_files(s, Some("notes"), Some(k)).is_some());
+    assert_eq(has(k), false);
+}

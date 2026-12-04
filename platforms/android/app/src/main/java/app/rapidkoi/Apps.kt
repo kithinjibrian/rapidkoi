@@ -12,6 +12,7 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.channels.Channel
 import org.json.JSONArray
 import org.json.JSONException
+import org.json.JSONObject
 
 /**
  * The apps running in core (PRP-082, PRP-083): each tab with a host opens
@@ -37,6 +38,11 @@ import org.json.JSONException
  * core: an app it opens arrives as a [Msg.OpenApp], and after each of its
  * steps the pins are sent again, since it may have pinned one. It hears
  * when the pins change ([changed]).
+ *
+ * App info (PRP-090) reads an app's facts on [library], off the screen's
+ * thread; its pin and Forget run there too, in order. Forget waits for
+ * the app's tabs to end first, so no round of theirs reaches its data
+ * after it's gone.
  *
  * It outlives the activity, so a rotation keeps the apps running; a new
  * process opens them again.
@@ -72,6 +78,9 @@ class Apps(application: Application) : AndroidViewModel(application) {
     /** The tab last seen in front. Main thread only. */
     private var front: Int? = null
 
+    /** Tabs stopped whose threads may still be ending, for Forget to wait for. Main thread only. */
+    private val ending = ArrayList<Tab>()
+
     /**
      * Brings the apps in step with `s`: a new tab's app is opened, a closed
      * tab's stopped, and a tab without a screen (the activity was remade)
@@ -83,8 +92,10 @@ class Apps(application: Application) : AndroidViewModel(application) {
             if (wanted[id] != tab.host) {
                 tabs.remove(id)
                 tab.stop()
+                ending.add(tab)
             }
         }
+        ending.removeAll { it.worker.isTerminated }
         for ((id, host) in wanted) {
             val tab = tabs[id]
             val screen = s.tabs.first { it.id == id }.screen
@@ -119,7 +130,36 @@ class Apps(application: Application) : AndroidViewModel(application) {
     /** Your pins changed: All apps, if it's open, hears it and asks for them again. */
     fun changed(s: ShellState) = s.allApps()?.let { all -> tabs[all.id]?.call { Core.changed(it) } }
 
-        /** Runs `step` on [library]; a panic, or a library that didn't load, is logged and the pins stay as they were. */
+    /** Reads App info's facts for your app at `address` on [library], and sends them as [Msg.Facts]. */
+    fun appInfo(address: String) = onLibrary {
+        val json = Core.appInfo(keys.held, keys.yours, folder, address)
+        if (json.isNotEmpty()) shown.trySend(Msg.Facts(address, parseFacts(json)))
+    }
+
+    /** Pins (`on`) or unpins your app at `address`, from App info; the pins follow. */
+    fun setPinned(address: String, on: Boolean) = onLibrary {
+        Core.setPinned(keys.yours, address, on)
+        sendPins()
+    }
+
+    /**
+     * Forgets your app at `address` on [library], once its tabs' threads
+     * have ended (the shell closed them, and [sync] stopped them); then
+     * sends [Msg.Forgot], with the sentence when its data couldn't all be
+     * removed, and your pins.
+     */
+    fun forget(address: String) {
+        val host = hostOf(address)
+        val waiting = ending.filter { it.host == host }.map { it.worker }
+        onLibrary {
+            waiting.forEach { it.awaitTermination(10, TimeUnit.SECONDS) }
+            val said = Core.forget(keys.held, keys.data, keys.yours, address)
+            shown.trySend(Msg.Forgot(said.ifEmpty { null }))
+            sendPins()
+        }
+    }
+
+    /** Runs `step` on [library]; a panic, or a library that didn't load, is logged and the pins stay as they were. */
     private fun onLibrary(step: () -> Unit) {
         try {
             library.execute {
@@ -224,6 +264,10 @@ class Apps(application: Application) : AndroidViewModel(application) {
          */
         private fun allApps(held: Long) {
             hostOf(Core.opening(held))?.let { shown.trySend(Msg.OpenApp(it)) }
+            Core.askedInfo(held).takeIf { it.isNotEmpty() }?.let {
+                val asked = JSONObject(it)
+                shown.trySend(Msg.ShowInfo(asked.getString("address"), asked.getBoolean("forget")))
+            }
             sendPins()
         }
 

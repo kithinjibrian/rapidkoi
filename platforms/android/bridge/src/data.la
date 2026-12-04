@@ -10,6 +10,8 @@
  * core read from its update, checked against the contract.
  */
 import core.data.databases { Call, Queried, call };
+import core.data.forgetting { forget_files };
+import core.data.kept { kept_for };
 import core.data.store { Store, open_data, store_at };
 
 /** The most changes kept per database; a tab that missed more hears only that something changed. */
@@ -81,17 +83,17 @@ actor Data {
             // Rapidkoi's own table changes with blobs; apps hear only of theirs.
             let theirs = tables.filter(fun(t: string) = t != "rapidkoi_blobs");
             if theirs.len > 0 {
-                let mut kept = self.changes.get(name).unwrap_or([]);
-                kept.push(Change { at: self.next, tables: theirs, by: by });
-                if kept.len > KEPT {
-                    self.dropped[name] = kept[0].at;
+                let mut latest = self.changes.get(name).unwrap_or([]);
+                latest.push(Change { at: self.next, tables: theirs, by: by });
+                if latest.len > KEPT {
+                    self.dropped[name] = latest[0].at;
                     let mut rest: Change[] = [];
-                    for i in 1..kept.len {
-                        rest.push(kept[i]);
+                    for i in 1..latest.len {
+                        rest.push(latest[i]);
                     }
-                    kept = rest;
+                    latest = rest;
                 }
-                self.changes[name] = kept;
+                self.changes[name] = latest;
                 self.next += 1;
             }
         }
@@ -122,5 +124,29 @@ actor Data {
         }
         let heard = if tables.len > 0 { Heard.Tables(tables) } else { Heard.Nothing };
         (heard, self.next)
+    }
+    /**
+     * Forget's files (PRP-090): removes the database named `database` and
+     * the kept copy of `copy_of` (host and first key), here so no call runs
+     * at the same time, and forgets the database's changes.
+     *
+     * @returns why the data couldn't all be removed; `None` when nothing failed
+     */
+    fun forget(
+        mut self,
+        database: Option<string>,
+        copy_of: Option<(string, u8[])>,
+    ): Option<string> {
+        let s = match self.store {
+            .Some(s) => s,
+            .None => {
+                return None;
+            }
+        };
+        if let .Some(name) = database {
+            self.changes.remove(name);
+            self.dropped.remove(name);
+        }
+        forget_files(s, database, copy_of.map(fun(k: (string, u8[])) = kept_for(s, k.0, k.1)))
     }
 }

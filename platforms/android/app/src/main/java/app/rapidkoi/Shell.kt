@@ -68,7 +68,7 @@ fun Shell(s: ShellState, send: (Msg) -> Unit) {
             if (s.shown) Sidebar(s, send)
             Column(Modifier.weight(1f)) {
                 Page(
-                    front,
+                    s,
                     send,
                     Modifier
                         .weight(1f)
@@ -93,11 +93,15 @@ fun Shell(s: ShellState, send: (Msg) -> Unit) {
 
 /**
  * The app in front's page: its screen once its app gave one, a spinner
- * while it opens, and empty for an empty tab. A touch in an app's page
- * hides the shell when the finger lifts, after the app has had the press.
+ * while it opens, and empty for an empty tab; App info in All apps' place
+ * while it's open. A touch in an app's page hides the shell when the
+ * finger lifts, after the app has had the press. What went wrong shows at
+ * its bottom.
  */
 @Composable
-private fun Page(front: Tab, send: (Msg) -> Unit, modifier: Modifier) {
+private fun Page(s: ShellState, send: (Msg) -> Unit, modifier: Modifier) {
+    val front = s.front()
+    val info = s.info
     val name = front.host?.let { shownName(it) }
     Box(
         modifier
@@ -116,10 +120,17 @@ private fun Page(front: Tab, send: (Msg) -> Unit, modifier: Modifier) {
     ) {
         val screen = front.screen
         when {
+            info != null && front.host == ALL_APPS -> InfoPage(
+                info,
+                hostOf(info.address)?.let { s.isPinned(it) } ?: false,
+                send,
+                Modifier.fillMaxSize(),
+            )
             screen != null -> AppScreen(front.id, screen, send, Modifier.fillMaxSize())
             // Its app is being fetched and checked.
             front.host != null -> CircularProgressIndicator(Modifier.align(Alignment.Center), color = Colours.accent)
         }
+        s.notice?.let { Notice(it, Modifier.align(Alignment.BottomCenter)) }
     }
 }
 

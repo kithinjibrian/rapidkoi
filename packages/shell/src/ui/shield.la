@@ -10,216 +10,33 @@
  * `ui.addressbox`.
  */
 import kivuli { View, Align, column };
+import core.trust.shieldfacts {
+    Connection,
+    ShieldFacts,
+    ShieldLook,
+    Signature,
+    checked_words,
+    connection_label,
+    date,
+    facts_of,
+    known_since,
+    signature_label,
+};
 import kivuli.ui { separator, button as ui_button };
 import window.actions { Msg, ShieldPage };
-import window.tabs { AppPage, Cached };
-import core.net.address { parse, shown };
-import core.trust.keys { fingerprint };
-import ui.frame { file_of };
+import window.tabs { AppPage };
+import core.data.appfacts { Cached };
 import ui.tokens { SPACE_XS, SPACE_SM, gap, padding_xy };
 import ui.schemes { Theme };
 import ui.themes { button as button_look };
 import core.guest.nodes { ButtonLook };
 import ui.cards { sized, identity, choice, detail, line, sentence };
 
-/** The shield's four looks: everything checks out, development, a warning, or not signed. */
-enum ShieldLook {
-    /** Signed, and the signature checks out: a verified site, or a signed file whose key Rapidkoi trusts. */
-    Verified,
-    /** A development address: you're its publisher, so a tick, but a caution one. */
-    Caution,
-    /**
-     * Nothing trusted vouches for it: unsigned, a key not met yet, a new
-     * publisher, or a site that moved on to another key. It's drawn as a
-     * crossed shield in a pill with the reason, in the text colour.
-     */
-    Warned,
-    /** Nothing signed it, and it's in development, so there's nothing to warn about. */
-    Unsigned,
-} with Eq
-
-/** How Rapidkoi reached the app. */
-enum Connection {
-    /** Over HTTPS from another machine, its certificate checked. */
-    Secure,
-    /** From this computer, for development. */
-    ThisComputer,
-    /** From a file on this computer. */
-    LocalFile,
-} with Eq
-
-/** What its signature says. */
-enum Signature {
-    /** Signed, by a key Rapidkoi verified or trusts. */
-    Signed,
-    /** Signed, by a key Rapidkoi hasn't met. */
-    NotConfirmed,
-    /** Signed by a different key than before, opened as a separate app. */
-    NewPublisher,
-    /** Not signed. */
-    NotSigned,
-} with Eq
-
-/** What the shield says about one app. */
-struct ShieldFacts {
-    /** The shield's look. */
-    look: ShieldLook,
-    /** How Rapidkoi reached it. */
-    connection: Connection,
-    /** What its signature says. */
-    signature: Signature,
-    /** Where it came from: its host, or its file's name. */
-    place: string,
-    /** Who signed it: "host · key xxxx-…"; `None` when unsigned. */
-    publisher: Option<string>,
-    /** Since when Rapidkoi has known that publisher, or that it's new; `None` when unsigned or not confirmed. */
-    since: Option<string>,
-    /** Its version, "· verified build" when its site's signed index lists the build; `None` without a manifest. */
-    version: Option<string>,
-    /** Why it's warned, in its pill ("Not signed", "Not verified", "New publisher", "Key changed"); `None` otherwise. */
-    warning: Option<string>,
-}
-
 /**
  * Works out what the shield says about an app page, from what Rapidkoi
- * already checked when it opened it.
+ * already checked when it opened it (`core.trust.shieldfacts`).
  */
-fun facts(p: AppPage): ShieldFacts {
-    let (connection, place) = match parse(p.path) {
-        .Ok(a) => (if a.remote { Connection.Secure } else { Connection.ThisComputer }, shown(a)),
-        .Err(_) => (Connection.LocalFile, file_of(p.path)),
-    };
-    let signature = match p.trust {
-        .None => Signature.NotSigned,
-        .Some(t) => if t.separate {
-            Signature.NewPublisher
-        } else {
-            match t.standing {
-                .NotConfirmed => Signature.NotConfirmed,
-                _ => Signature.Signed,
-            }
-        },
-    };
-    // Its site is now signed by another key, and this is your kept copy of
-    // the app as it was.
-    let moved = p.cached.and_then(fun(c: Cached) = c.moved).is_some();
-    // In development (this computer or a local file) you're the publisher,
-    // so an unsigned app there isn't worth a warning.
-    let development = match connection {
-        .Secure => false,
-        _ => true,
-    };
-    let warning = match signature {
-        _ if moved => Some("Key changed"),
-        .NewPublisher => Some("New publisher"),
-        .NotConfirmed => Some("Not verified"),
-        .NotSigned if !development => Some("Not signed"),
-        _ => None,
-    };
-    let look = match signature {
-        _ if warning.is_some() => ShieldLook.Warned,
-        .NotSigned => ShieldLook.Unsigned,
-        .NotConfirmed | .NewPublisher => ShieldLook.Warned,
-        // Signed: a development address is still caution; a file is fine,
-        // its signature is what vouches for it.
-        .Signed => match connection {
-            .ThisComputer => ShieldLook.Caution,
-            _ => ShieldLook.Verified,
-        },
-    };
-    let publisher = p.trust.map(fun(t) = "{t.host} · key {fingerprint(t.key)}");
-    let since = match (p.trust, signature) {
-        (.Some(_), .NewPublisher) => Some("New publisher: its key changed"),
-        // Not trusted yet, so there's no "since".
-        (.Some(_), .NotConfirmed) => None,
-        (.Some(t), _) => Some(known_since(t.since)),
-        (.None, _) => None,
-    };
-    // Only a site's signed index vouches for the exact build.
-    let from_index = match p.trust {
-        .Some(t) => match t.standing {
-            .Verified => true,
-            _ => false,
-        },
-        .None => false,
-    };
-    let version = p.manifest.map(
-        fun(m) = if from_index { "{m.version} · verified build" } else { m.version },
-    );
-    ShieldFacts {
-        warning: warning,
-        look: look,
-        connection: connection,
-        signature: signature,
-        place: place,
-        publisher: publisher,
-        since: since,
-        version: version,
-    }
-}
-
-/**
- * Returns since when Rapidkoi has known a publisher: "Same publisher since
- * 18 Oct 2026".
- *
- * @param since when its key was first trusted, in milliseconds since 1970;
- *     0 when not recorded
- */
-fun known_since(since: i64): string {
-    if since <= 0 {
-        return "Same publisher since first use (date not recorded)";
-    }
-    "Same publisher since {date(since)}"
-}
-
-/**
- * Returns when a kept app was last checked against its site: "Checked 5
- * min ago", or, when the site couldn't be reached, "Not checked since 18
- * Oct 2026".
- *
- * @param now the time now, in milliseconds since 1970
- */
-fun checked_words(c: Cached, now: i64): string {
-    if !c.reached {
-        return if c.checked <= 0 {
-            "Not checked yet"
-        } else {
-            "Not checked since {date(c.checked)}"
-        };
-    }
-    let ago = now - c.checked;
-    if ago < 60_000 {
-        return "Checked just now";
-    }
-    if ago < 3_600_000 {
-        return "Checked {ago / 60_000} min ago";
-    }
-    if ago < 86_400_000 {
-        let hours = ago / 3_600_000;
-        return "Checked {hours} {if hours == 1 { "hour" } else { "hours" }} ago";
-    }
-    "Checked {date(c.checked)}"
-}
-
-/** A day as "18 Oct 2026", from milliseconds since 1970. */
-fun date(ms: i64): string {
-    let (y, m, d) = civil(ms / 86_400_000);
-    let months = [
-        "Jan",
-        "Feb",
-        "Mar",
-        "Apr",
-        "May",
-        "Jun",
-        "Jul",
-        "Aug",
-        "Sep",
-        "Oct",
-        "Nov",
-        "Dec",
-    ];
-    "{d} {months[m - 1]} {y}"
-}
+fun facts(p: AppPage): ShieldFacts = facts_of(p.path, p.trust, p.manifest, p.cached);
 
 /**
  * Returns the colour the shield is drawn in for a look: the frame's
@@ -288,38 +105,6 @@ fun card(t: Theme, p: AppPage, page: ShieldPage, now: i64): View<Msg> {
         }
     };
     sized(shown)
-}
-
-/** A connection row's words. */
-fun connection_label(c: Connection): string = match c {
-    .Secure => "Connection secure",
-    .ThisComputer => "This computer",
-    .LocalFile => "Local file",
-};
-
-/** A signature row's words. */
-fun signature_label(s: Signature): string = match s {
-    .Signed => "Signed app",
-    .NotConfirmed => "Not confirmed yet",
-    .NewPublisher => "New publisher",
-    .NotSigned => "Not signed",
-};
-
-/**
- * Days since 1970-01-01 as (year, month, day) in the proleptic Gregorian
- * calendar, by Howard Hinnant's `civil_from_days`.
- */
-fun civil(days: i64): (i64, i64, i64) {
-    let z = days + 719_468;
-    let era = (if z >= 0 { z } else { z - 146_096 }) / 146_097;
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
-    (y, m, d)
 }
 
 /**

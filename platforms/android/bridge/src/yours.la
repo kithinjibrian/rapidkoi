@@ -17,6 +17,7 @@ import core.data.appslist {
     Apps,
     MAX_APPS_FILE,
     apps_file,
+    forgotten,
     listed,
     no_apps,
     opened,
@@ -24,7 +25,7 @@ import core.data.appslist {
     same,
 };
 import core.data.parts { APPS, PINS };
-import core.data.pinsfile { MAX_PINS, MAX_PINS_FILE, Pin, pins_file, read_pins };
+import core.data.pinsfile { MAX_PINS, MAX_PINS_FILE, Pin, pins_app, pins_file, read_pins };
 import core.data.remembered { Recalled, recall };
 import core.data.store { Store, open_data, save, skipping, store_at };
 import core.net.address { parse, shown };
@@ -116,6 +117,36 @@ actor Yours {
             if left.len != self.pins.len {
                 self.pins = left;
                 self.write_pins();
+            }
+        }
+    }
+    /** The app at `at`, as your apps keep it; `None` when it isn't one of yours. */
+    fun app_of(self, at: string): Option<Kept> = self.apps.items.iter().find(
+        fun(a: Kept) = a.path == at,
+    );
+    /** Whether the app at `at` is pinned. */
+    fun pinned(self, at: string): bool = match self.app_of(at) {
+        .Some(a) => self.pins.any(fun(p: Pin) = pins_app(p, a.path, a.origin)),
+        .None => false,
+    };
+    /** Pins (`on`) or unpins the app at `at`, as All apps does. */
+    fun set_pinned(mut self, at: string, on: bool) {
+        if let .Some(a) = self.app_of(at) {
+            let next = if on { pinned_with(self.pins, a) } else { unpinned(self.pins, a) };
+            if next.len != self.pins.len && next.len <= MAX_PINS {
+                self.pins = next;
+                self.write_pins();
+            }
+        }
+    }
+    /** Forget's part here: the app at `at` leaves your pins and your apps, and both files are written. */
+    fun forget(mut self, at: string) {
+        if let .Some(a) = self.app_of(at) {
+            self.pins = unpinned(self.pins, a);
+            self.apps = forgotten(self.apps, a.path, a.origin);
+            self.write_pins();
+            if let .Some(s) = self.apps_at {
+                save(s, APPS.file, apps_file(self.apps)).unwrap_or(());
             }
         }
     }

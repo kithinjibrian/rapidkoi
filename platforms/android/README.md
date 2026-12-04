@@ -8,7 +8,9 @@ data kept in a database per app as on the desktop (PRP-084), its requests
 sent to its servers and the time given as on the desktop (PRP-085). Your
 pins and every app you open are kept as on the desktop (PRP-086), and an
 app's screen is drawn as on the desktop, but pictures (PRP-087). All
-apps is the desktop's, run from the bytes built into core (PRP-089). Core
+apps is the desktop's, run from the bytes built into core (PRP-089), and
+its App info and Forget are the desktop's, but Account and App settings
+(PRP-090). Core
 is linked through `bridge/`, a Lugha package lughac builds for
 32-bit and 64-bit ARM (PRP-080); at start the app logs the contract
 version core speaks, and the start count core keeps in its data folder
@@ -84,7 +86,8 @@ Without the four variables, `bundleRelease` builds an unsigned bundle.
   screen, read from the bridge's JSON; `Draw.kt` draws it, and `Looks.kt`
   resolves Rapidkoi's names in it. `Theme.kt`: Rapidkoi's
   colours and sizes. `Apps.kt`: the apps running in core, each tab's in a
-  scope and on a thread of its own. `MainActivity.kt`: wiring.
+  scope and on a thread of its own. `Info.kt`: App info and Forget's
+  question. `MainActivity.kt`: wiring.
 - `app/src/main/res/drawable/`: the desktop's icons as vector drawables.
 - `bridge/`: the Lugha door into core, `lughac build --shared --jni`
   for `armeabi-v7a` and `arm64-v8a` (Gradle's `lughaBridge-*` tasks), seen
@@ -97,4 +100,6 @@ Without the four variables, `bundleRelease` builds an unsigned bundle.
   on Kotlin's threads, outside the app. Your apps and pins are one actor
   (`yours.la`) writing core's files, which answers All apps' asks too:
   All apps is an `App` started from core's built-in bytes (`all_apps`),
-  the only one whose asks for your apps are kept. Its tests: `lughac test bridge/test/`.
+  the only one whose asks for your apps are kept. App info's facts are
+  core's, read without starting the app (`info.la`), and Forget clears an
+  app's data through the data actor. Its tests: `lughac test bridge/test/`.

@@ -6,8 +6,8 @@
  * with the desktop's sentence. A request is checked when it's asked for,
  * so one that may not go is refused before anything is sent.
  *
- * All apps' asks (PRP-089) wait for the round too, and only Rapidkoi's own
- * All apps has them kept: any other app's are dropped.
+ * All apps' asks (PRP-089, PRP-090) wait for the round too, and only
+ * Rapidkoi's own All apps has them kept: any other app's are dropped.
  */
 import cbor { Value };
 import core.data.databases { Call };
@@ -32,6 +32,10 @@ enum Waiting {
     Unpin(i64),
     /** All apps' `open_app`, by its index; no answer. */
     Open(i64),
+    /** All apps' `app_info`, by its index; no answer. */
+    Info(i64),
+    /** All apps' `forget_app`, by its index: App info, with Forget's question; no answer. */
+    Forget(i64),
 }
 
 /** A checked request waiting to be sent, with its `msg` and a blob's key for its body. */
@@ -76,8 +80,7 @@ fun in_flight(a: Asks): i64 = a.queue.filter(fun(w: (Value, Waiting)) = match w.
  * `a` with what `asks` asks for: data calls and `now` waiting for the
  * round, requests checked and waiting to be sent, and refusals waiting to
  * be given; All apps' asks waiting for the round, when `r.own`. Other asks
- * are dropped: Android answers none of them yet, and App info and Forget
- * do nothing until their PRP.
+ * are dropped: Android answers none of them yet.
  */
 fun kept(a: Asks, asks: Effect[], r: Rules): Asks {
     let mut out = a;
@@ -93,6 +96,8 @@ fun kept(a: Asks, asks: Effect[], r: Rules): Asks {
             .PinApp(msg, i) if r.own => waiting(out, msg, Waiting.Pin(i)),
             .UnpinApp(msg, i) if r.own => waiting(out, msg, Waiting.Unpin(i)),
             .OpenApp(msg, i) if r.own => waiting(out, msg, Waiting.Open(i)),
+            .AppInfo(msg, i) if r.own => waiting(out, msg, Waiting.Info(i)),
+            .ForgetApp(msg, i) if r.own => waiting(out, msg, Waiting.Forget(i)),
             _ => out,
         };
     }

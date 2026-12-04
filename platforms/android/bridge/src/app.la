@@ -77,6 +77,8 @@ actor App {
     mine: Option<Yours>,
     /** The address All apps asked to open, until Kotlin takes it. */
     open_asked: Option<string>,
+    /** The address All apps asked App info for, and whether with Forget's question, until Kotlin takes it. */
+    info_asked: Option<(string, bool)>,
     /**
      * Opens the app at `address`, checked against `keys`, keeping its copy
      * in the data folder `folder` and its data through `stored`: running, or
@@ -149,6 +151,7 @@ actor App {
             pinned: pinned,
             mine: None,
             open_asked: None,
+            info_asked: None,
         }
     }
     /**
@@ -174,6 +177,7 @@ actor App {
             pinned: None,
             mine: Some(mine),
             open_asked: None,
+            info_asked: None,
         }
     }
     /** The app as a pin holds it: its name, address, icon and first key; `None` when it didn't open. */
@@ -277,6 +281,21 @@ actor App {
                         self.open_asked = Some(at);
                     }
                     continue;
+                },
+                (.Info(i), .Some(y)) => {
+                    if let .Some(at) = y.address_at(i) {
+                        self.info_asked = Some((at, false));
+                    }
+                    continue;
+                },
+                // Rapidkoi's own apps are part of Rapidkoi: never forgotten, whoever asks.
+                (.Forget(i), .Some(y)) => {
+                    if let .Some(at) = y.address_at(i) {
+                        if !at.starts_with("builtin:") {
+                            self.info_asked = Some((at, true));
+                        }
+                    }
+                    continue;
                 }
                 _ => ready(w, now).expect(
                     "only All apps waits on your apps, and only data calls on `Data`",
@@ -317,6 +336,12 @@ actor App {
     fun to_open(mut self): Option<string> {
         let at = self.open_asked;
         self.open_asked = None;
+        at
+    }
+    /** The address All apps asked App info for, and whether with Forget's question, taken once. */
+    fun to_info(mut self): Option<(string, bool)> {
+        let at = self.info_asked;
+        self.info_asked = None;
         at
     }
     /** Your apps or pins changed: the app hears `on_change`, so All apps asks for them again. */
