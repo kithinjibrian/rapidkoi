@@ -2,11 +2,11 @@
 // and the sources a screen names.
 
 import core.guest.tree { read_tree };
-import core.guest.pictures { sources };
+import core.guest.pictures { sources, check_pictures, cant_have };
 import core.guest.nodes { Node, Picture, Fitting, Shown, Colour, ContractError };
 import core.guest.limits { MAX_PICTURES };
 import cbor { Value, encode };
-import testkit { t, kv, leaf, parent };
+import testkit { t, kv, leaf, parent, png };
 
 fun read(v: Value): Result<Node, ContractError> = read_tree(encode(v)).map(fun(d) = d.root);
 
@@ -159,4 +159,59 @@ fun an_icon_source_names_a_place() {
         why(image([("src", t("icon:notes.dafifi.net")), ("color", t("accent"))])),
         "root > image: color only goes on a picture from the app's bundle",
     );
+}
+
+fun shown(srcs: (string, Option<string>)[]): Picture[] {
+    let mut out: Picture[] = [];
+    for (src, colour) of srcs {
+        let mut props = [("src", t(src))];
+        if let .Some(c) = colour {
+            props.push(("color", t(c)));
+        }
+        out.push(picture(image(props)));
+    }
+    out
+}
+
+const SVG: string = "<svg xmlns='http://www.w3.org/2000/svg'/>";
+
+@test
+fun a_screen_s_bundle_pictures_pass_when_the_bundle_has_them() {
+    let assets = [("a.svg", SVG.to_bytes()), ("b.png", png(4, 4))];
+    let pics = shown([
+        ("asset:a.svg", Some("accent")),
+        ("asset:b.png", None),
+        ("https://a.com/c.png", None),
+    ]);
+    assert_eq(check_pictures(pics, assets, false), Ok(()));
+}
+
+@test
+fun a_missing_asset_is_refused() {
+    let pics = shown([("asset:gone.svg", None)]);
+    assert_eq(check_pictures(pics, [], false), Err("its bundle has no \"gone.svg\""));
+}
+
+@test
+fun a_colour_on_a_picture_that_isn_t_an_svg_is_refused() {
+    let pics = shown([("asset:b.png", Some("accent"))]);
+    assert_eq(
+        check_pictures(pics, [("b.png", png(4, 4))], false),
+        Err("\"b.png\" isn't an SVG, so it takes no color"),
+    );
+}
+
+@test
+fun only_rapidkoi_s_own_apps_show_other_apps_icons() {
+    let pics = shown([("icon:notes.dafifi.net", None)]);
+    assert_eq(check_pictures(pics, [], true), Ok(()));
+    assert_eq(
+        check_pictures(pics, [], false),
+        Err("Only Rapidkoi's own apps can show other apps' icons"),
+    );
+}
+
+@test
+fun a_picture_it_can_t_have_is_said_as_the_stop() {
+    assert_eq(cant_have("why"), "This app's screen names a picture it can't have: why");
 }

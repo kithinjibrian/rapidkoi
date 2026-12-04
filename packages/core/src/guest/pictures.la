@@ -1,13 +1,16 @@
 /**
  * Pictures in a screen, pure: the `image` node's props read and checked,
- * and the sources a screen names. Whether a source may be shown (the
- * bundle, an allowed server) is checked against the app in `net.downloads`.
+ * the sources a screen names, and whether its bundle's pictures and
+ * other apps' icons may be shown (`check_pictures`), on every platform.
+ * Whether a server may be reached is checked against the app by each
+ * platform's downloads.
  */
 import cbor { Value };
 import guest.nodes { Node, Look, Picture, Fitting, Shown, ContractError, invalid };
 import guest.limits { MAX_LABEL, MAX_PICTURES, MAX_SOURCE, MAX_BLOB_KEY, MAX_PLACE };
 import guest.styles { read_style, colour };
 import bundles.rules { check_asset_name };
+import imagesize { Format, format_of };
 
 /**
  * Reads an `image` node's props: its source, fit, colour, label and
@@ -110,7 +113,7 @@ public fun blob_of(source: string): Option<string> = if source.starts_with("blob
 
 /**
  * The place an icon source names: `icon:PLACE`, which only Rapidkoi's own
- * apps may show (`net.downloads` stops any other).
+ * apps may show (`check_pictures` refuses any other).
  */
 public fun icon_of(source: string): Option<string> = if source.starts_with("icon:") {
     Some(source.slice(5, source.len))
@@ -149,4 +152,46 @@ fun gather(n: Node, out: Ref<Picture[]>) {
         }
         _ => {}
     }
+}
+
+/**
+ * Whether a screen's pictures may be shown, checked after every update:
+ * only Rapidkoi's own apps (`own`) show other apps' icons, and each
+ * picture from the bundle is in `assets`, an SVG if it takes a colour.
+ * `Err` with why, for `cant_have`, at the first that can't; the app stops.
+ */
+public fun check_pictures(
+    shown: Picture[],
+    assets: (string, u8[])[],
+    own: bool,
+): Result<(), string> {
+    // Other apps' icons are Rapidkoi's own apps' alone, so no other app can
+    // learn, from what loads, which apps you have.
+    if !own && shown.any(fun(q: Picture) = icon_of(q.source).is_some()) {
+        return Err("Only Rapidkoi's own apps can show other apps' icons");
+    }
+    for pic of shown {
+        if let .Some(name) = asset_of(pic.source) {
+            check_asset(assets, name, pic)?;
+        }
+    }
+    Ok(())
+}
+
+/** What an app stopped for a picture shows: the screen names one it can't have, and `why`. */
+public fun cant_have(
+    why: string,
+): string = "This app's screen names a picture it can't have: {why}";
+
+/** A picture from the bundle: there, and an SVG if it's to take a colour. */
+fun check_asset(assets: (string, u8[])[], name: string, pic: Picture): Result<(), string> {
+    for (n, bytes) of assets {
+        if n == name {
+            if pic.colour.is_some() && format_of(bytes) != Some(Format.Svg) {
+                return Err("\"{name}\" isn't an SVG, so it takes no color");
+            }
+            return Ok(());
+        }
+    }
+    Err("its bundle has no \"{name}\"")
 }

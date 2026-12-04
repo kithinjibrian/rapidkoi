@@ -1,6 +1,7 @@
 // A screen as the JSON Kotlin draws: what each node becomes, the ids taps
 // and typing come back with, and what's left out. Pure: trees are read from
 // CBOR as a guest's would be, with no guest.
+import bridge.pictures { Drawn };
 import bridge.screens { Target, json_of, stopped_json, targets };
 import core.guest.nodes { Described };
 import core.guest.tree { read_tree };
@@ -14,8 +15,11 @@ const NOW: i64 = 946_684_800_000;
 fun read(shape: Value): Described = read_tree(encode(shape)).expect("the fixture is a valid tree");
 
 /** The JSON for `shape`, parsed back. */
-fun shown(shape: Value): json.Value = json.parse(
-    json_of(read(shape), NOW, Map<i64, i64> {}),
+fun shown(shape: Value): json.Value = drawn_as(shape, Map<string, Drawn> {});
+
+/** The JSON for `shape`, its pictures drawn as `drawn` says. */
+fun drawn_as(shape: Value, drawn: Map<string, Drawn>): json.Value = json.parse(
+    json_of(read(shape), NOW, Map<i64, i64> {}, drawn),
 ).expect("the bridge writes JSON");
 
 /** `v` at the path of keys and indexes in `path`, each a key or a number. */
@@ -110,7 +114,7 @@ fun times_are_in_the_zone_given_and_in_utc_without_one() {
     let shape = boxed([], [leaf("text", [("parts", parts)])]);
     let mut east: Map<i64, i64> = Map {};
     east[NOW] = 10800;
-    let three = json.parse(json_of(read(shape), NOW, east)).unwrap();
+    let three = json.parse(json_of(read(shape), NOW, east, Map<string, Drawn> {})).unwrap();
     assert_eq(text_at(three, ["root", "kids", "0", "text"]), "03:00");
     assert_eq(text_at(shown(shape), ["root", "kids", "0", "text"]), "00:00 UTC");
 }
@@ -350,4 +354,28 @@ fun a_picture_is_its_look_and_label_and_what_a_box_is_is_told() {
     assert_eq(text_at(s, ["root", "kids", "1", "role"]), "checkbox");
     assert_eq(json.as_bool(at(s, ["root", "kids", "1", "checked"])), Some(true));
     assert_eq(text_at(s, ["root", "kids", "1", "label"]), "Done");
+}
+
+@test
+fun a_picture_is_drawn_by_its_number_or_letter_in_its_fit_and_colour() {
+    let pics = [
+        leaf("image", [("src", t("asset:a.svg")), ("fit", t("cover")), ("color", t("accent"))]),
+        leaf("image", [("src", t("icon:counter.rkb"))]),
+        leaf("image", [("src", t("https://a.com/c.png"))]),
+    ];
+    let s = drawn_as(boxed([], pics), Map<string, Drawn> {
+        "asset:a.svg": Drawn.Numbered(0),
+        "icon:counter.rkb": Drawn.Letter("C"),
+        "https://a.com/c.png": Drawn.Waiting,
+    });
+    assert_eq(number_at(s, ["root", "kids", "0", "p"]), 0);
+    assert_eq(text_at(s, ["root", "kids", "0", "src"]), "asset:a.svg");
+    assert_eq(text_at(s, ["root", "kids", "0", "fit"]), "cover");
+    assert_eq(text_at(s, ["root", "kids", "0", "tint"]), "accent");
+    assert_eq(text_at(s, ["root", "kids", "1", "letter"]), "C");
+    assert(!has(s, ["root", "kids", "1"], "p"));
+    // A picture that waits is an empty box: no number, no letter, and `contain` left out.
+    for key of ["p", "letter", "fit", "tint"] {
+        assert(!has(s, ["root", "kids", "2"], key));
+    }
 }

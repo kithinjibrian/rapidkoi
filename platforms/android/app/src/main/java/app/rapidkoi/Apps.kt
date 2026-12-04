@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import app.rapidkoi.core.Core
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
@@ -44,12 +45,23 @@ import org.json.JSONObject
  * the app's tabs to end first, so no round of theirs reaches its data
  * after it's gone.
  *
+ * Pictures (PRP-088): after each screen, the tab's thread asks core for
+ * the bytes of each picture it hasn't decoded and decodes them into
+ * [decoded]; apps' icons, for the dock and App info, are decoded on
+ * [library] when the pins arrive, App info opens, or an app opens.
+ *
  * It outlives the activity, so a rotation keeps the apps running; a new
  * process opens them again.
  */
 class Apps(application: Application) : AndroidViewModel(application) {
     /** The screens the apps gave, for the shell's `update`, in order. */
     val shown = Channel<Msg>(Channel.UNLIMITED)
+
+    /** The apps' pictures and icons, decoded, for the screen to draw. */
+    val decoded = Decoded()
+
+    /** The hosts whose icons were decoded, so each is asked for once. Any thread. */
+    private val icons: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     /** Core's data folder, where it keeps the trusted keys, your apps and pins, the apps' copies and their data. */
     private val folder = File(application.filesDir, "rapidkoi").absolutePath
@@ -132,6 +144,7 @@ class Apps(application: Application) : AndroidViewModel(application) {
 
     /** Reads App info's facts for your app at `address` on [library], and sends them as [Msg.Facts]. */
     fun appInfo(address: String) = onLibrary {
+        hostOf(address)?.let { iconOf(it) }
         val json = Core.appInfo(keys.held, keys.yours, folder, address)
         if (json.isNotEmpty()) shown.trySend(Msg.Facts(address, parseFacts(json)))
     }
@@ -154,6 +167,10 @@ class Apps(application: Application) : AndroidViewModel(application) {
         onLibrary {
             waiting.forEach { it.awaitTermination(10, TimeUnit.SECONDS) }
             val said = Core.forget(keys.held, keys.data, keys.yours, address)
+            host?.let {
+                icons.remove(it)
+                decoded.remove(iconKey(it))
+            }
             shown.trySend(Msg.Forgot(said.ifEmpty { null }))
             sendPins()
         }
@@ -178,9 +195,22 @@ class Apps(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** Reads your pins from core and sends them. Any thread. */
+    /** Reads your pins from core and sends them, their icons decoded first. Any thread. */
     private fun sendPins() {
-        shown.trySend(Msg.Pinned(parsePins(Core.pins(keys.yours))))
+        val pins = parsePins(Core.pins(keys.yours))
+        pins.forEach { iconOf(it.host) }
+        shown.trySend(Msg.Pinned(pins))
+    }
+
+    /**
+     * Decodes the icon of the app at `host` into [decoded], unless it was
+     * (`again`: it may have changed, as when the app opens). An app with
+     * none keeps its letter. Any thread.
+     */
+    private fun iconOf(host: String, again: Boolean = false) {
+        if (!icons.add(host) && !again) return
+        val bytes = Core.icon(keys.yours, host)
+        if (bytes == null) decoded.remove(iconKey(host)) else decoded.put(iconKey(host), decode(bytes, null))
     }
 
     /** The box `id` on tab `tab`'s screen was pressed. */
@@ -228,6 +258,9 @@ class Apps(application: Application) : AndroidViewModel(application) {
         /** Whether its screen was asked for again, while it had none. Main thread only. */
         var asked = true
 
+        /** The keys of the pictures decoded for its last screen. On [worker] only. */
+        private var pictures = emptySet<String>()
+
         // The rest is touched on [worker] only.
         private var scope = 0L
         private var app = 0L
@@ -242,9 +275,15 @@ class Apps(application: Application) : AndroidViewModel(application) {
         fun call(step: (Long) -> Unit) = worker.execute {
             if (failed) return@execute
             try {
-                if (app == 0L) open()
+                if (app == 0L) {
+                    open()
+                    // Its icon may be new: it opened from a new copy.
+                    if (host != ALL_APPS) iconOf(host, again = true)
+                }
                 step(app)
-                shown.trySend(Msg.Shown(id, parseScreen(Core.screen(app))))
+                val screen = parseScreen(Core.screen(app))
+                decodePictures(screen)
+                shown.trySend(Msg.Shown(id, screen))
                 if (host == ALL_APPS) allApps(app)
                 repeat(Core.sending(app).toInt()) { send(app) }
                 if (Core.waiting(app)) round()
@@ -255,6 +294,25 @@ class Apps(application: Application) : AndroidViewModel(application) {
             } catch (e: JSONException) {
                 failedWith(e)
             }
+        }
+
+        /**
+         * Decodes the pictures on `screen` not decoded for the last one,
+         * by the numbers core gave them with it, and lets go of those it
+         * no longer shows. Right after `screen`, so the numbers are its.
+         */
+        private fun decodePictures(screen: Screen) {
+            val shows = if (screen is Screen.Drawn) picturesOf(screen.root) else emptyList()
+            val wanted = HashSet<String>()
+            for (n in shows) {
+                val p = n.p ?: continue
+                val key = pictureKey(id, n.src ?: continue, n.color)
+                if (!wanted.add(key) || key in pictures) continue
+                val bytes = Core.picture(app, p.toLong()) ?: continue
+                decoded.put(key, decode(bytes, n.color?.let(::colourOf)))
+            }
+            pictures = wanted
+            decoded.keepOnly(tabPrefix(id), wanted)
         }
 
         /**
@@ -321,9 +379,13 @@ class Apps(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        /** Ends the app and its scope, after what's queued; then its thread. */
+        /** Ends the app and its scope, after what's queued, and lets go of its pictures; then its thread. */
         fun stop() {
-            worker.execute { end() }
+            // After its last screen's pictures, which its thread may still be decoding.
+            worker.execute {
+                end()
+                decoded.keepOnly(tabPrefix(id), emptySet())
+            }
             worker.shutdown()
         }
 

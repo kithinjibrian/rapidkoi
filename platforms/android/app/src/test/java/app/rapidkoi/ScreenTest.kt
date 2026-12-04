@@ -46,7 +46,7 @@ class ScreenTest {
         assertEquals(Tint.Named("accent"), buttons[0].look.background)
         assertEquals(Pair(Measure.Named("xs"), Measure.Named("md")), buttons[0].look.padding)
         assertEquals(Node.Field(1, null, "", "Your name", null, 1, Look()), root.kids[3])
-        // A picture is its label and size until its bytes can cross.
+        // A picture with nothing to draw yet is its label and size: an empty box.
         assertEquals(Node.Picture("A cat", Look(width = 64, height = 48)), root.kids[4])
     }
 

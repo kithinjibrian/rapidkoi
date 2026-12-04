@@ -34,6 +34,7 @@ import data { Data, Heard };
 import opening { all_apps as all_apps_loaded, opened };
 import core.guest.placeholders { moments as moments_in };
 import page {
+    Showable,
     Page,
     start as started,
     close as closed,
@@ -43,6 +44,7 @@ import page {
     hold as held,
     step,
 };
+import pictures { filled };
 import screens { json_of, stopped_json };
 import trust { Trust };
 import yours { Yours };
@@ -79,6 +81,8 @@ actor App {
     open_asked: Option<string>,
     /** The address All apps asked App info for, and whether with Forget's question, until Kotlin takes it. */
     info_asked: Option<(string, bool)>,
+    /** The bytes of the last screen's pictures, by the numbers it gave them. */
+    pictures: u8[][],
     /**
      * Opens the app at `address`, checked against `keys`, keeping its copy
      * in the data folder `folder` and its data through `stored`: running, or
@@ -107,7 +111,10 @@ actor App {
             address,
         ) {
             .Ok(app) => {
-                let (p, asks) = started(engine, app.module);
+                let (p, asks) = started(engine, app.module, Showable {
+                    assets: app.assets,
+                    own: false,
+                });
                 let name = name_of(app.trust, address);
                 let declared = match app.manifest {
                     .Some(m) => m.servers,
@@ -152,6 +159,7 @@ actor App {
             mine: None,
             open_asked: None,
             info_asked: None,
+            pictures: [],
         }
     }
     /**
@@ -162,7 +170,7 @@ actor App {
     fun all_apps(stored: Data, mine: Yours): Self {
         let engine = Engine.new();
         let (first, asks) = match all_apps_loaded(engine) {
-            .Ok(app) => started(engine, app.module),
+            .Ok(app) => started(engine, app.module, Showable { assets: app.assets, own: true }),
             .Err(why) => (Page.Stopped(why), []),
         };
         let rules = Rules { own: true, ..no_rules() };
@@ -178,6 +186,7 @@ actor App {
             mine: Some(mine),
             open_asked: None,
             info_asked: None,
+            pictures: [],
         }
     }
     /** The app as a pin holds it: its name, address, icon and first key; `None` when it didn't open. */
@@ -352,16 +361,36 @@ actor App {
     }
     /** The moments the screen shows, for their offsets in your zone. */
     fun moments(self): i64[] = match self.page {
-        .Running(_, _, d) => moments_in(d.root),
+        .Running(_, _, d, _) => moments_in(d.root),
         .Stopped(_) => [],
     };
     /**
      * The screen as JSON for Kotlin to draw, its times at `now` in your
      * zone (`offsets`, for the moments `moments` gave); or why it stopped.
+     * Its pictures' bytes are kept for `picture`, by the numbers it gives.
      */
-    fun screen(self, now: i64, offsets: Map<i64, i64>): string = match self.page {
-        .Running(_, _, d) => json_of(d, now, offsets),
-        .Stopped(why) => stopped_json(why),
+    fun screen(mut self, now: i64, offsets: Map<i64, i64>): string {
+        let (json, bytes) = match self.page {
+            .Running(_, _, d, given) => {
+                // Only All apps holds your apps, and only it may name their icons.
+                let mine = self.mine;
+                let f = filled(
+                    d.root,
+                    given.assets,
+                    fun(place: string) = mine.and_then(fun(y: Yours) = y.face_at(place)),
+                );
+                (json_of(d, now, offsets, f.drawn), f.bytes)
+            }
+            .Stopped(why) => (stopped_json(why), []),
+        };
+        self.pictures = bytes;
+        json
+    }
+    /** The bytes of picture `n` of the last screen given; `None` past its pictures. */
+    fun picture(self, n: i64): Option<u8[]> = if n >= 0 && n < self.pictures.len {
+        Some(self.pictures[n])
+    } else {
+        None
     };
     /** Closes the app's guest, when its tab closes. */
     fun close(self) {

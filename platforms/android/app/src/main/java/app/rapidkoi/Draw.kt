@@ -104,9 +104,22 @@ private fun Draw(tab: Int, n: Node, send: (Msg) -> Unit, color: Color, modifier:
         is Node.Text -> Words(n, color, modifier)
         is Node.Field -> Typing(tab, n, send, modifier)
         is Node.Slider -> Sliding(tab, n, send, modifier)
-        is Node.Picture -> Box(sized(n.look, modifier).semantics { n.label?.let { contentDescription = it } })
+        is Node.Picture -> Pictured(tab, n, modifier)
         Node.None -> Unit
     }
+}
+
+/**
+ * A picture in its box, which its look sizes, rounds and borders whether
+ * it's drawn yet or not: its bytes decoded on the app's thread, by key.
+ */
+@Composable
+private fun Pictured(tab: Int, n: Node.Picture, modifier: Modifier) {
+    val shape = RoundedCornerShape(n.look.corner?.let(::cornerOf) ?: 0.dp)
+    var m = sized(n.look, modifier).clip(shape).background(n.look.background?.let(::colourOf) ?: Color.Transparent)
+    n.look.border?.let { b -> m = m.border(BorderStroke(b.width.dp, colourOf(b.color)), shape) }
+    val drawn = n.src?.let { LocalDecoded.current.drawings[pictureKey(tab, it, n.color)] }
+    Box(m.semantics { n.label?.let { contentDescription = it } }) { PictureContent(n, drawn) }
 }
 
 /** A node's sizes and opacity. */

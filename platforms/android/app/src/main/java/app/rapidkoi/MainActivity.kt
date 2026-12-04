@@ -10,6 +10,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -137,7 +138,7 @@ class MainActivity : ComponentActivity() {
             // The shell takes Back only to close the menu, App info or its
             // question, or to show itself; otherwise Back is Android's.
             BackHandler(enabled = handlesBack(state)) { send(Msg.Back) }
-            Shell(state, send)
+            CompositionLocalProvider(LocalDecoded provides apps.decoded) { Shell(state, send) }
         }
     }
 }

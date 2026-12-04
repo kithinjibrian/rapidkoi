@@ -1,6 +1,6 @@
 ## FEATURE: Rapidkoi for Android shows apps' pictures from their bundles, and apps' icons
 
-**Status:** proposed 2026-12-04. Asked for by the owner (2026-12-04: "let's do pictures"), after DECISION-116 (lughac passes bytes across `--jni`), now in lughac 0.18.35. In discovery the owner chose:
+**Status:** approved 2026-12-04; built with three changes from the plan, recorded below: an `icon:` with no icon is the app's letter, as on the desktop; Kotlin tells an SVG by its first bytes, not a flag; the picture's colour is `tint` in the JSON, since `color` is the look's text colour. Asked for by the owner (2026-12-04: "let's do pictures"), after DECISION-116 (lughac passes bytes across `--jni`), now in lughac 0.18.35. In discovery the owner chose:
 - **What it covers:** the bundle's pictures, `icon:`, and apps' icons. `blob:` and http pictures get their own PRP.
 - **SVG:** drawn with AndroidSVG.
 
@@ -33,8 +33,8 @@ A picture from a server or the app's storage stays an empty box of its size, as 
   - **Shell:** `net/downloads.la` uses core's checks. It behaves as before.
   - **Bridge:**
     - `app.la` runs the checks after every update and stops the app with the sentence, as the desktop does. It keeps the bytes of the last screen's pictures.
-    - `screens.la` writes a picture's number (`"p"`) and whether it's an SVG, or `"broken"`.
-    - `lib.la` gains two exports: `picture(a, n): Option<u8[]>` and `icon(y, address): Option<u8[]>`.
+    - `pictures.la` (new) decides what each picture is drawn as; `screens.la` writes its number (`"p"`) and source, or the app's `"letter"`.
+    - `lib.la` gains two exports: `picture(a, n): Option<u8[]>` and `icon(y, place): Option<u8[]>`; `yours.la` finds an app's name and icon by its place.
     - The bridge's `lugha.toml` and README: lughac 0.18.35.
   - **Kotlin:**
     - `Pictures.kt` (new): decodes a picture once per screen and source, as a bitmap, or as an SVG with AndroidSVG with its colour written in.
@@ -63,11 +63,11 @@ A picture from a server or the app's storage stays an empty box of its size, as 
   A stopped app shows its sentence, as any stop does.
 - **Each picture is filled as on the desktop:**
   - `asset:NAME` is the bundle's bytes.
-  - `icon:PLACE` is the icon of that app in your apps, or a built-in's own icon. It is `broken` when there's none.
+  - `icon:PLACE` is the icon of that app in your pins or apps. When Rapidkoi holds none, it's the app's letter on a publisher colour, as the desktop draws it.
   - `blob:` and http pictures stay empty boxes.
-- **The screen's JSON** gives each filled picture a number, `"p"`, in reading order, and `"svg": true` for an SVG. It writes the picture's `fit` and `color` too. A source shown twice has one number.
+- **The screen's JSON** gives each filled picture a number, `"p"`, in reading order, and its source, `"src"`. It writes the picture's `fit` and its colour as `tint` (`color` is the look's text colour). A source shown twice has one number.
 - **`picture(a, n)`** gives the bytes of picture `n` of the last screen given, or `null` past the end.
-- **`icon(y, address)`** gives the icon of the app at that address in your apps, or a built-in's own icon. It is `null` when there's none.
+- **`icon(y, place)`** gives the icon of the app at that place (a host) in your pins or apps. It is `null` when there's none.
 
 **Kotlin**
 - **A picture is drawn in its box** as its look sizes it, fit `contain` or `cover`.
@@ -91,6 +91,7 @@ A picture from a server or the app's storage stays an empty box of its size, as 
 - **Checks in one place:** the picture checks become core's, so the desktop and the phone stop an app for the same reasons, in the same words.
 - **Bytes by number, not in the JSON:** the screen's JSON stays small, and Kotlin asks only for pictures it hasn't decoded. The bridge keeps the last screen's pictures, so the numbers always match the screen Kotlin has.
 - **Decoding:**
+  - Kotlin tells a PNG or JPEG by its first bytes; the bundle's rules allow nothing else but SVG.
   - A PNG or JPEG goes through `BitmapFactory`, with `inSampleSize` set from its header so a large picture isn't decoded at full size. The bundle's rules already cap pixels.
   - An SVG goes through AndroidSVG, rendered to the box's size in pixels.
 - **New dependency:** `com.caverock:androidsvg-aar:1.4`, because Android can't draw an SVG from bytes. Compose's vector pictures are compiled into the app, and the bundles' icons and pictures are mostly SVG.
@@ -113,15 +114,15 @@ A picture from a server or the app's storage stays an empty box of its size, as 
 - [ ] **Shell:** the existing downloads tests pass unchanged.
 - [ ] **Bridge:**
   - a screen with an asset picture gives `"p"` and its bytes through `picture`;
-  - an SVG is marked;
   - the same source twice has one number;
   - `picture` past the end is `None`;
   - an `icon:` in All apps gives the app's icon;
   - an app naming `icon:` stops;
   - a missing asset stops the app;
-  - `icon(y, address)` gives a kept app's icon, a built-in's, and `None` for an app with none.
+  - an app's face is found by its place, its icon first, from your pins or apps.
 - [ ] **Kotlin:**
-  - a picture node's `p`, `svg`, `fit` and `color` are read from the JSON;
+  - a picture node's `p`, `src`, `letter`, `fit` and `tint` are read from the JSON;
+  - a PNG or JPEG is told from an SVG by its first bytes;
   - `currentColor` is replaced in an SVG's text;
   - bytes that can't be decoded give the broken mark.
 

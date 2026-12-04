@@ -140,3 +140,48 @@ fun app_info_and_forget_give_kotlin_the_address_once(dir: Dir, root: Scope) {
     assert_eq(mine.apps().items.len, 2);
     a.close();
 }
+
+/** Every picture in `v`, depth first. */
+fun pictures_in(v: json.Value): json.Value[] {
+    let mut out: json.Value[] = [];
+    if json.get(v, "k").and_then(fun(k) = json.as_text(k)) == Some("picture") {
+        out.push(v);
+    }
+    if let .Some(.Array(kids)) = json.get(v, "kids") {
+        for k of kids {
+            out = out + pictures_in(k);
+        }
+    }
+    out
+}
+
+@test
+fun all_apps_shows_each_app_s_icon_or_its_letter(dir: Dir, root: Scope) {
+    let mine = root.spawn(Yours.start(TestFs { root: dir }, dir.path().unwrap()));
+    let svg = "<svg xmlns='http://www.w3.org/2000/svg'/>".to_bytes();
+    let notes = kept("notes.dafifi.net", "Notes");
+    mine.opened(Kept { face: Face { icon: Some(svg), ..notes.face }, ..notes });
+    mine.opened(kept("counter.dafifi.net", "Counter"));
+    let a = all_apps(dir, root, mine);
+    let pics = pictures_in(json.get(screen(a), "root").expect("All apps is running"));
+    // All apps' own pictures, from its bundle, are numbered too.
+    let numbered = pics.filter(
+        fun(p: json.Value) = json.get(p, "src").and_then(fun(x) = json.as_text(x)) == Some(
+            "icon:notes.dafifi.net",
+        ),
+    );
+    assert_eq(numbered.len, 1);
+    let n = json.as_i64(json.get(numbered[0], "p").unwrap()).unwrap();
+    assert_eq(a.picture(n), Some(svg));
+    assert_eq(a.picture(-1), None);
+    assert_eq(a.picture(99), None);
+    let mut letters: string[] = [];
+    for p of pics {
+        if let .Some(l) = json.get(p, "letter").and_then(fun(l) = json.as_text(l)) {
+            letters.push(l);
+        }
+    }
+    assert_eq(letters, ["C"]);
+    a.close();
+    a.stop();
+}

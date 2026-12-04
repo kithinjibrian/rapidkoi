@@ -2,8 +2,9 @@
  * A screen as JSON, for the Android app to draw (PRP-082, PRP-087): written
  * from the tree core already read and checked, so Kotlin never sees a
  * guest's bytes. Every node and style contract 11 has is written (the look
- * by `looks`), but a picture's bytes, which wait for DECISION-116: a
- * picture is its look and label, an empty box of its size.
+ * by `looks`). A picture is its look, label, fit and colour (`tint`), and what
+ * Kotlin draws in it (`pictures`, PRP-088): the number of its bytes, an
+ * app's letter, or nothing yet.
  *
  * What an app can be sent is numbered in one walk, in reading order: a
  * box's press, its long-press (`on_context`) and its menu's items; a typing
@@ -11,9 +12,10 @@
  * and `targets` finds its message in the same order.
  */
 import cbor { Value };
-import core.guest.nodes { Choice, Context, Described, Facts, Node, Role };
+import core.guest.nodes { Choice, Context, Described, Facts, Fitting, Node, Role };
 import core.guest.placeholders { fill };
-import looks { with_look };
+import looks { colour, with_look };
+import pictures { Drawn };
 import std.json;
 
 /** What a number on a screen does, as the contract sends it. */
@@ -29,14 +31,15 @@ enum Target {
 }
 
 /**
- * The screen as JSON at `now`, in milliseconds since 1970: its parts
+ * The screen as JSON at `now`, in milliseconds since 1970, each picture
+ * drawn as `drawn` says by its source: its parts
  * filled with no name (the phone has no identity yet), and each moment in
  * your zone from `offsets` (each moment's, in seconds east of UTC, for the
  * moments `moments` finds); a moment missing from it is in UTC.
  */
-fun json_of(d: Described, now: i64, offsets: Map<i64, i64>): string {
+fun json_of(d: Described, now: i64, offsets: Map<i64, i64>, drawn: Map<string, Drawn>): string {
     let root = fill(d.root, "", "", offsets, now);
-    let mut top = Map<string, json.Value> { "root": node(root, Ref.new(0)) };
+    let mut top = Map<string, json.Value> { "root": node(root, Ref.new(0), drawn) };
     if let .Some(title) = d.title {
         top["title"] = json.Value.Text(title);
     }
@@ -95,8 +98,11 @@ fun written(v: json.Value): string = json.stringify(v).expect(
     "a checked screen's numbers are finite",
 );
 
-/** One node; `next` is the next number to give, in the order `targets` walks. */
-fun node(n: Node, next: Ref<i64>): json.Value = match n {
+/**
+ * One node; `next` is the next number to give, in the order `targets`
+ * walks, and `drawn` what each picture is drawn as.
+ */
+fun node(n: Node, next: Ref<i64>, drawn: Map<string, Drawn>): json.Value = match n {
     .Boxed(look, facts, press, context, kids) => {
         let mut m = with_look(Map<string, json.Value> { "k": json.Value.Text("box") }, look);
         m = with_facts(m, facts);
@@ -114,7 +120,7 @@ fun node(n: Node, next: Ref<i64>): json.Value = match n {
                 .None => {}
             }
         }
-        m["kids"] = json.Value.Array(kids.map(fun(k: Node) = node(k, next)));
+        m["kids"] = json.Value.Array(kids.map(fun(k: Node) = node(k, next, drawn)));
         json.Value.Object(m)
     }
     .Words(s, look, facts) => {
@@ -162,15 +168,33 @@ fun node(n: Node, next: Ref<i64>): json.Value = match n {
         }
         json.Value.Object(m)
     }
-    // Its bytes wait for DECISION-116: its look gives the empty box its size.
+    // Its look gives the box its size, drawn in or not.
     .Pictured(picture, look) => {
         let mut m = with_look(Map<string, json.Value> { "k": json.Value.Text("picture") }, look);
         if let .Some(l) = picture.label {
             m["label"] = json.Value.Text(l);
         }
+        if picture.fit == Fitting.Cover {
+            m["fit"] = json.Value.Text("cover");
+        }
+        // Not `color`, which is the look's text colour.
+        if let .Some(c) = picture.colour {
+            m["tint"] = colour(c);
+        }
+        match drawn.get(picture.source) {
+            // The source names the picture, so Kotlin decodes each once.
+            .Some(.Numbered(i)) => {
+                m["p"] = json.Value.Integer(i);
+                m["src"] = json.Value.Text(picture.source);
+            }
+            .Some(.Letter(l)) => {
+                m["letter"] = json.Value.Text(l);
+            }
+            _ => {}
+        }
         json.Value.Object(m)
     }
-    .Place(_, _, inner) => node(inner, next),
+    .Place(_, _, inner) => node(inner, next, drawn),
     _ => json.Value.Object(Map { "k": json.Value.Text("none") }),
 };
 

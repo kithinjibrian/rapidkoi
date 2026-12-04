@@ -1,0 +1,56 @@
+// What Kotlin draws of a screen's pictures: the bundle's by number, an
+// app's icon by number or its letter, and the rest empty boxes. Pure:
+// trees are read from CBOR as a guest's would be, with no guest.
+import bridge.pictures { Drawn, filled };
+import core.guest.nodes { Node };
+import core.guest.tree { read_tree };
+import cbor { Value, encode };
+import testkit { boxed, leaf, png, t };
+
+fun read(shape: Value): Node = read_tree(encode(shape)).expect("the fixture is a valid tree").root;
+
+fun image(src: string): Value = leaf("image", [("src", t(src))]);
+
+const SVG: string = "<svg xmlns='http://www.w3.org/2000/svg'/>";
+
+/** Your apps as the bridge holds them: Notes with an icon, Counter without. */
+fun face(place: string): Option<(string, Option<u8[]>)> = match place {
+    "notes.dafifi.net" => Some(("Notes", Some(SVG.to_bytes()))),
+    "counter.rkb" => Some(("counter", None)),
+    _ => None,
+};
+
+@test
+fun the_bundle_s_pictures_are_numbered_in_the_order_shown_each_once() {
+    let root = read(boxed([], [image("asset:b.png"), image("asset:a.svg"), image("asset:b.png")]));
+    let f = filled(root, [("a.svg", SVG.to_bytes()), ("b.png", png(4, 4))], face);
+    assert_eq(f.drawn.get("asset:b.png"), Some(Drawn.Numbered(0)));
+    assert_eq(f.drawn.get("asset:a.svg"), Some(Drawn.Numbered(1)));
+    assert_eq(f.bytes, [png(4, 4), SVG.to_bytes()]);
+}
+
+@test
+fun an_icon_is_the_app_s_own_or_its_letter() {
+    let root = read(
+        boxed([], [
+            image("icon:notes.dafifi.net"),
+            image("icon:counter.rkb"),
+            image("icon:zeta.example"),
+        ]),
+    );
+    let f = filled(root, [], face);
+    assert_eq(f.drawn.get("icon:notes.dafifi.net"), Some(Drawn.Numbered(0)));
+    assert_eq(f.bytes, [SVG.to_bytes()]);
+    // With no icon, the app's name's letter; for a place Rapidkoi doesn't know, the place's.
+    assert_eq(f.drawn.get("icon:counter.rkb"), Some(Drawn.Letter("C")));
+    assert_eq(f.drawn.get("icon:zeta.example"), Some(Drawn.Letter("Z")));
+}
+
+@test
+fun a_picture_from_a_server_or_the_app_s_storage_waits() {
+    let root = read(boxed([], [image("https://a.com/c.png"), image("blob:cat")]));
+    let f = filled(root, [], face);
+    assert_eq(f.drawn.get("https://a.com/c.png"), Some(Drawn.Waiting));
+    assert_eq(f.drawn.get("blob:cat"), Some(Drawn.Waiting));
+    assert_eq(f.bytes.len, 0);
+}

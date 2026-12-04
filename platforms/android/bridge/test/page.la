@@ -1,14 +1,28 @@
 // Running an app for Android: starting its module, pressing, typing, and
 // every way it stops once running. Stand-in guests are WebAssembly text
 // from testkit. Opening a bundle from its address is `opening.la`'s.
-import bridge.page { Page, change, close, hold, press, submit };
+import bridge.page { Showable, Page, change, close, hold, press, submit };
 import cbor { Limits, Value, decode, encode };
-import support { started };
-import testkit { boxed, counting, crashing, event_in, guest_of, kv, leaf, parent, t, words };
+import support { started, started_from };
+import testkit {
+    boxed,
+    counting,
+    crashing,
+    event_in,
+    fixed,
+    guest_of,
+    kv,
+    leaf,
+    parent,
+    png,
+    result_of,
+    t,
+    words,
+};
 
 /** The text of the first `Count: …` word on a running page's screen. */
 fun count_on(p: Page): string = match p {
-    .Running(_, _, d) => match d.root {
+    .Running(_, _, d, _) => match d.root {
         .Boxed(_, _, _, _, kids) => match kids[0] {
             .Words(s, _, _) => s,
             _ => "not words",
@@ -21,7 +35,7 @@ fun count_on(p: Page): string = match p {
 /** Why a page stopped, or "running". */
 fun why(p: Page): string = match p {
     .Stopped(w) => w,
-    .Running(_, _, _) => "running",
+    .Running(_, _, _, _) => "running",
 };
 
 @test
@@ -80,7 +94,7 @@ fun echoing(tree: Value): Page = started(
 
 /** The message and value of the last event `p`'s app got, as "msg value". */
 fun last(p: Page): string = match p {
-    .Running(_, state, _) => match decode(event_in(state), Limits {
+    .Running(_, state, _, _) => match decode(event_in(state), Limits {
         max_depth: 8,
         max_items: 64,
         max_bytes: 4096,
@@ -160,4 +174,37 @@ fun a_number_for_something_else_does_nothing() {
     assert_eq(last(hold(p, 6).0), before);
     assert_eq(last(submit(p, -1, "x").0), before);
     close(p);
+}
+
+/** An app whose screen shows the pictures at `sources`, started from `bundle`. */
+fun showing(sources: string[], bundle: Showable): Page {
+    let pics = sources.map(fun(s: string) = leaf("image", [("src", t(s))]));
+    started_from(fixed(kv([]), encode(boxed([], pics)), result_of(kv([]))), bundle)
+}
+
+@test
+fun an_app_shows_the_pictures_its_bundle_has() {
+    let p = showing(["asset:a.png"], Showable { assets: [("a.png", png(4, 4))], own: false });
+    assert_eq(why(p), "running");
+    close(p);
+}
+
+@test
+fun an_app_naming_a_picture_its_bundle_hasnt_stops() {
+    let p = showing(["asset:gone.png"], Showable { assets: [], own: false });
+    assert_eq(
+        why(p),
+        "This app's screen names a picture it can't have: its bundle has no \"gone.png\"",
+    );
+}
+
+@test
+fun only_rapidkoi_s_own_apps_show_other_apps_icons() {
+    let own = showing(["icon:notes.dafifi.net"], Showable { assets: [], own: true });
+    assert_eq(why(own), "running");
+    close(own);
+    assert_eq(
+        why(showing(["icon:notes.dafifi.net"], Showable { assets: [], own: false })),
+        "This app's screen names a picture it can't have: Only Rapidkoi's own apps can show other apps' icons",
+    );
 }

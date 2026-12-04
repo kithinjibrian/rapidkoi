@@ -8,7 +8,9 @@
  * shell's own screen instead: the start event from an empty state, the
  * opened event, then `view`; any failure closes the guest and keeps why.
  * What an update asks for is returned with the page, for the app's actor
- * to answer (PRP-084); what it links to or waits on is dropped.
+ * to answer (PRP-084); what it links to or waits on is dropped. Each
+ * screen's pictures are checked as the desktop checks them (PRP-088): one
+ * the app can't have stops it.
  */
 import wasmtime { Engine, Module };
 import core.guest.contract { read_update };
@@ -16,24 +18,33 @@ import core.guest.effectkinds { Effect };
 import core.guest.events { Happened, event_for };
 import core.guest.guest { Guest, open, reason };
 import core.guest.nodes { ContractError, Described };
+import core.guest.pictures { cant_have, check_pictures, pictures_in };
 import core.guest.tree { read_tree };
 import screens { Target, targets };
 
-/** An app's page: running with its state and screen, or stopped with why. */
+/** An app's page: running with its state, screen and bundle, or stopped with why. */
 enum Page {
-    Running(Guest, u8[], Described),
+    Running(Guest, u8[], Described, Showable),
     Stopped(string),
 }
 
+/** What a screen's pictures are checked against: the bundle's pictures, and whether it's Rapidkoi's own app. */
+struct Showable {
+    /** The bundle's pictures by name; none for a bare `.wasm`. */
+    assets: (string, u8[])[],
+    /** Whether it may show other apps' icons: Rapidkoi's own apps alone. */
+    own: bool,
+}
+
 /**
- * Starts the app in `module`, compiled by `engine`: its start event, its
- * opened event, then its screen.
+ * Starts the app in `module`, compiled by `engine`, from `bundle`: its
+ * start event, its opened event, then its screen.
  *
  * @returns the running page and what its start and opened events asked
  *     for, in order; or a stopped page saying why: it can't be opened, or
  *     its start fails
  */
-fun start(engine: Engine, module: Module): (Page, Effect[]) {
+fun start(engine: Engine, module: Module, bundle: Showable): (Page, Effect[]) {
     let g = match open(engine, module) {
         .Ok(g) => g,
         .Err(e) => {
@@ -52,7 +63,7 @@ fun start(engine: Engine, module: Module): (Page, Effect[]) {
             for a of asks {
                 all.push(a);
             }
-            (shown(g, state), all)
+            (shown(g, state, bundle), all)
         }
         .Err(why) => (Page.Stopped(why), []),
     }
@@ -104,14 +115,14 @@ fun hold(p: Page, id: i64): (Page, Effect[]) = match aimed(p, id) {
 
 /** Closes a running page's guest; a stopped page's is already closed. */
 fun close(p: Page) {
-    if let .Running(g, _, _) = p {
+    if let .Running(g, _, _, _) = p {
         g.close();
     }
 }
 
 /** What `id` does on a running page's screen. */
 fun aimed(p: Page, id: i64): Option<Target> = match p {
-    .Running(_, _, d) => {
+    .Running(_, _, d, _) => {
         let all = targets(d.root);
         if id >= 0 && id < all.len { Some(all[id]) } else { None }
     }
@@ -125,8 +136,8 @@ fun aimed(p: Page, id: i64): Option<Target> = match p {
  * @returns the page, and what the event asked for
  */
 fun step(p: Page, h: Happened): (Page, Effect[]) = match p {
-    .Running(g, state, _) => match settle(g, state, h, "update") {
-        .Ok((next, asks)) => (shown(g, next), asks),
+    .Running(g, state, _, bundle) => match settle(g, state, h, "update") {
+        .Ok((next, asks)) => (shown(g, next, bundle), asks),
         .Err(why) => (Page.Stopped(why), []),
     },
     .Stopped(_) => (p, []),
@@ -153,15 +164,22 @@ fun settle(g: Guest, state: u8[], h: Happened, what: string): Result<(u8[], Effe
     }
 }
 
-/** Calls `view` on `state` and reads the screen; on any failure, closes the guest. */
-fun shown(g: Guest, state: u8[]): Page {
+/**
+ * Calls `view` on `state`, reads the screen and checks its pictures
+ * against `bundle`; on any failure, closes the guest.
+ */
+fun shown(g: Guest, state: u8[], bundle: Showable): Page {
     let read_screen = g.view(state).map_err(reason).and_then(
         fun(bytes: u8[]) = read_tree(bytes).map_err(
             fun(e: ContractError) = broken("screen description", e),
         ),
+    ).and_then(
+        fun(d: Described) = check_pictures(pictures_in(d.root), bundle.assets, bundle.own).map(
+            fun(_) = d,
+        ).map_err(cant_have),
     );
     match read_screen {
-        .Ok(d) => Page.Running(g, state, d),
+        .Ok(d) => Page.Running(g, state, d, bundle),
         .Err(why) => {
             g.close();
             Page.Stopped(why)

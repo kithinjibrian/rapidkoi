@@ -29,6 +29,7 @@ import core.data.pinsfile { MAX_PINS, MAX_PINS_FILE, Pin, pins_app, pins_file, r
 import core.data.remembered { Recalled, recall };
 import core.data.store { Store, open_data, save, skipping, store_at };
 import core.net.address { parse, shown };
+import core.net.whereabouts { place_of };
 
 actor Yours {
     apps: Apps,
@@ -119,6 +120,31 @@ actor Yours {
                 self.write_pins();
             }
         }
+    }
+    /**
+     * The name and icon of the app at `place`, a host or a file's name, as
+     * your pins or your apps hold it (the first with an icon, as the
+     * desktop looks); `None` when neither holds it.
+     */
+    fun face_at(self, place: string): Option<(string, Option<u8[]>)> {
+        let mut found: Option<(string, Option<u8[]>)> = None;
+        for p of self.pins {
+            if place_of(p.path) == place {
+                if p.icon.is_some() {
+                    return Some((p.name, p.icon));
+                }
+                found = Some((p.name, None));
+            }
+        }
+        for a of self.apps.items {
+            if place_of(a.path) == place {
+                if a.face.icon.is_some() {
+                    return Some((a.face.name, a.face.icon));
+                }
+                found = Some((a.face.name, None));
+            }
+        }
+        found
     }
     /** The app at `at`, as your apps keep it; `None` when it isn't one of yours. */
     fun app_of(self, at: string): Option<Kept> = self.apps.items.iter().find(

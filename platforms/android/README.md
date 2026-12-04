@@ -7,7 +7,9 @@ by core as on the desktop, and runs it in core (PRP-082, PRP-083), its
 data kept in a database per app as on the desktop (PRP-084), its requests
 sent to its servers and the time given as on the desktop (PRP-085). Your
 pins and every app you open are kept as on the desktop (PRP-086), and an
-app's screen is drawn as on the desktop, but pictures (PRP-087). All
+app's screen is drawn as on the desktop (PRP-087), with its bundle's
+pictures and apps' icons, drawn by AndroidSVG when they're SVGs; pictures
+from servers and apps' storage are still empty boxes (PRP-088). All
 apps is the desktop's, run from the bytes built into core (PRP-089), and
 its App info and Forget are the desktop's, but Account and App settings
 (PRP-090). Core
@@ -30,7 +32,8 @@ keeps their data with SQLite, each built once for both ABIs (wasmtime
 needs Rust and `cmake`, else the SDK's; OpenSSL uses Lugha's own recipe,
 from `../lugha` or `$LUGHA_DIR`, and needs curl, perl and make; SQLite
 needs curl, unzip and openssl, and lughac 0.18.34 or later to find its
-header):
+header). The bridge needs lughac 0.18.35 or later, which passes bytes to
+Kotlin:
 
 ```bash
 ./wasmtime.sh                   # into ~/.cache/rapidkoi/wasmtime-49.0.3/<abi>/

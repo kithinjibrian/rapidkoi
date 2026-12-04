@@ -182,6 +182,8 @@ dependencies {
     implementation(libs.compose.foundation)
     implementation(libs.compose.material3)
     implementation(libs.activity.compose)
+    // Apps' SVG pictures and icons: Android draws none from bytes (PRP-088).
+    implementation(libs.androidsvg)
     testImplementation(libs.junit)
     // Android has org.json built in; its JVM stand-in for unit tests throws.
     testImplementation(libs.json)
