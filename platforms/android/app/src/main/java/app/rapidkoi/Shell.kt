@@ -3,7 +3,6 @@ package app.rapidkoi
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -15,27 +14,20 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -48,17 +40,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -109,6 +98,7 @@ fun Shell(s: ShellState, send: (Msg) -> Unit) {
  */
 @Composable
 private fun Page(front: Tab, send: (Msg) -> Unit, modifier: Modifier) {
+    val name = front.host?.let { shownName(it) }
     Box(
         modifier
             .background(Colours.page)
@@ -122,194 +112,13 @@ private fun Page(front: Tab, send: (Msg) -> Unit, modifier: Modifier) {
                     send(Msg.TouchPage)
                 }
             }
-            .semantics { if (front.host != null) contentDescription = front.host },
+            .semantics { if (name != null) contentDescription = name },
     ) {
         val screen = front.screen
         when {
             screen != null -> AppScreen(front.id, screen, send, Modifier.fillMaxSize())
             // Its app is being fetched and checked.
             front.host != null -> CircularProgressIndicator(Modifier.align(Alignment.Center), color = Colours.accent)
-        }
-    }
-}
-
-/** The dock: pinned apps, a line, the open apps and +, and All apps at the bottom. */
-@Composable
-private fun Sidebar(s: ShellState, send: (Msg) -> Unit) {
-    val pinned = s.pins.map { it.host }.toSet()
-    Column(
-        Modifier
-            .width(Sizes.rail)
-            .fillMaxHeight(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        // The top space is inside the scrolling list, which clips at its
-        // edge, so the first app's × has room above it.
-        Column(
-            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(top = Sizes.spaceMd),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(Sizes.spaceMd),
-        ) {
-            // A pin naming no colour, and each open app, takes the next of
-            // the instance colours.
-            var colour = 0
-            for (pin in s.pins) {
-                val tab = s.tabs.firstOrNull { it.host == pin.host }
-                AppCircle(
-                    name = pin.name,
-                    colour = pin.colour?.let { Color(it) } ?: Colours.instances[colour++ % Colours.instances.size],
-                    current = tab != null && tab.id == s.current,
-                    onOpen = { send(Msg.OpenPin(pin.host)) },
-                    onClose = tab?.let { t -> { send(Msg.Close(t.id)) } },
-                    hold = Hold(s, pin.host, send),
-                )
-            }
-            Box(Modifier.width(32.dp).height(1.dp).background(Colours.edge))
-            for (tab in s.tabs.filter { it.host == null || it.host !in pinned }) {
-                val host = tab.host
-                if (host == null) {
-                    AppCircle(
-                        name = stringResource(R.string.new_tab),
-                        colour = Colours.control,
-                        current = tab.id == s.current,
-                        onOpen = { send(Msg.Switch(tab.id)) },
-                        onClose = { send(Msg.Close(tab.id)) },
-                        letter = false,
-                    )
-                } else {
-                    AppCircle(
-                        name = host,
-                        colour = Colours.instances[colour % Colours.instances.size],
-                        current = tab.id == s.current,
-                        onOpen = { send(Msg.Switch(tab.id)) },
-                        onClose = { send(Msg.Close(tab.id)) },
-                        hold = Hold(s, host, send),
-                    )
-                    colour += 1
-                }
-            }
-            IconButton(
-                onClick = { send(Msg.NewTab) },
-                modifier = Modifier
-                    .size(Sizes.touch)
-                    .border(BorderStroke(1.dp, Colours.faint), CircleShape),
-            ) {
-                Icon(
-                    painterResource(R.drawable.ic_plus),
-                    contentDescription = stringResource(R.string.new_tab),
-                    tint = Colours.text,
-                    modifier = Modifier.size(Sizes.icon),
-                )
-            }
-        }
-        // In a slot as tall as the address bar, the size of its pill, so the
-        // two sit on one line.
-        Box(Modifier.height(Sizes.rail), contentAlignment = Alignment.Center) {
-            Box(
-                Modifier
-                    .size(Sizes.pill)
-                    .clip(CircleShape)
-                    .background(Colours.control)
-                    .clickable(role = Role.Button, onClick = {}),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    painterResource(R.drawable.ic_all_apps),
-                    contentDescription = stringResource(R.string.all_apps),
-                    tint = Colours.text,
-                    modifier = Modifier.size(Sizes.icon),
-                )
-            }
-        }
-    }
-}
-
-/** A circle's long-press menu: whether it's open, its one item (Pin or Unpin), and the messages. */
-private class Hold(s: ShellState, host: String, val send: (Msg) -> Unit) {
-    val open = s.holding == host
-    val choice = holdChoice(s, host)
-    val press = Msg.Hold(host)
-}
-
-/**
- * One app in the dock: its colour and first letter (an empty tab has no
- * letter), ringed in the accent with a × while it's in front. An app's
- * long-press opens its menu (`hold`); the empty tab has none.
- */
-@Composable
-private fun AppCircle(
-    name: String,
-    colour: Color,
-    current: Boolean,
-    onOpen: () -> Unit,
-    onClose: (() -> Unit)?,
-    letter: Boolean = true,
-    hold: Hold? = null,
-) {
-    Box {
-        val ring = if (current) Modifier.border(BorderStroke(Sizes.ring, Colours.accent), CircleShape) else Modifier
-        Box(
-            Modifier
-                .size(Sizes.touch)
-                .then(ring)
-                .padding(if (current) Sizes.spaceXs else 0.dp)
-                .clip(CircleShape)
-                .background(colour)
-                .pointerInput(name, hold?.press) {
-                    detectTapGestures(
-                        onTap = { onOpen() },
-                        onLongPress = hold?.let { h -> { _ -> h.send(h.press) } },
-                    )
-                }
-                .semantics { contentDescription = name },
-            contentAlignment = Alignment.Center,
-        ) {
-            if (letter) {
-                Text(
-                    name.take(1).uppercase(),
-                    color = Colours.onAccent,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = Sizes.body,
-                )
-            }
-        }
-        if (hold != null) {
-            // In the menu sheet's colours, not Material's.
-            DropdownMenu(
-                expanded = hold.open,
-                onDismissRequest = { hold.send(Msg.LetGo) },
-                containerColor = Colours.frame,
-                shape = RoundedCornerShape(Sizes.cornerLarge),
-                border = BorderStroke(1.dp, Colours.edge),
-            ) {
-                val label = if (hold.choice is Msg.Unpin) R.string.unpin else R.string.pin
-                DropdownMenuItem(
-                    text = { Text(stringResource(label), color = Colours.text, fontSize = Sizes.body) },
-                    onClick = { hold.send(hold.choice) },
-                )
-            }
-        }
-        if (current && onClose != null) {
-            val close = stringResource(R.string.close)
-            // A plain round button: Material's IconButton would grow it to its 48 dp minimum.
-            Box(
-                Modifier
-                    .align(Alignment.TopEnd)
-                    .offset(x = 6.dp, y = (-6).dp)
-                    .size(Sizes.closeBadge)
-                    .clip(CircleShape)
-                    .background(Colours.control)
-                    .border(BorderStroke(1.dp, Colours.edge), CircleShape)
-                    .clickable(onClickLabel = "$close $name", role = Role.Button, onClick = onClose),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    painterResource(R.drawable.ic_close),
-                    contentDescription = "$close $name",
-                    tint = Colours.text,
-                    modifier = Modifier.size(10.dp),
-                )
-            }
         }
     }
 }
@@ -326,10 +135,10 @@ private fun AddressBar(s: ShellState, front: Tab, send: (Msg) -> Unit) {
     ) {
         Box(Modifier.weight(1f)) {
             val host = front.host
-            if (host == null) {
-                AddressField(s.draft, send)
-            } else {
-                SiteAddress(host)
+            when (host) {
+                null -> AddressField(s.draft, send)
+                ALL_APPS -> OwnAddress()
+                else -> SiteAddress(host)
             }
         }
         ShellIcon(R.drawable.ic_bell, R.string.notifications) {}
@@ -396,6 +205,32 @@ private fun SiteAddress(host: String) {
     }
 }
 
+/**
+ * The address box of Rapidkoi's own app: a chip with Rapidkoi's name in
+ * place of the shield, which would call it a site nothing signed, as on
+ * the desktop. It has no address to show.
+ */
+@Composable
+private fun OwnAddress() {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(Sizes.pill)
+            .background(Colours.control, CircleShape)
+            .padding(horizontal = Sizes.spaceXs),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            stringResource(R.string.app_name),
+            color = Colours.text,
+            fontSize = Sizes.body,
+            modifier = Modifier
+                .background(Colours.frame, CircleShape)
+                .padding(horizontal = Sizes.spaceSm, vertical = Sizes.spaceXs),
+        )
+    }
+}
+
 /** One of the shell's icon buttons, at the touch size. */
 @Composable
 private fun ShellIcon(icon: Int, label: Int, small: Boolean = false, onClick: () -> Unit) {
@@ -412,6 +247,7 @@ private fun ShellIcon(icon: Int, label: Int, small: Boolean = false, onClick: ()
 /** While the shell is hidden: the app's host at the bottom. A tap or a swipe up shows the shell. */
 @Composable
 private fun Handle(front: Tab, send: (Msg) -> Unit) {
+    val name = front.host?.let { shownName(it) } ?: ""
     Box(
         Modifier
             .fillMaxWidth()
@@ -428,16 +264,20 @@ private fun Handle(front: Tab, send: (Msg) -> Unit) {
                 .pointerInput(Unit) {
                     detectVerticalDragGestures { _, dragAmount -> if (dragAmount < 0) send(Msg.Handle) }
                 }
-                .semantics { contentDescription = front.host ?: "" }
+                .semantics { contentDescription = name }
                 .padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Sizes.spaceSm),
         ) {
             Box(Modifier.size(8.dp).background(Colours.accent, CircleShape))
-            Text(front.host ?: "", color = Colours.text, fontSize = Sizes.small)
+            Text(name, color = Colours.text, fontSize = Sizes.small)
         }
     }
 }
+
+/** A tab's name, for the handle and screen readers: its host, or Rapidkoi's for its own app. */
+@Composable
+private fun shownName(host: String): String = if (host == ALL_APPS) stringResource(R.string.all_apps) else host
 
 /** ☰'s sheet: the desktop menu's items. Quit isn't one: Android closes apps itself. */
 @OptIn(ExperimentalMaterial3Api::class)

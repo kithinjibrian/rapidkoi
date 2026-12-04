@@ -1,7 +1,7 @@
 // The pins file (`data.pinsfile`): each round trips, and every
 // way one can be wrong is Broken (naming the field) or Newer, never a panic.
 import core.data.remembered { Unreadable, trust_file };
-import core.data.pinsfile { Pin, pins_file, read_pins };
+import core.data.pinsfile { Pin, pins_file, read_pins, pins_app };
 import cbor { Value, Entry, encode };
 import testkit { png };
 
@@ -39,4 +39,21 @@ fun pins_round_trip_and_a_bad_icon_drops_only_the_icon() {
             Pin { name: "Junk", path: "junk.rkb", icon: None, origin: None },
         ]),
     );
+}
+
+@test
+fun a_pin_is_its_app_by_address_and_first_key() {
+    let keyed = Pin {
+        name: "Notes",
+        path: "rapidkoi://notes.dafifi.net",
+        icon: None,
+        origin: Some([7; 32]),
+    };
+    assert(pins_app(keyed, "rapidkoi://notes.dafifi.net", Some([7; 32])));
+    // Another app at the same address.
+    assert_eq(pins_app(keyed, "rapidkoi://notes.dafifi.net", Some([8; 32])), false);
+    assert_eq(pins_app(keyed, "rapidkoi://quote.dafifi.net", Some([7; 32])), false);
+    // A pin or an app naming no key matches any app at the address.
+    assert(pins_app(keyed, "rapidkoi://notes.dafifi.net", None));
+    assert(pins_app(Pin { origin: None, ..keyed }, "rapidkoi://notes.dafifi.net", Some([8; 32])));
 }

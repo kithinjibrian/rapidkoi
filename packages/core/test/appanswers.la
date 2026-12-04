@@ -1,0 +1,87 @@
+// Answering All apps, on every platform: the `apps` answer, the app an
+// index names, and pinning and unpinning. Pure; no guest, no display.
+import core.guest.appanswers { apps_answer, app_at, pinned_with, unpinned };
+import core.data.appslist { App };
+import core.data.pinsfile { Pin };
+import core.data.remembered { Face };
+import cbor { Value };
+
+fun app(path: string, name: string, host: Option<string>, last: i64): App = App {
+    path: path,
+    origin: host.map(fun(h: string) = [7; 32]),
+    host: host,
+    face: Face { path: path, name: name, icon: None, colour: None },
+    first: 1,
+    last: last,
+};
+
+fun notes(): App = app("rapidkoi://notes.dafifi.net", "Notes", Some("notes.dafifi.net"), 9);
+
+fun counter(): App = app("/home/me/counter.rkb", "Counter", None, 5);
+
+fun pin_of(a: App): Pin = Pin { name: a.face.name, path: a.path, icon: None, origin: a.origin };
+
+fun text(v: Value, k: string): string = match v.get(k) {
+    .Some(.Text(s)) => s,
+    _ => "",
+};
+
+fun flag(v: Value, k: string): bool = match v.get(k) {
+    .Some(.Bool(b)) => b,
+    _ => false,
+};
+
+fun items(v: Value): Value[] = match v.get("items") {
+    .Some(.Array(xs)) => xs,
+    _ => [],
+};
+
+@test
+fun each_app_is_its_name_place_and_publisher_never_a_folder() {
+    let got = items(apps_answer([notes(), counter()], [pin_of(notes())]));
+    assert_eq(got.len, 2);
+    let n = got[0];
+    assert_eq(
+        (text(n, "name"), text(n, "place"), text(n, "icon"), text(n, "from")),
+        ("Notes", "notes.dafifi.net", "icon:notes.dafifi.net", "notes.dafifi.net"),
+    );
+    assert_eq(
+        (text(n, "publisher"), flag(n, "signed"), flag(n, "pinned")),
+        ("notes.dafifi.net", true, true),
+    );
+    assert_eq(n.get("opened"), Some(Value.int(9)));
+    let c = got[1];
+    assert_eq((text(c, "place"), text(c, "address")), ("counter.rkb", "counter.rkb"));
+    assert_eq((flag(c, "signed"), flag(c, "pinned")), (false, false));
+}
+
+@test
+fun rapidkois_own_apps_are_from_nowhere() {
+    let s = app("builtin:settings", "Settings", None, 0);
+    let got = items(apps_answer([s], []));
+    assert_eq((text(got[0], "from"), text(got[0], "address")), ("", ""));
+}
+
+@test
+fun an_index_names_an_app_only_inside_the_list() {
+    let all = [notes(), counter()];
+    assert_eq(app_at(all, 1).map(fun(a: App) = a.face.name), Some("Counter"));
+    assert(app_at(all, 2).is_none());
+    assert(app_at(all, -1).is_none());
+}
+
+@test
+fun pinning_adds_once_at_the_end() {
+    let once = pinned_with([pin_of(counter())], notes());
+    assert_eq(once.map(fun(p: Pin) = p.name), ["Counter", "Notes"]);
+    assert_eq(once[1].origin, Some([7; 32]));
+    assert_eq(pinned_with(once, notes()).len, 2);
+}
+
+@test
+fun unpinning_removes_only_that_app() {
+    let other = Pin { origin: Some([8; 32]), ..pin_of(notes()) };
+    let left = unpinned([pin_of(counter()), pin_of(notes()), other], notes());
+    // Another app at the same address keeps its pin.
+    assert_eq(left.map(fun(p: Pin) = p.origin), [None, Some([8; 32])]);
+}

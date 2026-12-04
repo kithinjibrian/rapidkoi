@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds Rapidkoi's All apps (apps/allapps) and packs it, unsigned, into
-# packages/shell/assets/apps/allapps.rkb. It declares built-in permissions, which only a bundle
+# packages/core/assets/apps/allapps.rkb. It declares built-in permissions, which only a bundle
 # compiled into ./main may hold. Run from the repository's root, after
 # `lughac build packages/tools/src/main.la -o rapidkoi-tools`, then rebuild
 # ./main, which embeds the bundle. The icon is apps/allapps/icon.svg, since Rapidkoi refuses an app
@@ -12,4 +12,4 @@ cargo build --manifest-path apps/Cargo.toml --release --target wasm32-unknown-un
     --asset search.svg=apps/allapps/assets/search.svg \
     --permission read_apps --permission open_apps --permission manage_pins \
     --control address=settings --control settings=app_settings.permissions \
-    -o packages/shell/assets/apps/allapps.rkb --force
+    -o packages/core/assets/apps/allapps.rkb --force

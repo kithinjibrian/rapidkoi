@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds Rapidkoi's Settings (apps/settings) and packs it, unsigned, into
-# packages/shell/assets/apps/settings.rkb. It declares built-in permissions, which only a
+# packages/core/assets/apps/settings.rkb. It declares built-in permissions, which only a
 # bundle compiled into ./main may hold. Run from the repository's root, after
 # `lughac build packages/tools/src/main.la -o rapidkoi-tools`, then rebuild
 # ./main, which embeds the bundle. The .rkb is committed, so building ./main never needs cargo.
@@ -19,4 +19,4 @@ RAPIDKOI_VERSION="$version" cargo build --manifest-path apps/Cargo.toml --releas
     --permission change_settings --permission read_you --permission read_publishers --permission manage_identity \
     --control address=settings \
     --control settings=app_settings.permissions --control settings=app_settings.recent \
-    -o packages/shell/assets/apps/settings.rkb --force
+    -o packages/core/assets/apps/settings.rkb --force

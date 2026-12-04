@@ -70,7 +70,7 @@ lughac skill                          # how to write Lugha; the reference is ../
 
 # Rapidkoi's own apps (apps/: newtab, settings, allapps), on rapidkoi-rust by tag: cargo, never lughac
 cargo test --manifest-path apps/Cargo.toml
-./scripts/newtab.sh && ./scripts/settings.sh && ./scripts/allapps.sh   # build and repack into packages/shell/assets/apps/ (after building ./rapidkoi-tools), then rebuild ./main
+./scripts/newtab.sh && ./scripts/settings.sh && ./scripts/allapps.sh   # build and repack into packages/core/assets/apps/ (after building ./rapidkoi-tools), then rebuild ./main
 
 # Running apps (opening a window is the owner's)
 ./main app.wasm | ./main app.rkb | ./main rapidkoi://localhost:8000
@@ -105,8 +105,8 @@ Needs: `lughac` (the owner installs it from `../lugha`), `libgtk-4-dev`, `libsql
 6. **Follow the build path in order** (shell → links → a real app → storage and sync → live sessions → history). Steps 1–3 and storage are done; sync is parked by the owner. Never build part of a later step early.
 
 **Layout** (PRP-078): four packages in `packages/`, each with its own `lugha.toml`, `lugha.lock`, `src/` and `test/`, depending on each other by path, in one direction: testkit, core ← tools ← shell.
-- `core` (GTK-free): `guest/` (running guests and the contract), `bundles/`, `trust/` (keys, signed sites), `net/` (addresses, dialing, fetching, keeping), `data/` (the data folder, storage), `people/` (identity, people); the backup word list in `assets/words/`.
-- `shell` (package `rapidkoi`, `./main`): `main.la` (wiring), `shell.la` (boot, update, view: composition), `boot/` (Rapidkoi's start as its stages, and Settle: PRP-068), `window/` (the model and its changes), `ui/` (pure views, the theme, tokens), and the modules that drive the window, in `data/`, `guest/`, `net/` and `people/` (saving, the answers to apps' asks, loads, queries, access, account). Built-in apps are `assets/apps/*.rkb` (committed; repack, then rebuild `./main`); icons are `assets/icons/` (built in with `include_str`).
+- `core` (GTK-free): `guest/` (running guests and the contract), `bundles/`, `trust/` (keys, signed sites), `net/` (addresses, dialing, fetching, keeping), `data/` (the data folder, storage), `people/` (identity, people); the backup word list in `assets/words/`; Rapidkoi's own apps, `assets/apps/*.rkb` (committed, built in by `bundles/builtins.la`; repack, then rebuild `./main`).
+- `shell` (package `rapidkoi`, `./main`): `main.la` (wiring), `shell.la` (boot, update, view: composition), `boot/` (Rapidkoi's start as its stages, and Settle: PRP-068), `window/` (the model and its changes), `ui/` (pure views, the theme, tokens), and the modules that drive the window, in `data/`, `guest/`, `net/` and `people/` (saving, the answers to apps' asks, loads, queries, access, account). Icons are `assets/icons/` (built in with `include_str`).
 - `tools` (`./rapidkoi-tools`): `main.la` and `commands/` (`pack`, `publish`, `serve`, `desk`).
 - `testkit`: what the packages' tests share (stand-in apps, fake capabilities, TLS fixtures in `fixtures/`). Only tests import it.
 

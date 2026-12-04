@@ -12,6 +12,10 @@
  * keeps asking never holds up its tab. A request is sent by `take`n and
  * `arrived`, outside the actor, on a thread of Kotlin's, so a slow server
  * never holds up the tab either; its reply waits for the next round.
+ *
+ * Rapidkoi's own All apps (PRP-089) is an `App` too, started from the
+ * bytes built in (`all_apps`): its asks are answered from your apps in the
+ * round, and an app it opens waits for Kotlin to take (`to_open`).
  */
 import cbor { Value };
 import wasmtime { Engine };
@@ -27,7 +31,7 @@ import core.guest.limits { MAX_BODY_DOWN, REQUEST_TIMEOUT_MS };
 import core.net.requests { allowed_for, body_of, send, whole };
 import pending { Asks, Rules, Unsent, Waiting, kept, no_asks, ready };
 import data { Data, Heard };
-import opening { opened };
+import opening { all_apps as all_apps_loaded, opened };
 import core.guest.placeholders { moments as moments_in };
 import page {
     Page,
@@ -67,8 +71,12 @@ actor App {
     asks: Asks,
     /** Where its database's changes stood when it last heard of them. */
     seen: i64,
-    /** The app as a pin holds it; `None` when it didn't open. */
+    /** The app as a pin holds it; `None` when it didn't open, and for All apps. */
     pinned: Option<Pin>,
+    /** Your apps, for All apps' asks; `None` for every other app. */
+    mine: Option<Yours>,
+    /** The address All apps asked to open, until Kotlin takes it. */
+    open_asked: Option<string>,
     /**
      * Opens the app at `address`, checked against `keys`, keeping its copy
      * in the data folder `folder` and its data through `stored`: running, or
@@ -109,6 +117,7 @@ actor App {
                     allowed: allowed_for(app.trust, address, declared, []),
                     name: app.name,
                     data: name.is_some(),
+                    own: false,
                 };
                 let origin = app.trust.map(fun(t) = t.origin);
                 mine.opened(Kept {
@@ -127,13 +136,7 @@ actor App {
                 let pin = Pin { name: app.name, path: address, icon: app.icon, origin: origin };
                 (p, name, r, asks, Some(pin))
             }
-            .Err(why) => (
-                Page.Stopped(why),
-                None,
-                Rules { allowed: allowed_for(None, "", [], []), name: "", data: false },
-                [],
-                None,
-            ),
+            .Err(why) => (Page.Stopped(why), None, no_rules(), [], None),
         };
         Self {
             page: first,
@@ -144,6 +147,33 @@ actor App {
             asks: kept(no_asks(), asks, rules),
             seen: seen,
             pinned: pinned,
+            mine: None,
+            open_asked: None,
+        }
+    }
+    /**
+     * Starts Rapidkoi's All apps from the bytes built in, answering its asks
+     * from `mine`. It reaches nothing and keeps no data; it isn't recorded in
+     * your apps, as on the desktop. Running, or stopped with why.
+     */
+    fun all_apps(stored: Data, mine: Yours): Self {
+        let engine = Engine.new();
+        let (first, asks) = match all_apps_loaded(engine) {
+            .Ok(app) => started(engine, app.module),
+            .Err(why) => (Page.Stopped(why), []),
+        };
+        let rules = Rules { own: true, ..no_rules() };
+        Self {
+            page: first,
+            stored: stored,
+            me: stored.join(),
+            name: None,
+            rules: rules,
+            asks: kept(no_asks(), asks, rules),
+            seen: stored.mark(),
+            pinned: None,
+            mine: Some(mine),
+            open_asked: None,
         }
     }
     /** The app as a pin holds it: its name, address, icon and first key; `None` when it didn't open. */
@@ -224,15 +254,33 @@ actor App {
                 self.asks.queue = [];
                 return false;
             }
-            let value = match w {
-                .Ask(c) => match self.name {
+            let value = match (w, self.mine) {
+                (.Ask(c), _) => match self.name {
                     .Some(n) => match self.stored.call(n, c, self.me) {
                         .Answer(v, _) => v,
                         .Failed(why) => reply(Reply.Failed(why)),
                     },
                     .None => reply(Reply.Failed("This app can't keep data here")),
                 },
-                _ => ready(w, now).expect("only a data call waits on `Data`"),
+                (.Apps, .Some(y)) => y.apps_answer(),
+                // Pinning, unpinning and opening have no answer.
+                (.Pin(i), .Some(y)) => {
+                    y.pin_at(i);
+                    continue;
+                },
+                (.Unpin(i), .Some(y)) => {
+                    y.unpin_at(i);
+                    continue;
+                },
+                (.Open(i), .Some(y)) => {
+                    if let .Some(at) = y.address_at(i) {
+                        self.open_asked = Some(at);
+                    }
+                    continue;
+                }
+                _ => ready(w, now).expect(
+                    "only All apps waits on your apps, and only data calls on `Data`",
+                ),
             };
             let (p, asks) = step(self.page, Happened.Answer(msg, value));
             self.page = p;
@@ -265,6 +313,18 @@ actor App {
         self.page = p;
         self.asks = kept(self.asks, asks, self.rules);
     }
+    /** The address All apps asked to open, taken once; `None` when it asked for none. */
+    fun to_open(mut self): Option<string> {
+        let at = self.open_asked;
+        self.open_asked = None;
+        at
+    }
+    /** Your apps or pins changed: the app hears `on_change`, so All apps asks for them again. */
+    fun changed(mut self) {
+        let (p, asks) = step(self.page, Happened.Change);
+        self.page = p;
+        self.asks = kept(self.asks, asks, self.rules);
+    }
     /** The moments the screen shows, for their offsets in your zone. */
     fun moments(self): i64[] = match self.page {
         .Running(_, _, d) => moments_in(d.root),
@@ -283,6 +343,14 @@ actor App {
         closed(self.page);
     }
 }
+
+/** The rules of an app that reaches nothing, keeps no data and answers no built-in ask. */
+fun no_rules(): Rules = Rules {
+    allowed: allowed_for(None, "", [], []),
+    name: "",
+    data: false,
+    own: false,
+};
 
 /**
  * Sends a request taken from an app, its blob read as its body first. It

@@ -1,0 +1,138 @@
+// Rapidkoi's All apps on Android: started from the bytes built in, its
+// asks answered from your apps in the round. A tap gives Kotlin the app's
+// address, once; its menu pins and unpins through your pins; App info and
+// Forget do nothing yet. Writes only in the test's own folder.
+import std.json;
+import core.data.appslist { App as Kept };
+import core.data.remembered { Face };
+import bridge.app { App };
+import bridge.data { Data };
+import bridge.yours { Yours };
+import testkit { TestFs };
+
+const NOW: i64 = 946_684_800_000;
+
+/** Your apps holding Notes (signed) and a Counter at another address. */
+fun yours_with_two(dir: Dir, root: Scope): Yours {
+    let mine = root.spawn(Yours.start(TestFs { root: dir }, dir.path().unwrap()));
+    mine.opened(kept("notes.dafifi.net", "Notes"));
+    mine.opened(kept("counter.dafifi.net", "Counter"));
+    mine
+}
+
+fun kept(host: string, name: string): Kept = Kept {
+    path: "rapidkoi://{host}",
+    origin: Some([7; 32]),
+    host: Some(host),
+    face: Face { path: "rapidkoi://{host}", name: name, icon: None, colour: None },
+    first: 1,
+    last: 1,
+};
+
+/** All apps, started on your apps, with its first asks answered. */
+fun all_apps(dir: Dir, root: Scope, mine: Yours): App {
+    let stored = root.spawn(Data.start(TestFs { root: dir }, dir.path().unwrap()));
+    let a = root.spawn(App.all_apps(stored, mine));
+    settled(a);
+    a
+}
+
+/** Runs rounds until nothing waits. */
+fun settled(a: App) {
+    while a.answer(NOW) {}
+}
+
+fun screen(a: App): json.Value = json.parse(a.screen(NOW, Map<i64, i64> {})).expect(
+    "the bridge writes JSON",
+);
+
+/** The first box in `v` labelled `label`, depth first. */
+fun labelled(v: json.Value, label: string): Option<json.Value> {
+    if json.get(v, "label").and_then(fun(l) = json.as_text(l)) == Some(label) {
+        return Some(v);
+    }
+    let kids = match json.get(v, "kids") {
+        .Some(.Array(xs)) => xs,
+        _ => [],
+    };
+    for k of kids {
+        if let .Some(found) = labelled(k, label) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+/** The row of the app called `name`. */
+fun row(a: App, name: string): json.Value = labelled(
+    json.get(screen(a), "root").expect("All apps is running"),
+    name,
+).expect("the app is listed");
+
+/** The number of the item `item` in the menu of `name`'s row. */
+fun pick(a: App, name: string, item: string): i64 {
+    let menu = match json.get(row(a, name), "menu") {
+        .Some(.Array(xs)) => xs,
+        _ => [],
+    };
+    for m of menu {
+        if json.get(m, "label").and_then(fun(l) = json.as_text(l)) == Some(item) {
+            return json.get(m, "pick").and_then(fun(p) = json.as_i64(p)).expect(
+                "the item can be picked",
+            );
+        }
+    }
+    panic("no item {item}")
+}
+
+@test
+fun it_lists_your_apps_a_to_z(dir: Dir, root: Scope) {
+    let a = all_apps(dir, root, yours_with_two(dir, root));
+    let s = a.screen(NOW, Map<i64, i64> {});
+    assert(s.contains("\"Counter\"") && s.contains("\"Notes\""));
+    // What comes before each name: the Counter's is the shorter.
+    assert(s.split("\"Counter\"")[0].len < s.split("\"Notes\"")[0].len);
+    a.close();
+}
+
+@test
+fun a_tap_gives_kotlin_the_apps_address_once(dir: Dir, root: Scope) {
+    let a = all_apps(dir, root, yours_with_two(dir, root));
+    let press = json.get(row(a, "Notes"), "press").and_then(fun(p) = json.as_i64(p)).expect(
+        "a row opens its app",
+    );
+    a.press(press);
+    settled(a);
+    assert_eq(a.to_open(), Some("rapidkoi://notes.dafifi.net"));
+    assert_eq(a.to_open(), None);
+    a.close();
+}
+
+@test
+fun its_menu_pins_and_unpins_through_your_pins(dir: Dir, root: Scope) {
+    let mine = yours_with_two(dir, root);
+    let a = all_apps(dir, root, mine);
+    a.hold(pick(a, "Notes", "Pin to dock"));
+    settled(a);
+    assert(mine.pins_json().contains("notes.dafifi.net"));
+    // Kotlin tells it the pins changed: it asks again and offers Unpin.
+    a.changed();
+    settled(a);
+    a.hold(pick(a, "Notes", "Unpin from dock"));
+    settled(a);
+    assert_eq(mine.pins_json(), "[]");
+    a.close();
+}
+
+@test
+fun app_info_and_forget_do_nothing_yet(dir: Dir, root: Scope) {
+    let mine = yours_with_two(dir, root);
+    let a = all_apps(dir, root, mine);
+    a.hold(pick(a, "Notes", "App info"));
+    a.hold(pick(a, "Notes", "Forget this app…"));
+    settled(a);
+    assert_eq(a.to_open(), None);
+    assert_eq(mine.pins_json(), "[]");
+    assert_eq(mine.apps().items.len, 2);
+    a.close();
+}
