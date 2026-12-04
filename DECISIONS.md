@@ -430,6 +430,22 @@ Its first use is sync: what earlier entries call "the relay" (DECISION-068 to 07
 
 ## OPEN — Requires human input before implementation
 
+### DECISION-117 — Apps on a narrow screen: rules Rapidkoi applies
+
+**Status:** open
+**Raised:** 2026-12-04, checking PRP-088 on the phone (the owner: "i can't open a note"). Notes is a list fixed at 320 dp beside the open note, which grows into what's left. The phone's page is about 304 dp wide, so the note gets no room: it opens, unseen. A narrow desktop window does the same. Contract 11 gives apps no way to lay out for a narrow screen, and the privacy rules say they must never learn the width: "Screen width: Adapt (rules like 'when narrow, stack', applied by Rapidkoi)" (the table above).
+
+**Question:** How does an app lay itself out for a narrow screen without learning how wide it is?
+
+**Options:**
+- **A. A `narrow` look, as `pressed` and `focus` are** (contract 12): a box's style may say how it looks when the page is narrow (`When(Narrow, [...])`), with a new `hidden` style, so Notes hides its list while a note is open and its note pane while none is, and drops the list's fixed width. Rapidkoi decides what narrow is and applies it; the app's tree and messages are the same either way, so it learns nothing. Needs the shell to know its page's width: kivuli has no window width yet (DECISION-043), so the desktop waits on kivuli; Android has it.
+- **B. Notes shows one pane everywhere:** the list, or the note with a way back. No contract change, but the desktop loses the list beside the note, and every other app with two panes meets the same wall.
+- **C. Tell apps the width, or a size class.** Simplest for apps, but against the privacy rules above: ruled out unless they change.
+
+**Recommended (Claude):** A, as the privacy rules already chose: a contract change (DECISIONS entry, version 12, the Rust SDK first), then Notes moves to it. The desktop half needs kivuli's window width first, raised there.
+
+---
+
 ### DECISION-081 — Who Rapidkoi is for first, among developers
 
 **Status:** open
