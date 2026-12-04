@@ -1,0 +1,86 @@
+/**
+ * Answering the new tab's Recent, on every platform, pure: the `recent`
+ * answer and the place `open_recent(index)` opens. It gives names, places
+ * (a host, or a file's name alone), icons, a screen title and times: never
+ * a path, state, keys or trust.
+ *
+ * Whether the app may ask is checked before; the colour an app gets when
+ * it names none is the platform's theme's, given by the caller.
+ */
+import cbor { Value, Entry };
+import guest.limits { MAX_PLACES };
+import data.recent { Place, Recent };
+import data.remembered { entry };
+import net.whereabouts { place_of, address_shown };
+
+/**
+ * Returns the `recent` answer: `{places: [...]}`, newest first and at most
+ * `MAX_PLACES`, each app once by its newest place, each
+ * `{name, place, icon, title?, address, seen, colors}` with the app's
+ * primary colour as `colors.primary`. The address is as the address box
+ * shows it: a site's link, or a file's name, never its folders.
+ *
+ * @param colour an app's colour when it names none, from the platform's theme
+ */
+public fun recent_answer(r: Recent, colour: fun(Place): string): Value {
+    let mut out: Value[] = [];
+    for p of listed(r) {
+        if out.len >= MAX_PLACES {
+            break;
+        }
+        let mut f = place_fields(p.name, p.path, p.title);
+        f.push(entry("address", Value.Text(address_shown(p.address))));
+        f.push(entry("seen", Value.int(p.seen)));
+        f.push(
+            entry("colors", Value.Map([entry("primary", Value.Text(primary_of(r, p, colour)))])),
+        );
+        out.push(Value.Map(f));
+    }
+    Value.Map([entry("places", Value.Array(out))])
+}
+
+/** The place `open_recent(index)` opens, as `recent` lists them now; `None` past either end. */
+public fun recent_at(r: Recent, index: i64): Option<Place> {
+    let places = listed(r);
+    if index >= 0 && index < places.len { Some(places[index]) } else { None }
+}
+
+/**
+ * One place's fields. Its icon is named for Rapidkoi to draw
+ * (`icon:PLACE`), never sent: the new tab shows it without ever holding it.
+ */
+public fun place_fields(name: string, path: string, title: Option<string>): Entry[] {
+    let place = place_of(path);
+    let mut out = [
+        entry("name", Value.Text(name)),
+        entry("place", Value.Text(place)),
+        entry("icon", Value.Text("icon:{place}")),
+    ];
+    if let .Some(s) = title {
+        out.push(entry("title", Value.Text(s)));
+    }
+    out
+}
+
+/** A place's app's primary colour: the one the app names, else `colour`'s. */
+fun primary_of(r: Recent, p: Place, colour: fun(Place): string): string {
+    for a of r.apps {
+        if a.path == p.path {
+            if let .Some(c) = a.colour {
+                return c;
+            }
+        }
+    }
+    colour(p)
+}
+
+/** Your recent places as the new tab lists them: each app once, by its newest place. */
+fun listed(r: Recent): Place[] {
+    let mut out: Place[] = [];
+    for p of r.places {
+        if !out.any(fun(q: Place) = q.path == p.path && q.origin == p.origin) {
+            out.push(p);
+        }
+    }
+    out
+}

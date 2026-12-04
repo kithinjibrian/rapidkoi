@@ -4,10 +4,10 @@
  * checked, as the other files in the data folder are. Also reads, once,
  * the older `left-off` file it replaces: its app becomes a first place.
  *
- * Doesn't decide when a place is recorded: that's `window.recent`.
+ * Doesn't decide when a place is recorded: that's each platform's.
  */
 import cbor { Value };
-import core.data.remembered {
+import data.remembered {
     Unreadable,
     Face,
     file,
@@ -22,9 +22,9 @@ import core.data.remembered {
     LAST_SEEN,
     named,
 };
-import window.recent { Place, Recent, no_recent, record };
-import core.data.store { Store, load, remove };
-import core.bundles.rules { check_host };
+import data.recent { Place, Recent, record };
+import data.store { Store, load, remove };
+import bundles.rules { check_host };
 
 /** The most places the file holds. */
 const MAX_PLACES_KEPT: i64 = 100;
@@ -33,7 +33,7 @@ const MAX_PLACES_KEPT: i64 = 100;
  * The file's cap in bytes, large because its apps' icons are kept in it,
  * as the session file's are.
  */
-const MAX_RECENT_FILE: i64 = 32 * 1024 * 1024;
+public const MAX_RECENT_FILE: i64 = 32 * 1024 * 1024;
 
 /** The longest title a place keeps, in bytes. */
 const MAX_TITLE: i64 = 200;
@@ -45,7 +45,7 @@ const LEFT_OFF: string = "left-off";
 const MAX_LEFT_FILE: i64 = 8 * 1024 * 1024;
 
 /** Encodes the recent file. */
-fun recent_file(r: Recent): u8[] = file("recent", "recent", Value.Map([
+public fun recent_file(r: Recent): u8[] = file("recent", "recent", Value.Map([
     entry("places", Value.Array(r.places.map(fun(p: Place) {
         let mut fields = [
             entry("address", Value.Text(p.address)),
@@ -74,7 +74,7 @@ fun recent_file(r: Recent): u8[] = file("recent", "recent", Value.Map([
  * @returns the places and apps; `Err(Broken)` with why when any check
  *     fails, `Err(Newer)` when a newer Rapidkoi wrote the file
  */
-fun read_recent(bytes: u8[]): Result<Recent, Unreadable> {
+public fun read_recent(bytes: u8[]): Result<Recent, Unreadable> {
     let v = root(
         bytes,
         "recent",
@@ -189,7 +189,7 @@ fun left_place(bytes: u8[]): Option<(Place, Face)> {
  * removed whatever it holds, so this happens once; a missing file, or one
  * that can't be loaded, changes nothing.
  */
-fun with_left_off(s: Store, r: Recent): Recent = match load(s, LEFT_OFF, MAX_LEFT_FILE) {
+public fun with_left_off(s: Store, r: Recent): Recent = match load(s, LEFT_OFF, MAX_LEFT_FILE) {
     .Ok(.Some(bytes)) => {
         let _ = remove(s, LEFT_OFF);
         match left_place(bytes) {

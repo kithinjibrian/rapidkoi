@@ -1,0 +1,103 @@
+/**
+ * Recent places, pure, on every platform: the places you were, newest
+ * first. A place is a window's address (a site's link with its fields, or
+ * a local file's path) with its app and its last title; opening one opens
+ * the app there again. Each app's name and icon are kept once, beside the
+ * places, rather than in every place.
+ *
+ * When a place is recorded is each platform's; saving the list is
+ * `data.recentfile`.
+ */
+import data.remembered { Face };
+
+/** The most places kept. */
+const MAX_RECENT: i64 = 100;
+
+/** Where you were: one window's address, its app and title, and when. */
+public struct Place {
+    /** What opens it again: a site's link with its fields, or a local file's path. */
+    public address: string,
+    /** Its app's path, as its window names it. */
+    public path: string,
+    /** Which app at its address, by first key; `None` when unsigned. */
+    public origin: Option<u8[]>,
+    /** Its app's name. */
+    public name: string,
+    /** Its screen's title, if it gave one. */
+    public title: Option<string>,
+    /** When it was last open, in milliseconds since 1970. */
+    public seen: i64,
+} with Eq
+
+/** The places you were, newest first, and each of their apps once. */
+public struct Recent {
+    public places: Place[],
+    public apps: Face[],
+} with Eq
+
+/** Returns no places. */
+public fun no_recent(): Recent = Recent { places: [], apps: [] };
+
+/**
+ * Records a place. It moves to the front with its newest title and time,
+ * and its app's newest name and icon are kept. Past `MAX_RECENT` the
+ * oldest places go, and an app with no place left goes with them.
+ */
+public fun record(r: Recent, place: Place, app: Face): Recent {
+    let mut places = [place];
+    for p of r.places {
+        // Two apps at one address are two places, so a place is its address
+        // and its app's first key together.
+        if !(p.address == place.address && p.origin == place.origin) && places.len < MAX_RECENT {
+            places.push(p);
+        }
+    }
+    let mut apps = [app];
+    for a of r.apps {
+        if a.path != app.path {
+            apps.push(a);
+        }
+    }
+    kept(places, apps)
+}
+
+/**
+ * Forgets one app's places, when its Show in Recent is turned off or the
+ * app is forgotten. At an address with several apps, only the places of
+ * the one with first key `origin` go.
+ */
+public fun forget_app(r: Recent, path: string, origin: Option<u8[]>): Recent = kept(
+    r.places.filter(fun(p: Place) = !(p.path == path && p.origin == origin)),
+    r.apps,
+);
+
+/**
+ * Returns the places matching `query` by title, app name or address,
+ * ignoring ASCII case, newest first. A blank query matches nothing.
+ */
+public fun matching(r: Recent, query: string): Place[] {
+    let q = lower(query.trim());
+    if q == "" {
+        return [];
+    }
+    r.places.filter(
+        fun(p: Place) = lower(p.name).contains(q) || lower(p.title.unwrap_or("")).contains(
+            q,
+        ) || lower(p.address).contains(q),
+    )
+}
+
+/** The places, and only the apps some place still names. */
+fun kept(places: Place[], apps: Face[]): Recent = Recent {
+    places: places,
+    apps: apps.filter(fun(a: Face) = places.any(fun(p: Place) = p.path == a.path)),
+};
+
+/** ASCII lower case: enough to match what's typed against names and addresses. */
+fun lower(s: string): string {
+    let mut out = "";
+    for c of s.chars() {
+        out = out + "{c.to_lower()}";
+    }
+    out
+}
