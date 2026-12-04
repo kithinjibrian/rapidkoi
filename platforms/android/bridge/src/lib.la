@@ -25,6 +25,7 @@ import core.trust.verify { Identity, keyring_of };
 import core.guest.placeholders { add_missing };
 import core.net.dialing { reaching };
 import app { App, sent };
+import pending { Role };
 import data { Data };
 import info { forgettable, info_json };
 import trust { Trust };
@@ -77,13 +78,19 @@ extern fun open_data(s: Scope, fs: Fs, folder: string): Held<Data> = Held.new(
 );
 
 /**
- * Starts your apps and your pins, read from the data folder at `folder`,
- * absolute, in the scope `s` Kotlin opened for them: once, at start. Every
- * app that opens is recorded in them.
+ * Starts your apps, your pins and your recent places, read from the data
+ * folder at `folder`, absolute, in the scope `s` Kotlin opened for them:
+ * once, at start. Every app that opens is recorded in them.
+ *
+ * @param palette the theme's publisher colours, `#rrggbb`, separated by
+ *     commas: a recent place's app that names no colour gets one
  */
-extern fun open_yours(s: Scope, fs: Fs, folder: string): Held<Yours> = Held.new(
-    s.spawn(Yours.start(fs, folder)),
+extern fun open_yours(s: Scope, fs: Fs, folder: string, palette: string): Held<Yours> = Held.new(
+    s.spawn(Yours.start(fs, folder, colours_in(palette))),
 );
+
+/** The colours in `palette`, separated by commas; none when it's empty. */
+fun colours_in(palette: string): string[] = palette.split(",").filter(fun(c: string) = c != "");
 
 /** Your pins as JSON, in order: `[{"name", "host", "colour"}]`, the colour `#rrggbb` or empty. */
 extern fun pins(y: Held<Yours>): string = y.value().pins_json();
@@ -137,10 +144,31 @@ extern fun open_app(
  * reaches nothing and keeps no data. Kotlin closes it as any app's.
  */
 extern fun open_all_apps(s: Scope, stored: Held<Data>, mine: Held<Yours>): Held<App> = Held.new(
-    s.spawn(App.all_apps(stored.value(), mine.value())),
+    s.spawn(App.built_in(stored.value(), mine.value(), Role.AllApps)),
 );
 
-/** The address All apps asked to open, after a round, taken once; empty when it asked for none. */
+/**
+ * Starts Rapidkoi's new tab, from the bytes built in, in the scope `s`
+ * Kotlin opened for an empty tab: its Recent is answered from your places
+ * in `mine`, and it reaches nothing and keeps no data. Kotlin closes it as
+ * any app's.
+ */
+extern fun open_new_tab(s: Scope, stored: Held<Data>, mine: Held<Yours>): Held<App> = Held.new(
+    s.spawn(App.built_in(stored.value(), mine.value(), Role.NewTab)),
+);
+
+/**
+ * Records where the app in `a` is now, by `clock`, at the front of your
+ * recent places in `mine`. Nothing for an app that isn't running, and for
+ * Rapidkoi's own apps.
+ */
+extern fun remember(clock: Clock, a: Held<App>, mine: Held<Yours>) {
+    if let .Some((p, f)) = a.value().place(clock.now_ms()) {
+        mine.value().remember(p, f);
+    }
+}
+
+/** The address Rapidkoi's own app asked to open, after a round, taken once; empty when it asked for none. */
 extern fun opening(a: Held<App>): string = a.value().to_open().unwrap_or("");
 
 /**

@@ -30,7 +30,7 @@ fun library(dir: Dir, root: Scope): Library {
     Library {
         keys: root.spawn(Trust.start(TestFs { root: dir }, folder)),
         stored: root.spawn(Data.start(TestFs { root: dir }, folder)),
-        mine: root.spawn(Yours.start(TestFs { root: dir }, folder)),
+        mine: root.spawn(Yours.start(TestFs { root: dir }, folder, [])),
     }
 }
 
@@ -284,6 +284,13 @@ fun an_app_that_opens_is_kept_and_can_be_pinned(dir: Dir, root: Scope, net: Net,
         assert_eq((apps[0].path, apps[0].first), (at, clock.now_ms()));
         let pin = running.pin().expect("it opened");
         assert_eq(pin.path, at);
+        // Where it is, for your recent places: its address, name and time.
+        let (place, face) = running.place(5).expect("it's running");
+        assert_eq(
+            (place.address, place.path, place.name, place.title, place.seen),
+            (at, at, "Counting", None, 5),
+        );
+        assert_eq(face.path, at);
         l.mine.pin(pin);
         let pinned = l.mine.pins_json();
         assert(pinned.contains("\"name\":\"Counting\""));
@@ -302,6 +309,7 @@ fun an_app_that_didnt_open_isnt_kept_or_pinned(dir: Dir, root: Scope, net: Net, 
     let l = library(dir, root);
     let running = running_at(dir, root, l, net, clock, "rapidkoi://localhost:18804");
     assert_eq(running.pin(), None);
+    assert_eq(running.place(5), None);
     assert_eq(l.mine.apps().items.len, 0);
     running.stop();
     stopped(l);

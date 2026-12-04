@@ -1,20 +1,20 @@
 // What an app on Android waits on: data calls and requests share the
 // desktop's limit, a request is checked when asked for, and the time is
 // read in the round.
-import cbor { Value };
+import cbor { Value, Entry };
 import core.guest.contract { reply };
 import core.guest.effectkinds { Effect, Query };
 import core.guest.limits { MAX_ROWS };
 import core.net.network { Reply, Request };
 import core.net.requests { allowed_for };
-import bridge.pending { Asks, Rules, Waiting, kept, no_asks, ready };
+import bridge.pending { Asks, Role, Rules, Waiting, kept, no_asks, ready };
 import testkit { t };
 
 fun rules(data: bool): Rules = Rules {
     allowed: allowed_for(None, "rapidkoi://localhost:8000", [], []),
     name: "Notes",
     data: data,
-    own: false,
+    role: Role.Outside,
 };
 
 fun sql(): Effect = Effect.Sql(t("m"), Query { sql: "SELECT 1", params: [], max_rows: MAX_ROWS });
@@ -92,10 +92,11 @@ fun only_all_apps_has_its_asks_kept() {
         Effect.AppInfo(t("info"), 0),
         Effect.ForgetApp(t("forget"), 0),
     ];
-    // Any other app's are dropped, whatever it declared.
+    // Any other app's are dropped, whatever it declared, the new tab's too.
     assert_eq(kept(no_asks(), asks, rules(false)).queue.len, 0);
+    assert_eq(kept(no_asks(), asks, Rules { role: Role.NewTab, ..rules(false) }).queue.len, 0);
     // All apps' wait for the round.
-    let own = kept(no_asks(), asks, Rules { own: true, ..rules(false) });
+    let own = kept(no_asks(), asks, Rules { role: Role.AllApps, ..rules(false) });
     assert_eq(own.queue.len, 6);
     assert(match own.queue[5].1 {
         .Forget(0) => true,
@@ -107,4 +108,33 @@ fun only_all_apps_has_its_asks_kept() {
     });
     // Your apps answer them, never the round alone.
     assert(ready(own.queue[0].1, 0).is_none());
+}
+
+@test
+fun only_the_new_tab_has_its_asks_kept_and_restore_and_notices_are_empty() {
+    let asks = [
+        Effect.Recent(t("recent")),
+        Effect.OpenRecent(t("open"), 3),
+        Effect.Session(t("session")),
+        Effect.Notifications(t("notices")),
+    ];
+    assert_eq(kept(no_asks(), asks, rules(false)).queue.len, 0);
+    assert_eq(kept(no_asks(), asks, Rules { role: Role.AllApps, ..rules(false) }).queue.len, 0);
+    let own = kept(no_asks(), asks, Rules { role: Role.NewTab, ..rules(false) });
+    assert_eq(own.queue.len, 4);
+    assert(match own.queue[1].1 {
+        .OpenRecent(3) => true,
+        _ => false,
+    });
+    // Your places answer Recent; the phone keeps no session or notifications yet.
+    assert(ready(own.queue[0].1, 0).is_none());
+    assert(ready(own.queue[2].1, 0) == Some(Value.Null));
+    assert(
+        ready(own.queue[3].1, 0) == Some(
+            Value.Map([
+                Entry { key: t("unread"), value: Value.int(0) },
+                Entry { key: t("items"), value: Value.Array([]) },
+            ]),
+        ),
+    );
 }

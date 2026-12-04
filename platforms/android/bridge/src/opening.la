@@ -6,11 +6,11 @@
  * checked and compiled. Blocks on the network, so it runs in the app's
  * actor, never on Android's main thread.
  *
- * Rapidkoi's own All apps (PRP-089) opens from the bytes built in, the
- * only bytes checked as `Origin.BuiltIn`.
+ * Rapidkoi's own All apps (PRP-089) and new tab (PRP-091) open from the
+ * bytes built in, the only bytes checked as `Origin.BuiltIn`.
  */
 import wasmtime { Engine };
-import core.bundles.builtins { ALL_APPS };
+import core.bundles.builtins { ALL_APPS, NEW_TAB };
 import core.bundles.loader { Loaded, Origin, checked_bytes, checked_fetched, compiled_with, why };
 import core.data.store { open_data, store_at };
 import core.guest.guest { compile };
@@ -20,6 +20,7 @@ import core.net.dialing { Network };
 import core.net.keeping { Keeping, open_app };
 import core.trust.publishers { apps_at };
 import core.trust.verify { keyring };
+import pending { Role };
 import trust { Trust };
 
 /**
@@ -65,12 +66,17 @@ fun opened(
 }
 
 /**
- * Checks and compiles All apps from the bytes built in: the only bytes that
- * may hold its permissions.
+ * Checks and compiles Rapidkoi's own app `role` from the bytes built in:
+ * the only bytes that may hold its permissions.
  *
  * @returns the compiled app; or why not, in core's words
  */
-fun all_apps(engine: Engine): Result<Loaded, string> {
-    let checked = checked_bytes(keyring(), "allapps.rkb", ALL_APPS, Origin.BuiltIn).map_err(why)?;
-    compiled_with(checked, fun(bytes: u8[]) = compile(engine, bytes)).map_err(why)
+fun built_in(engine: Engine, role: Role): Result<Loaded, string> {
+    let (name, bytes) = match role {
+        .AllApps => ("allapps.rkb", ALL_APPS),
+        .NewTab => ("newtab.rkb", NEW_TAB),
+        .Outside => panic("an app from an address is never started from the bytes built in"),
+    };
+    let checked = checked_bytes(keyring(), name, bytes, Origin.BuiltIn).map_err(why)?;
+    compiled_with(checked, fun(b: u8[]) = compile(engine, b)).map_err(why)
 }

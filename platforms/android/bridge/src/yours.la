@@ -7,7 +7,9 @@
  *
  * All apps' answers come from here too (PRP-089), through core's
  * (`core.guest.appanswers`), so the list it's answered from and the one an
- * index names are one list.
+ * index names are one list. So do the new tab's Recent (PRP-091): your
+ * recent places, read from the `recent` file and written back after each
+ * change, answered through core's (`core.guest.recentanswers`).
  */
 import std.json;
 import cbor { Value };
@@ -24,9 +26,12 @@ import core.data.appslist {
     read_apps,
     same,
 };
-import core.data.parts { APPS, PINS };
+import core.data.parts { APPS, PINS, RECENT };
+import core.data.recent { Place, Recent, forget_app as forget_places, no_recent, record };
+import core.data.recentfile { MAX_RECENT_FILE, read_recent, recent_file };
+import core.guest.recentanswers { recent_answer, recent_at };
 import core.data.pinsfile { MAX_PINS, MAX_PINS_FILE, Pin, pins_app, pins_file, read_pins };
-import core.data.remembered { Recalled, recall };
+import core.data.remembered { Face, Recalled, recall };
 import core.data.store { Store, open_data, save, skipping, store_at };
 import core.net.address { parse, shown };
 import core.net.whereabouts { place_of };
@@ -38,8 +43,19 @@ actor Yours {
     apps_at: Option<Store>,
     /** Where the pins file is written; `None` when it can't be. */
     pins_at: Option<Store>,
-    /** Reads the two files in the data folder at `folder`, absolute: a missing or broken one is empty. */
-    fun start(fs: Fs, folder: string): Self = match open_data(fs, folder) {
+    /** Your recent places. */
+    places: Recent,
+    /** Where the recent file is written; `None` when it can't be. */
+    places_at: Option<Store>,
+    /** The publishers' colours, `#rrggbb`: a place's app that names no colour gets one. */
+    palette: string[],
+    /**
+     * Reads the three files in the data folder at `folder`, absolute: a
+     * missing or broken one is empty.
+     *
+     * @param palette the theme's publisher colours, as Kotlin draws them
+     */
+    fun start(fs: Fs, folder: string, palette: string[]): Self = match open_data(fs, folder) {
         .Ok(dir) => {
             let s = store_at(dir, folder);
             let (apps, apps_at) = read_from(
@@ -54,9 +70,31 @@ actor Yours {
                 recall(s, PINS.file, MAX_PINS_FILE, read_pins),
                 [],
             );
-            Self { apps: apps, pins: pins, apps_at: apps_at, pins_at: pins_at }
+            let (places, places_at) = read_from(
+                s,
+                RECENT.file,
+                recall(s, RECENT.file, MAX_RECENT_FILE, read_recent),
+                no_recent(),
+            );
+            Self {
+                apps: apps,
+                pins: pins,
+                apps_at: apps_at,
+                pins_at: pins_at,
+                places: places,
+                places_at: places_at,
+                palette: palette,
+            }
         }
-        .Err(_) => Self { apps: no_apps(), pins: [], apps_at: None, pins_at: None },
+        .Err(_) => Self {
+            apps: no_apps(),
+            pins: [],
+            apps_at: None,
+            pins_at: None,
+            places: no_recent(),
+            places_at: None,
+            palette: palette,
+        },
     };
     /**
      * Records an app opened, and writes the apps file. A failed write is
@@ -165,12 +203,14 @@ actor Yours {
             }
         }
     }
-    /** Forget's part here: the app at `at` leaves your pins and your apps, and both files are written. */
+    /** Forget's part here: the app at `at` leaves your pins, your apps and your recent places, and the files are written. */
     fun forget(mut self, at: string) {
         if let .Some(a) = self.app_of(at) {
             self.pins = unpinned(self.pins, a);
             self.apps = forgotten(self.apps, a.path, a.origin);
+            self.places = forget_places(self.places, a.path, a.origin);
             self.write_pins();
+            self.write_recent();
             if let .Some(s) = self.apps_at {
                 save(s, APPS.file, apps_file(self.apps)).unwrap_or(());
             }
@@ -180,6 +220,34 @@ actor Yours {
     fun address_at(self, i: i64): Option<string> = app_at(listed(self.apps), i).map(
         fun(a: Kept) = a.path,
     );
+    /** Records `place`, its app's face `face`, at the front of your recent places, and writes the file. */
+    fun remember(mut self, place: Place, face: Face) {
+        self.places = record(self.places, place, face);
+        self.write_recent();
+    }
+    /** Your recent places, for tests. */
+    fun recent(self): Recent = self.places;
+    /**
+     * The new tab's `recent` answer, an app that names no colour given the
+     * palette's, picked as the desktop picks it: by its first key's first
+     * byte, else its name's.
+     */
+    fun recent_answer(self): Value {
+        let palette = self.palette;
+        recent_answer(
+            self.places,
+            fun(p: Place) = pick(palette, p.origin.unwrap_or(p.name.to_bytes())),
+        )
+    }
+    /** The address of your recent place at `i` as the new tab lists them, to open; `None` past either end. */
+    fun recent_address(self, i: i64): Option<string> = recent_at(self.places, i).map(
+        fun(p: Place) = p.address,
+    );
+    fun write_recent(self) {
+        if let .Some(s) = self.places_at {
+            save(s, RECENT.file, recent_file(self.places)).unwrap_or(());
+        }
+    }
     fun write_pins(self) {
         if let .Some(s) = self.pins_at {
             save(s, PINS.file, pins_file(self.pins)).unwrap_or(());
@@ -208,3 +276,12 @@ fun host_of(path: string): Option<string> = parse(path).ok().map(fun(a) = shown(
 fun colour_of(a: Apps, p: Pin): Option<string> = a.items.iter().find(
     fun(x: Kept) = same(x, p.path, p.origin),
 ).and_then(fun(x: Kept) = x.face.colour);
+
+/** The palette's colour for `key`, as the desktop's `publisher_colour` picks it; empty with no palette. */
+fun pick(palette: string[], key: u8[]): string {
+    if palette.len == 0 {
+        return "";
+    }
+    let n = if key.len > 0 { key[0] as i64 } else { 0 };
+    palette[n % palette.len]
+}

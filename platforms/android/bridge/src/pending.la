@@ -6,15 +6,27 @@
  * with the desktop's sentence. A request is checked when it's asked for,
  * so one that may not go is refused before anything is sent.
  *
- * All apps' asks (PRP-089, PRP-090) wait for the round too, and only
- * Rapidkoi's own All apps has them kept: any other app's are dropped.
+ * All apps' asks (PRP-089, PRP-090) and the new tab's (PRP-091) wait for
+ * the round too, and only Rapidkoi's own app has its own kept: any other
+ * app's are dropped.
  */
 import cbor { Value };
 import core.data.databases { Call };
 import core.guest.effectkinds { Effect };
 import core.guest.limits { MAX_IN_FLIGHT };
 import core.guest.contract { reply };
+import core.data.remembered { entry };
 import core.net.network { Allowed, NetworkError, Reply, Request, check_request, reason };
+
+/** Which app this is: one from an address, or one of Rapidkoi's own, started from the bytes built in. */
+enum Role {
+    /** An app from an address: it answers no built-in ask, whatever it declares. */
+    Outside,
+    /** Rapidkoi's All apps (`builtins.ALL_APPS`). */
+    AllApps,
+    /** Rapidkoi's new tab (`builtins.NEW_TAB`). */
+    NewTab,
+} with Eq
 
 /** An answer waiting for the next round. */
 enum Waiting {
@@ -36,6 +48,10 @@ enum Waiting {
     Info(i64),
     /** All apps' `forget_app`, by its index: App info, with Forget's question; no answer. */
     Forget(i64),
+    /** The new tab's `recent`: your recent places, read in the round. */
+    Recent,
+    /** The new tab's `open_recent`, by its index in the list; no answer. */
+    OpenRecent(i64),
 }
 
 /** A checked request waiting to be sent, with its `msg` and a blob's key for its body. */
@@ -57,14 +73,14 @@ struct Asks {
 
 /**
  * What an app may do: where its requests may go, its name for sentences,
- * whether it keeps data, and whether it's Rapidkoi's All apps.
+ * whether it keeps data, and which app it is.
  */
 struct Rules {
     allowed: Allowed,
     name: string,
     data: bool,
-    /** Only for All apps started from the bytes built in (`builtins.ALL_APPS`), never an app from an address. */
-    own: bool,
+    /** Rapidkoi's own only when started from the bytes built in, never for an app from an address. */
+    role: Role,
 }
 
 /** No asks. */
@@ -79,8 +95,10 @@ fun in_flight(a: Asks): i64 = a.queue.filter(fun(w: (Value, Waiting)) = match w.
 /**
  * `a` with what `asks` asks for: data calls and `now` waiting for the
  * round, requests checked and waiting to be sent, and refusals waiting to
- * be given; All apps' asks waiting for the round, when `r.own`. Other asks
- * are dropped: Android answers none of them yet.
+ * be given; Rapidkoi's own app's asks waiting for the round, for that app
+ * only. The new tab's last session and notifications are answered empty:
+ * the phone keeps neither yet. Other asks are dropped: Android answers
+ * none of them yet.
  */
 fun kept(a: Asks, asks: Effect[], r: Rules): Asks {
     let mut out = a;
@@ -92,17 +110,36 @@ fun kept(a: Asks, asks: Effect[], r: Rules): Asks {
             .BlobList(msg, prefix) => called(out, msg, Call.BlobList(prefix)),
             .Now(msg) => waiting(out, msg, Waiting.Now),
             .Fetch(msg, req, blob) => fetched(out, msg, req, blob, r),
-            .Apps(msg) if r.own => waiting(out, msg, Waiting.Apps),
-            .PinApp(msg, i) if r.own => waiting(out, msg, Waiting.Pin(i)),
-            .UnpinApp(msg, i) if r.own => waiting(out, msg, Waiting.Unpin(i)),
-            .OpenApp(msg, i) if r.own => waiting(out, msg, Waiting.Open(i)),
-            .AppInfo(msg, i) if r.own => waiting(out, msg, Waiting.Info(i)),
-            .ForgetApp(msg, i) if r.own => waiting(out, msg, Waiting.Forget(i)),
+            .Apps(msg) if r.role == Role.AllApps => waiting(out, msg, Waiting.Apps),
+            .PinApp(msg, i) if r.role == Role.AllApps => waiting(out, msg, Waiting.Pin(i)),
+            .UnpinApp(msg, i) if r.role == Role.AllApps => waiting(out, msg, Waiting.Unpin(i)),
+            .OpenApp(msg, i) if r.role == Role.AllApps => waiting(out, msg, Waiting.Open(i)),
+            .AppInfo(msg, i) if r.role == Role.AllApps => waiting(out, msg, Waiting.Info(i)),
+            .ForgetApp(msg, i) if r.role == Role.AllApps => waiting(out, msg, Waiting.Forget(i)),
+            .Recent(msg) if r.role == Role.NewTab => waiting(out, msg, Waiting.Recent),
+            .OpenRecent(msg, i) if r.role == Role.NewTab => waiting(
+                out,
+                msg,
+                Waiting.OpenRecent(i),
+            ),
+            // No session to restore: Restore doesn't show.
+            .Session(msg) if r.role == Role.NewTab => waiting(out, msg, Waiting.Ready(Value.Null)),
+            .Notifications(msg) if r.role == Role.NewTab => waiting(
+                out,
+                msg,
+                Waiting.Ready(no_notifications()),
+            ),
             _ => out,
         };
     }
     out
 }
+
+/** The `notifications` answer with none: `{unread: 0, items: []}`. */
+fun no_notifications(): Value = Value.Map([
+    entry("unread", Value.int(0)),
+    entry("items", Value.Array([])),
+]);
 
 /** `a` with `w` waiting for the round. */
 fun waiting(a: Asks, msg: Value, w: Waiting): Asks {
@@ -152,7 +189,7 @@ fun refusal(why: string): Waiting = Waiting.Ready(reply(Reply.Failed(why)));
  * about where the person is), or the answer ready.
  *
  * @returns the answer; `None` for a data call, which `Data` answers, and
- *     for All apps' asks, which your apps answer
+ *     for Rapidkoi's own app's asks, which your apps answer
  */
 fun ready(w: Waiting, now: i64): Option<Value> = match w {
     .Now => Some(Value.int(now / 1000 * 1000)),
