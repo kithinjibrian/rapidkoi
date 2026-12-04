@@ -153,7 +153,9 @@ private fun Boxed(tab: Int, n: Node.Box, send: (Msg) -> Unit, color: Color, modi
         .under(n.look.states["pressed"].takeIf { pressed })
     val shape = RoundedCornerShape(look.corner?.let(::cornerOf) ?: 0.dp)
     val holds = n.context != null || n.menu != null
-    var m = sized(look, modifier)
+    // Its place in its parent goes on the outer box below, its parent's
+    // child; the rest, here, fills that box.
+    var m = sized(look, Modifier)
     shadowOf(look.shadow).takeIf { it > 0.dp }?.let { m = m.shadow(it, shape) }
     look.outline?.let { o -> m = m.drawBehind { outline(o, look) } }
     m = m.clip(shape).background(look.background?.let(::colourOf) ?: Color.Transparent)
@@ -187,7 +189,7 @@ private fun Boxed(tab: Int, n: Node.Box, send: (Msg) -> Unit, color: Color, modi
     )
     val gap = look.gap?.let(::spaceOf) ?: 0.dp
     val inner = look.color?.let(::colourOf) ?: color
-    Box {
+    Box(modifier, propagateMinConstraints = true) {
         when (n.look.axis) {
             "row" -> Row(m, horizontalArrangement = Arrangement.spacedBy(gap)) {
                 for (k in n.kids) Draw(tab, k, send, inner, placed(k))
@@ -403,11 +405,28 @@ private fun Words(n: Node.Text, color: Color, modifier: Modifier) {
     )
 }
 
-/** A typing box: what's typed is kept here as it's typed, and sent to the app; Enter sends `submit` on one line. */
+/**
+ * A typing box: what's typed is kept here as it's typed, and sent to the
+ * app; Enter sends `submit` on one line. Drawn in the app's style (its
+ * padding, background, border, corners and text colour, and its focus
+ * look while typing), Rapidkoi's own where it names none.
+ */
 @Composable
 private fun Typing(tab: Int, n: Node.Field, send: (Msg) -> Unit, modifier: Modifier) {
     var text by remember(tab, n.id) { mutableStateOf(n.value) }
+    val touches = remember { MutableInteractionSource() }
+    val focused by touches.collectIsFocusedAsState()
+    val look = n.look.under(n.look.states["focus"].takeIf { focused })
     val one = n.lines <= 1
+    val shape = RoundedCornerShape(fieldCorner(look))
+    val (down, across) = fieldPadding(look)
+    var frame = Modifier
+        .fillMaxWidth()
+        .heightIn(min = Sizes.touch)
+        .clip(shape)
+        .background(look.background?.let(::colourOf) ?: Colours.control)
+    look.border?.let { b -> frame = frame.border(BorderStroke(b.width.dp, colourOf(b.color)), shape) }
+    frame = frame.padding(vertical = down, horizontal = across)
     BasicTextField(
         value = text,
         onValueChange = { typed ->
@@ -420,18 +439,12 @@ private fun Typing(tab: Int, n: Node.Field, send: (Msg) -> Unit, modifier: Modif
         maxLines = n.lines,
         keyboardOptions = KeyboardOptions(imeAction = if (one && n.submit != null) ImeAction.Done else ImeAction.Default),
         keyboardActions = KeyboardActions(onDone = { n.submit?.let { send(Msg.Submit(tab, it, text)) } }),
-        textStyle = TextStyle(color = Colours.text, fontSize = Sizes.body),
+        textStyle = TextStyle(color = look.color?.let(::colourOf) ?: Colours.text, fontSize = Sizes.body),
         cursorBrush = SolidColor(Colours.accent),
+        interactionSource = touches,
         modifier = sized(n.look, modifier).semantics { contentDescription = n.label ?: n.placeholder },
         decorationBox = { field ->
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = Sizes.touch)
-                    .background(Colours.control, RoundedCornerShape(Sizes.cornerMedium))
-                    .padding(horizontal = Sizes.spaceMd, vertical = Sizes.spaceSm),
-                contentAlignment = if (one) Alignment.CenterStart else Alignment.TopStart,
-            ) {
+            Box(frame, contentAlignment = if (one) Alignment.CenterStart else Alignment.TopStart) {
                 if (text.isEmpty()) Text(n.placeholder, color = Colours.faint, fontSize = Sizes.body)
                 field()
             }

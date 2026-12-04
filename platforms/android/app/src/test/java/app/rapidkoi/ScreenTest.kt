@@ -146,4 +146,20 @@ class ScreenTest {
         assertEquals(Tint.Named("text"), pressed.color)
         assertEquals(own, own.under(null))
     }
+
+    @Test
+    fun a_typing_box_takes_the_apps_padding_corners_and_focus_look_else_rapidkois() {
+        val field = """
+            {"root": {"k": "field", "axis": "column", "id": 2, "value": "", "placeholder": "Search", "lines": 1,
+              "padding": [10, 44], "corner": "round", "border": {"width": 2, "color": "border"},
+              "states": {"focus": {"axis": "column", "border": {"width": 2, "color": "accent"}}}}}
+        """.trimIndent()
+        val look = ((parseScreen(field) as Screen.Drawn).root as Node.Field).look
+        assertEquals(10.dp to 44.dp, fieldPadding(look))
+        assertEquals(999.dp, fieldCorner(look))
+        assertEquals(Line(2, Tint.Named("accent")), look.under(look.states["focus"]).border)
+        // A typing box naming none of them is Rapidkoi's own.
+        assertEquals(Sizes.spaceSm to Sizes.spaceMd, fieldPadding(Look()))
+        assertEquals(Sizes.cornerMedium, fieldCorner(Look()))
+    }
 }
